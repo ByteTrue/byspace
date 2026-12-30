@@ -157,6 +157,17 @@ func Supervise(ctx context.Context, home string, deployment bool, ready io.Write
 	}
 	defer func() { w.close() }()
 	var lastCrash time.Time
+	var stopping, cleanupTerminals bool
+	finishStop := func() error {
+		if cleanupTerminals {
+			for _, h := range terminal.Discover(home) {
+				if err := h.Stop(); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
 	clients := make(chan net.Conn)
 	go serveOwner(ctx, ln, clients)
 	for {
@@ -164,6 +175,9 @@ func Supervise(ctx context.Context, home string, deployment bool, ready io.Write
 		case <-ctx.Done():
 			return nil
 		case <-w.done:
+			if stopping {
+				return finishStop()
+			}
 			if ctx.Err() != nil {
 				return nil
 			}
@@ -195,9 +209,22 @@ func Supervise(ctx context.Context, home string, deployment bool, ready io.Write
 				req.Action = strings.TrimPrefix(req.Action, "desktop-")
 			}
 			var data result
+			if stopping && req.Action != "stop" && req.Action != "stop_force" {
+				if req.Action == "status" {
+					replyToOwner(c, result{"localDaemon": "stopping", "connectedDaemon": "not_probed", "workerPid": w.cmd.Process.Pid, "serverId": serverID, "pid": os.Getpid(), "startedAt": started})
+				} else {
+					replyToOwner(c, result{"error": "DAEMON_STOPPING: worker is shutting down"})
+				}
+				c.Close()
+				continue
+			}
 			switch req.Action {
 			case "stop", "stop_force":
-				w.input.Close()
+				cleanupTerminals = cleanupTerminals || desktopStop
+				if !stopping {
+					stopping = true
+					w.input.Close()
+				}
 				forced := false
 				select {
 				case <-w.done:
@@ -211,14 +238,10 @@ func Supervise(ctx context.Context, home string, deployment bool, ready io.Write
 					w.cmd.Process.Kill()
 					<-w.done
 				}
-				if desktopStop {
-					for _, h := range terminal.Discover(home) {
-						if err := h.Stop(); err != nil {
-							replyToOwner(c, result{"error": "STOP_NOT_CONFIRMED: terminal cleanup incomplete"})
-							c.Close()
-							return err
-						}
-					}
+				if err := finishStop(); err != nil {
+					replyToOwner(c, result{"error": "STOP_NOT_CONFIRMED: terminal cleanup incomplete"})
+					c.Close()
+					return err
 				}
 				data = result{"action": "stopped", "forced": forced, "usedLifecycleRpc": true}
 			case "restart":
