@@ -1,5 +1,5 @@
 import type { Translate } from "@/i18n/translate";
-import { formatDuration } from "@/lib/time";
+
 import type { OverviewSummary } from "./model";
 
 function joinSummaryParts(parts: string[], conjunction: string): string {
@@ -25,18 +25,6 @@ export function formatOverviewSummary(
   options?: { capitalize?: boolean },
 ): string {
   const parts: string[] = [];
-  if (summary.thoughtCount > 0) {
-    if (summary.thoughtDurationMs > 0) {
-      const seconds = Math.max(1, Math.round(summary.thoughtDurationMs / 1000));
-      parts.push(
-        t("toolCallGroup.thoughtFor", {
-          duration: formatDuration(seconds * 1000),
-        }).toLocaleLowerCase(),
-      );
-    } else {
-      parts.push(t("toolCallGroup.thought").toLocaleLowerCase());
-    }
-  }
   const entries = [
     [summary.editedFileCount, "toolCallGroup.editedFiles"],
     [summary.commandCount, "toolCallGroup.commands"],
@@ -50,6 +38,7 @@ export function formatOverviewSummary(
       parts.push(t(`${key}.${count === 1 ? "one" : "other"}`, { count }));
     }
   }
+  if (!parts.length && summary.thoughtCount) return t("toolCallGroup.thought");
   const joined = joinSummaryParts(parts, t("toolCallGroup.and"));
   const firstCharacter = joined[0];
   if (!firstCharacter || options?.capitalize === false) {

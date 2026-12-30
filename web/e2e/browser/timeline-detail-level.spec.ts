@@ -82,29 +82,36 @@ function readOverflow(node: Element): number {
 }
 
 test.describe("Timeline detail level", () => {
-  // The picker is the only place the level is chosen; a missing option or a label that never
-  // reaches the trigger would leave the level unreachable however correct the timeline is.
-  test("the settings picker offers every level and applies the choice", async ({ page }) => {
+  test("Chat keeps reasoning independent of display and retains the extra presets", async ({
+    page,
+  }) => {
     await page.goto("/settings");
     await openSettingsSection(page, "chat");
-
-    const trigger = page.getByLabel(/^Select timeline detail/);
-    await expect(trigger).toBeVisible();
-    await trigger.click();
-    // The trigger reads out the current level, so match menu rows by role rather than by text.
-    for (const option of [
-      "Collapse all",
-      "Collapse details",
-      "Show latest thinking",
-      "Expand all thinking",
-      "Expand all",
-    ]) {
-      await expect(page.getByRole("menuitemcheckbox", { name: option, exact: true })).toBeVisible();
+    const toggle = page.getByRole("switch", { name: "Always expand reasoning" });
+    const display = page.getByRole("button", { name: /^Chat display:/ });
+    await expect(toggle).not.toBeChecked();
+    for (const label of ["Full", "Collapse tool calls", "Collapse turns"]) {
+      await display.click();
+      await page.getByRole("menuitemcheckbox", { name: label, exact: true }).click();
+      await expect(display).toBeFocused();
+      await expect(display).toHaveText(label);
+      await toggle.click();
+      await expect(toggle).toBeChecked();
+      await expect(display).toHaveText(label);
+      if (label !== "Collapse turns") await toggle.click();
     }
-
-    await page.getByRole("menuitemcheckbox", { name: "Expand all thinking", exact: true }).click();
-    await expect(page.getByLabel("Select timeline detail (Expand all thinking)")).toBeVisible();
-    await expect.poll(() => readStoredTimelineDetailLevel(page)).toBe("thinking");
+    await expect.poll(() => readStoredTimelineDetailLevel(page)).toBe("turnsThinking");
+    await page.reload();
+    await expect(toggle).toBeChecked();
+    await expect(display).toHaveText("Collapse turns");
+    for (const [name, level] of [
+      ["Show latest thinking", "live"],
+      ["Expand all", "expanded"],
+    ] as const) {
+      await page.getByLabel("Timeline detail", { exact: true }).click();
+      await page.getByRole("menuitemcheckbox", { name, exact: true }).click();
+      await expect.poll(() => readStoredTimelineDetailLevel(page)).toBe(level);
+    }
   });
 
   test("each level opens what it promises", async ({ page }) => {
@@ -249,4 +256,52 @@ test.describe("Timeline detail level", () => {
       await agent.cleanup();
     }
   });
+});
+
+test("a completed turn keeps the final reply and draft while opening details and finding hidden thinking", async ({
+  page,
+}) => {
+  test.setTimeout(90000);
+  await setTimelineDetailLevel(page, "turns");
+  const agent = await startRunningMockAgent(page, {
+    prefix: "turn-summary-",
+    model: "ten-second-stream",
+    prompt: "Check the files and summarize.",
+  });
+  try {
+    await expectAgentIdle(page);
+    const viewport = page.getByTestId("agent-chat-scroll");
+    const summary = viewport.getByTestId("turn-summary").getByRole("button");
+    const reply = viewport.getByText(/end of synthetic stream/);
+    const progress = viewport.getByText("Cycle 1", { exact: true });
+    const composer = page.getByRole("textbox", { name: "Message agent..." }).first();
+    await composer.fill("Unsent draft");
+    await expect(summary).toBeVisible();
+    await expect(reply).toHaveCount(1);
+    await expect(progress).toHaveCount(0);
+    await summary.focus();
+    const y = await summary.evaluate((node) => node.getBoundingClientRect().top);
+    await summary.press("Enter");
+    await expect(progress).toHaveCount(1);
+    await expect(viewport.getByTestId("tool-call-group")).toHaveCount(0);
+    await expect(reply).toHaveCount(1);
+    await expect(summary).toBeFocused();
+    await expect
+      .poll(async () =>
+        Math.abs((await summary.evaluate((node) => node.getBoundingClientRect().top)) - y),
+      )
+      .toBeLessThan(3);
+    await summary.press("Enter");
+    await expect(progress).toHaveCount(0);
+    await page.getByRole("button", { name: "Find in conversation" }).click();
+    const query = page.getByRole("searchbox", { name: "Find in conversation" });
+    await query.fill("Probably a ref");
+    await expect(viewport.getByTestId("thinking-detail-scroll").first()).toBeInViewport();
+    await expect(query).toBeFocused();
+    await query.press("Escape");
+    await expect(progress).toHaveCount(0);
+    await expect(composer).toHaveValue("Unsent draft");
+  } finally {
+    await agent.cleanup();
+  }
 });

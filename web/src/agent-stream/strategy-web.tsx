@@ -288,6 +288,7 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     isAuthoritativeHistoryReady,
     onNearBottomChange,
     onReadingPositionChange,
+    readingReplacements,
     onNearHistoryStart,
     isLoadingOlderHistory,
     hasOlderHistory,
@@ -316,11 +317,11 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
   }, []);
   const [followOutput, setFollowOutputr] = useState(true);
   const followOutputRef = useRef(followOutput);
-  const setFollowOutput = (value: boolean) => {
+  const setFollowOutput = useCallback((value: boolean) => {
     followOutputRef.current = value;
     setFollowOutputr(value);
     return value;
-  };
+  }, []);
   const lastKnownScrollTopRef = useRef(0);
   const mouseScrollGestureRef = useRef<
     | { kind: "scrollbar"; pointerId: number }
@@ -682,6 +683,7 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
   }, [cancelPendingStickToBottom, scheduleStickToBottom, scrollMessagesToBottom]);
 
   const readingAnchor = useRef<ReadingAnchor | null>(null);
+  const holdingDisclosure = useRef(false);
 
   // Settings hides the retained workspace. Restore the row before the first
   // visible paint, once wrapping at the new width can be measured.
@@ -690,8 +692,18 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     const anchor = readingAnchor.current;
     const readingHistory = focused && isActive && !followOutputRef.current;
     const widthChanged = anchor && anchor.width !== contentWidth;
-    if (readingHistory && widthChanged) restoreRowOffset(anchor);
-  }, [focused, isActive, contentWidth, restoreRowOffset]);
+    if (readingHistory && anchor && (widthChanged || readingReplacements)) {
+      restoreRowOffset({
+        ...anchor,
+        rowId: readingReplacements?.get(anchor.rowId) ?? anchor.rowId,
+      });
+    }
+    if (holdingDisclosure.current) {
+      holdingDisclosure.current = false;
+      const scroll = scrollContainerRef.current;
+      if (scroll && isScrollContainerAtBottom(scroll)) setFollowOutput(true);
+    }
+  }, [focused, isActive, contentWidth, restoreRowOffset, readingReplacements, setFollowOutput]);
 
   // Rows are laid out in DOM order, virtualized block first, so the first row whose bottom
   // clears the reading line is the one the reader is looking at.
@@ -784,6 +796,7 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     updateScrollMetrics();
     evaluateHistoryStart();
   }, [
+    setFollowOutput,
     evaluateHistoryStart,
     isJumpSettling,
     stopFollowingOutputFromUserIntent,
@@ -834,6 +847,7 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
       window.clearTimeout(timeout);
     };
   }, [
+    setFollowOutput,
     activationKey,
     forceStickToBottom,
     hasRouteBottomAnchorRequest,
@@ -1125,6 +1139,18 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
         cancelPendingStickToBottom();
         forceStickToBottom();
       },
+      holdRow: (rowId) => {
+        const container = scrollContainerRef.current;
+        const row = contentRef.current && findHistoryRowElement(contentRef.current, rowId);
+        if (!row || !container) return;
+        stopFollowingOutputFromUserIntent();
+        holdingDisclosure.current = true;
+        readingAnchor.current = {
+          rowId,
+          viewportOffset: row.getBoundingClientRect().top - container.getBoundingClientRect().top,
+          width: contentWidth,
+        };
+      },
       prepareForViewportChange: () => {
         if (!followOutputRef.current) {
           return;
@@ -1144,12 +1170,15 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
       cancelPendingStickToBottom();
     };
   }, [
+    setFollowOutput,
     cancelPendingStickToBottom,
     cancelMessageScroll,
     forceStickToBottom,
     isJumpSettling,
     scheduleStickToBottom,
     scrollToMessage,
+    stopFollowingOutputFromUserIntent,
+    contentWidth,
     viewportRef,
   ]);
 

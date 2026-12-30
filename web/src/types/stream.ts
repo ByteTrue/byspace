@@ -3,6 +3,7 @@ import type { AgentAttachment } from "@/protocol/agent-attachments";
 import type { AttachmentMetadata } from "@/types/attachment";
 
 export type StreamItem =
+  | TurnSummaryItem
   | UserMessageItem
   | AssistantMessageItem
   | ThoughtItem
@@ -213,4 +214,16 @@ export interface ApplyStreamEventResult {
   changedTail: boolean;
   changedHead: boolean;
   acknowledgedOptimisticMessageIds?: string[];
+}
+
+/** Display-only row. Never inserted into the session timeline. */
+export interface TurnSummaryItem {
+  kind: "turn_summary";
+  id: string;
+  timestamp: Date;
+  turnId?: string;
+  timelineCursor?: TimelinePosition;
+  expanded: boolean;
+  partial: boolean;
+  tools: import("@/tool-calls/detail-level/overview/model").OverviewSummary;
 }

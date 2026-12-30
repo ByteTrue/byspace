@@ -61,6 +61,7 @@ export interface ToolCallProps {
   isLastInSequence?: boolean;
   disableOuterSpacing?: boolean;
   onInlineDetailsHoverChange?: (hovered: boolean) => void;
+  onInlineExpandedChange?: (expanded: boolean) => void;
   onOpenFilePath?: (filePath: string) => void;
   defaultExpanded?: boolean;
   /** Opens this detail while a conversation occurrence is selected. */
@@ -88,11 +89,11 @@ export function areToolCallPropsEqual(previous: ToolCallProps, next: ToolCallPro
   if (previous.isLastInSequence !== next.isLastInSequence) return false;
   if (previous.disableOuterSpacing !== next.disableOuterSpacing) return false;
   if (previous.onInlineDetailsHoverChange !== next.onInlineDetailsHoverChange) return false;
+  if (previous.onInlineExpandedChange !== next.onInlineExpandedChange) return false;
   if (previous.onOpenFilePath !== next.onOpenFilePath) return false;
   if (previous.defaultExpanded !== next.defaultExpanded) return false;
   if (previous.revealDetail !== next.revealDetail) return false;
   if (previous.forceInline !== next.forceInline) return false;
   if (previous.maxDetailHeight !== next.maxDetailHeight) return false;
-  if (previous.followTail !== next.followTail) return false;
-  return true;
+  return previous.followTail === next.followTail;
 }

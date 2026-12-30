@@ -24,7 +24,7 @@ export interface OverviewToolCallGroup {
  * summarizes nested codemode calls through the same rules and a replayed badge cannot drift
  * from the rows it stands for.
  */
-export function buildOverviewGroup(run: ToolCallRun): OverviewToolCallGroup {
+export function summarizeToolCalls(calls: ToolCallRun["calls"]) {
   const editedFiles = new Set<string>();
   const readFiles = new Set<string>();
   let isLoading = false;
@@ -35,7 +35,7 @@ export function buildOverviewGroup(run: ToolCallRun): OverviewToolCallGroup {
   let otherToolCount = 0;
   let byspaceCallCount = 0;
 
-  for (const call of run.calls) {
+  for (const call of calls) {
     if (call.kind === "thought") {
       isLoading ||= call.status !== "ready";
       thoughtCount += 1;
@@ -72,6 +72,11 @@ export function buildOverviewGroup(run: ToolCallRun): OverviewToolCallGroup {
     otherToolCount,
     byspaceCallCount,
   };
+  return { summary, isLoading };
+}
+
+export function buildOverviewGroup(run: ToolCallRun): OverviewToolCallGroup {
+  const { summary, isLoading } = summarizeToolCalls(run.calls);
   return {
     mode: "overview",
     run,
