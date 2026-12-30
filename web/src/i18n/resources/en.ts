@@ -3998,6 +3998,8 @@ export const en = {
         customHint: "Enter an existing absolute folder path on this Host.",
         share: "Share instructions and skills",
         shareHint: "Link AGENTS.md, skills and rules from your main Codex setup on launch.",
+        unshareFailed:
+          "Couldn’t turn off sharing. Check the managed folder for changed or unrecognized links, then try again.",
         source: "Credential source",
         cli: "CLI login",
         key: "API key",

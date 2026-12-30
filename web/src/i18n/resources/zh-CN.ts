@@ -3904,6 +3904,7 @@ export const zhCN: TranslationResources = {
         customHint: "输入此主机上现有文件夹的绝对路径。",
         share: "共享指令和技能",
         shareHint: "启动时链接主 Codex 配置中的 AGENTS.md、技能和规则。",
+        unshareFailed: "无法关闭共享。请检查托管文件夹中是否有已更改或无法识别的链接，然后重试。",
         source: "凭据来源",
         cli: "CLI 登录",
         key: "API 密钥",
