@@ -32,6 +32,25 @@ func (r *agentRun) controlTurn(text string, done func(string)) {
 	r.client.next++
 	c := &turnControl{id: fmt.Sprint(r.client.next), steer: text != "", done: done}
 	frame := result{"method": method, "params": params, "id": r.client.next}
+	switch r.client.protocol {
+	case "opencode":
+		if text != "" {
+			done("OpenCode steering unavailable")
+			return
+		}
+		frame = result{"path": "/session/" + r.client.openCode.id + "/abort", "body": result{}}
+	case "pi", "omp":
+		frame = result{"id": c.id, "type": "abort"}
+		if text != "" {
+			frame["type"], frame["message"] = "steer", text
+		}
+	case "claude":
+		if text != "" {
+			done("Claude does not support steering")
+			return
+		}
+		frame = result{"type": "control_request", "request_id": c.id, "request": result{"subtype": "interrupt"}}
+	}
 	if r.client.protocol == "MSP" {
 		params["sessionId"], params["commandId"] = params["threadId"], museCommandID()
 		delete(params, "threadId")

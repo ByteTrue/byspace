@@ -1,0 +1,164 @@
+package main_test
+
+import "testing"
+
+func TestNativeProviderSelection(t *testing.T) {
+	_, c := toolFixture(t, "claude", "pi", "omp", "opencode")
+	rows := providerEntries(t, c)
+	for _, id := range []string{"claude", "pi", "opencode"} {
+		if rows[id]["source"] != "builtin" || rows[id]["status"] != "ready" {
+			t.Fatal(id, rows[id])
+		}
+	}
+	if rows["omp"] != nil && rows["omp"]["enabled"] != false {
+		t.Fatal(rows["omp"])
+	}
+	rpc(t, c, record{"type": "set_daemon_config_request", "config": record{"providers": record{"omp": record{"enabled": true}}}}, "set_daemon_config_response")
+	if row := providerEntries(t, c)["omp"]; row["enabled"] != true || row["defaultModeId"] != "ask" {
+		t.Fatal(row)
+	}
+}
+
+func TestNativeSessions(t *testing.T) {
+	f, c := toolFixture(t, "pi", "omp", "claude", "opencode")
+	rpc(t, c, record{"type": "set_daemon_config_request", "config": record{"providers": record{"omp": record{"enabled": true}}}}, "set_daemon_config_response")
+	for _, name := range []string{"pi", "omp", "claude", "opencode"} {
+		t.Run(name, func(t *testing.T) {
+			got := toolConversation(t, c, name, "hello")
+			if got["agent"] == nil {
+				t.Fatal(got)
+			}
+			id := got["agent"].(record)["id"].(string)
+			awaitProvider(t, c, id, "idle")
+			if m := message(t, c, id, "second", "again", "queue"); m["accepted"] != true {
+				t.Fatal(m)
+			}
+			awaitProvider(t, c, id, "idle")
+			rows := f.ok("agent", "logs", id)["entries"].([]any)
+			if len(rows) != 4 || rows[1].(record)["item"].(record)["text"] != "Hello" || rows[3].(record)["item"].(record)["text"] != "Resumed" {
+				t.Fatal(rows)
+			}
+		})
+	}
+}
+
+func TestNativeControls(t *testing.T) {
+	for provider, protocol := range map[string]string{"claude": "claude", "omp": "omp", "pi": "pi", "opencode": "opencode"} {
+		t.Run(provider, func(t *testing.T) {
+			f, c := toolFixture(t, provider)
+			rpc(t, c, record{"type": "set_daemon_config_request", "config": record{"providers": record{"omp": record{"enabled": true}}}}, "set_daemon_config_response")
+			got := toolConversation(t, c, provider, "permission")
+			id := got["agent"].(record)["id"].(string)
+			pending := awaitProvider(t, c, id, "permission")["pendingPermissions"].([]any)[0].(record)
+			send(t, c, record{"type": "session", "message": record{"type": "agent_permission_response", "agentId": id, "requestId": pending["id"], "response": record{"behavior": "deny"}}})
+			if msg := receive(t, c)["message"].(record); msg["type"] != "agent_permission_resolved" {
+				t.Fatal(msg)
+			}
+			awaitProvider(t, c, id, "idle")
+			rows := f.ok("agent", "logs", id)["entries"].([]any)
+			if len(rows) != 2 || rows[1].(record)["item"].(record)["text"] != "Denied" {
+				t.Fatal(rows)
+			}
+			message(t, c, id, "hang", "hold", "queue")
+			if out := rpc(t, c, record{"type": "cancel_agent_request", "agentId": id}, "cancel_agent_response"); out["error"] != nil || out["agent"].(record)["status"] != "idle" {
+				t.Fatal(out)
+			}
+			message(t, c, id, "exit", "exit", "queue")
+			if got := awaitProvider(t, c, id, "error"); got["lastError"] != protocol+" disconnected" && !(provider == "opencode" && got["lastError"] == "OpenCode server unavailable") {
+				t.Fatal(got)
+			}
+		})
+	}
+}
+
+func TestNativeModels(t *testing.T) {
+	_, c := toolFixture(t, "pi", "omp", "claude", "opencode")
+	rpc(t, c, record{"type": "set_daemon_config_request", "config": record{"providers": record{"omp": record{"enabled": true}}}}, "set_daemon_config_response")
+	refresh := func() map[string]record {
+		send(t, c, record{"type": "session", "message": record{"type": "refresh_providers_snapshot_request", "requestId": "refresh", "providers": []string{"pi", "omp", "claude", "opencode"}}})
+		entries := map[string]record{}
+		ack := false
+		for !ack || len(entries) == 0 {
+			msg := receive(t, c)["message"].(record)
+			switch msg["type"] {
+			case "refresh_providers_snapshot_response":
+				ack = true
+			case "providers_snapshot_update":
+				for _, v := range msg["payload"].(record)["entries"].([]any) {
+					row := v.(record)
+					entries[row["provider"].(string)] = row
+				}
+			default:
+				t.Fatal(msg)
+			}
+		}
+		return entries
+	}
+	entries := refresh()
+	for name, expected := range map[string]string{"claude": "fast", "pi": "demo/fast", "omp": "demo/fast", "opencode": "demo/fast"} {
+		row := entries[name]
+		if row["models"] == nil || row["models"].([]any)[0].(record)["id"] != expected {
+			t.Errorf("%s %v", name, row)
+		}
+	}
+}
+
+func TestNativeToolTimeline(t *testing.T) {
+	f, c := toolFixture(t, "pi", "omp", "claude", "opencode")
+	rpc(t, c, record{"type": "set_daemon_config_request", "config": record{"providers": record{"omp": record{"enabled": true}}}}, "set_daemon_config_response")
+	for _, provider := range []string{"pi", "omp", "claude", "opencode"} {
+		t.Run(provider, func(t *testing.T) {
+			a := toolConversation(t, c, provider, "details")["agent"].(record)
+			id := a["id"].(string)
+			awaitProvider(t, c, id, "idle")
+			rows := f.ok("agent", "logs", id)["entries"].([]any)
+			if len(rows) < 3 {
+				t.Fatal(rows)
+			}
+			row := rows[len(rows)-2].(record)["item"].(record)
+			if row["type"] != "tool_call" || row["status"] != "completed" || row["callId"] != "call_example" || row["name"] != "read" {
+				t.Fatal(row)
+			}
+		})
+	}
+}
+
+func TestNativeMaintenance(t *testing.T) {
+	f, c := toolFixture(t, "pi", "omp", "claude", "opencode")
+	request := func(name string) record {
+		return rpc(t, c, record{"type": "provider.installation.update.request", "provider": name}, "provider.installation.update.response")
+	}
+	if request("omp")["error"] == nil {
+		t.Fatal("disabled OMP must not update")
+	}
+	rpc(t, c, record{"type": "set_daemon_config_request", "config": record{"providers": record{"omp": record{"enabled": true}}}}, "set_daemon_config_response")
+	for _, id := range []string{"pi", "omp", "claude", "opencode"} {
+		sub := rpc(t, c, record{"type": "provider.installation.update.subscribe.request", "provider": id}, "provider.installation.update.subscribe.response")
+		if sub["update"] != nil {
+			t.Fatal(sub)
+		}
+		update := request(id)
+		if update["error"] != nil {
+			t.Errorf("%s: %v", id, update)
+			continue
+		}
+		for {
+			v := receive(t, c)["message"].(record)["payload"].(record)
+			if v["subscriptionId"] != sub["subscriptionId"] {
+				t.Fatal(v)
+			}
+			status := v["operation"].(record)["status"]
+			if status == "succeeded" {
+				break
+			}
+			if status != "running" {
+				t.Fatal(v)
+			}
+		}
+	}
+	for _, id := range []string{"claude", "opencode"} {
+		if b, e := f.cmd("provider", "login", id).CombinedOutput(); e != nil || string(b) != "local login\n" {
+			t.Errorf("%s: %s %v", id, b, e)
+		}
+	}
+}

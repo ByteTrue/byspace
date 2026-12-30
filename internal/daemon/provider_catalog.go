@@ -16,6 +16,10 @@ type providerTool struct {
 }
 
 var providerTools = []providerTool{
+	{"claude", "Claude", []string{"claude"}, false, "https://code.claude.com/docs/en/setup#install-claude-code"},
+	{"opencode", "OpenCode", []string{"opencode"}, false, "https://opencode.ai/docs/"},
+	{"pi", "Pi", []string{"pi"}, false, "https://pi.dev/docs/latest/quickstart"},
+	{"omp", "Oh My Pi", []string{"omp"}, false, "https://github.com/can1357/oh-my-pi#install"},
 	{"copilot", "Copilot", []string{"copilot", "--acp"}, false, "https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli"},
 	{"antigravity", "Antigravity", []string{"agy", "acp"}, false, "https://antigravity.google/docs/getting-started?tab=cli"},
 	{"mistral-vibe", "Mistral Vibe", []string{"vibe-acp"}, false, "https://docs.mistral.ai/mistral-vibe/introduction/install"},
@@ -57,6 +61,9 @@ func (a *access) resolveTool(id string) (providerTool, result, bool) {
 		if len(blocked) != 0 {
 			cfg["disallowedTools"] = blocked
 		}
+	}
+	if base == "omp" && cfg["enabled"] != true {
+		cfg = combineProvider(cfg, result{"enabled": false})
 	}
 	if label := str(cfg["label"]); label != "" {
 		t.label = label
@@ -134,6 +141,12 @@ func (a *access) toolEntries(cwd string) []result {
 		}
 		if providerLogin[tool.id] != nil && cfg["command"] == nil && len(object(cfg["env"])) == 0 {
 			row["signInCommand"] = "byspace provider login " + id
+		}
+		if modes, mode, ok := nativeModes(tool.id); ok {
+			row["modes"], row["defaultModeId"] = modes, nullable(mode)
+			if id == tool.id {
+				row["source"] = "builtin"
+			}
 		}
 		if id == "copilot" {
 			row["source"] = "builtin"
@@ -250,4 +263,18 @@ func (a *access) rememberCatalog(id, cwd string, data result) {
 		out.modes, out.mode = prev.modes, prev.mode
 	}
 	a.sessions.catalogs[key] = out
+}
+
+func nativeModes(id string) ([]result, string, bool) {
+	switch id {
+	case "omp":
+		return []result{{"id": "ask", "label": "Always Ask"}, {"id": "write", "label": "Write Approval"}}, "ask", true
+	case "pi":
+		return []result{}, "", true
+	case "claude":
+		return []result{{"id": "default", "label": "Always Ask"}, {"id": "plan", "label": "Plan Mode"}}, "default", true
+	case "opencode":
+		return []result{{"id": "build", "label": "Build"}, {"id": "plan", "label": "Plan"}}, "", true
+	}
+	return nil, "", false
 }

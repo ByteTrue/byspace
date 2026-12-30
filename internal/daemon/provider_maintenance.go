@@ -16,6 +16,7 @@ import (
 // Only fixed interactive entry points, never the command from a settings
 // patch. Account selection, browser handoff and login stay inside the CLI.
 var providerLogin = map[string][]string{
+	"claude": {"claude", "auth", "login"}, "opencode": {"opencode", "auth", "login"},
 	"copilot": {"copilot"}, "antigravity": {"agy"}, "mistral-vibe": {"vibe", "--setup"}, "muse": {"muse", "login"}, "fx": {"fx", "login"}, "hoplite": {"hoplite", "login"},
 }
 
@@ -40,7 +41,7 @@ func LoginProvider(ctx context.Context, home, id string, out, stderr io.Writer) 
 		return e
 	}
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
-	cmd.Dir, cmd.Env = dir, toolEnv(dir)
+	cmd.Dir, cmd.Env = dir, providerEnv(tool.id, dir)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, out, stderr
 	return cmd.Run()
 }
@@ -66,9 +67,18 @@ func toolEnv(dir string) []string {
 	return env
 }
 
+var providerUpdates = map[string][]string{
+	"copilot": {"update"}, "antigravity": {"update"}, "claude": {"update"}, "opencode": {"upgrade"}, "pi": {"update", "--self"}, "omp": {"update"},
+}
+
 func (a *access) canUpdateTool(p *peer, id string) bool {
 	t, cfg, ok := a.resolveTool(id)
-	return ok && id == t.id && (id == "copilot" || id == "antigravity") && cfg["command"] == nil && len(object(cfg["env"])) == 0 && cfg["enabled"] != false && a.caller(p).can("daemon.manage") && p.account == a.data.Accounts[0].ID
+	if id == "opencode" {
+		if url, e := a.externalOpenCode(); url != "" || e != nil {
+			return false
+		}
+	}
+	return ok && id == t.id && providerUpdates[id] != nil && cfg["command"] == nil && len(object(cfg["env"])) == 0 && cfg["enabled"] != false && a.caller(p).can("daemon.manage") && p.account == a.data.Accounts[0].ID
 }
 func (a *access) updateTool(p *peer, id string, out result) {
 	out["update"], out["error"] = nil, nil
@@ -128,8 +138,8 @@ func (a *access) updateTool(p *peer, id string, out result) {
 		a.mu.Unlock()
 		err := prepareToolHome(dir)
 		if err == nil {
-			cmd := exec.CommandContext(ctx, path, "update")
-			cmd.Dir, cmd.Env = dir, toolEnv(dir)
+			cmd := exec.CommandContext(ctx, path, providerUpdates[id]...)
+			cmd.Dir, cmd.Env = dir, providerEnv(tool.id, dir)
 			err = cmd.Run()
 		}
 		a.mu.Lock()
@@ -140,4 +150,17 @@ func (a *access) updateTool(p *peer, id string, out result) {
 			publish("succeeded", "Updated for new agents")
 		}
 	}()
+}
+
+func providerEnv(id, home string) []string {
+	env := toolEnv(home)
+	switch id {
+	case "claude":
+		dir := filepath.Join(home, ".claude")
+		env = append(env, "CLAUDE_CONFIG_DIR="+dir, "CLAUDE_SECURESTORAGE_CONFIG_DIR="+dir, "DISABLE_AUTOUPDATER=1")
+	case "pi", "omp":
+		dir := filepath.Join(home, "."+id, "agent")
+		env = append(env, "PI_CODING_AGENT_DIR="+dir, "PI_CODING_AGENT_SESSION_DIR="+filepath.Join(dir, "sessions"))
+	}
+	return env
 }

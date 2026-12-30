@@ -10,6 +10,7 @@ import (
 )
 
 type agentSessions struct {
+	openCode  openCodeServers
 	probing   bool
 	updates   map[string]result
 	instances result
@@ -127,7 +128,7 @@ func (a *access) runAgent(run *agentRun, register bool, ready func(error)) {
 			}
 			run.replies = nil
 		}
-		proc, err := launch(ctx, str(run.agent["cwd"]))
+		proc, err := launch(ctx, str(run.agent["cwd"]), initial)
 		var thread string
 		if err == nil {
 			defer proc.close()
@@ -146,17 +147,23 @@ func (a *access) runAgent(run *agentRun, register bool, ready func(error)) {
 			return
 		}
 		if err == nil && proc.protocol != "" {
-			for _, key := range []string{"currentModeId", "availableModes", "capabilities", "model"} {
+			for _, key := range []string{"currentModeId", "availableModes", "capabilities", "model", "providerCommands"} {
 				s[key] = initial[key]
 			}
 			a.rememberCatalog(provider, str(s["cwd"]), proc.catalog)
 		}
 		if err == nil && !register && s["persistence"] == nil {
 			s["persistence"] = result{"provider": provider, "sessionId": thread}
+			if proc.handle != "" {
+				object(s["persistence"])["nativeHandle"] = proc.handle
+			}
 			err = a.commitAgent(s, nil, false)
 		}
 		if err == nil && register {
 			s["persistence"] = result{"provider": provider, "sessionId": thread}
+			if proc.handle != "" {
+				object(s["persistence"])["nativeHandle"] = proc.handle
+			}
 			err = a.commitAgent(s, nil, true)
 			if err != nil {
 				s["persistence"] = nil

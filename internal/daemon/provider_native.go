@@ -1,0 +1,345 @@
+package daemon
+
+import (
+	"errors"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+func nativeMode(id string, s result) (string, error) {
+	modes, def, _ := nativeModes(id)
+	mode := str(s["currentModeId"])
+	if mode == "" || mode == "auto" {
+		return def, nil
+	}
+	for _, row := range modes {
+		if mode == row["id"] {
+			return mode, nil
+		}
+	}
+	return "", errors.New("Unsupported provider permission mode")
+}
+
+func nativeArgs(id, home string, s result) ([]string, error) {
+	mode, e := nativeMode(id, s)
+	if e != nil {
+		return nil, e
+	}
+	args := []string{}
+	switch id {
+	case "claude":
+		args = []string{"--print", "--output-format", "stream-json", "--verbose", "--input-format", "stream-json", "--permission-prompt-tool=stdio", "--include-partial-messages", "--strict-mcp-config", "--setting-sources=", "--permission-mode", mode}
+		if old := object(s["persistence"]); old != nil {
+			if !agentUUID.MatchString(str(old["sessionId"])) {
+				return nil, errors.New("Invalid Claude session ID")
+			}
+			args = append(args, "--resume", str(old["sessionId"]))
+		} else if s != nil {
+			args = append(args, "--session-id", str(s["id"]))
+		} else {
+			args = append(args, "--no-session-persistence")
+		}
+	case "pi":
+		// Pi has no built-in per-write authorization. Never enable unrestricted tools by default.
+		args = []string{"--mode", "rpc", "--no-extensions", "--no-skills", "--tools", "read,grep,find,ls"}
+	case "omp":
+		approval := "always-ask"
+		if mode == "write" {
+			approval = "write"
+		}
+		args = []string{"--mode", "rpc-ui", "--approval-mode", approval, "--no-skills", "--no-title"}
+	default:
+		return nil, errors.New("Provider protocol unavailable")
+	}
+	for _, key := range []string{"model", "thinkingOptionId"} {
+		if value := str(s[key]); value != "" {
+			if strings.HasPrefix(value, "-") || strings.ContainsRune(value, 0) {
+				return nil, errors.New("Invalid model or thinking level")
+			}
+			flag := "--model"
+			if key == "thinkingOptionId" {
+				flag = "--thinking"
+				if id == "claude" {
+					flag = "--effort"
+				}
+			}
+			args = append(args, flag, value)
+		}
+	}
+	if id == "claude" {
+		return args, nil
+	}
+	if s == nil {
+		args = append(args, "--no-session")
+	} else if p := object(s["persistence"]); p != nil {
+		file := str(p["nativeHandle"])
+		if !validPiFile(home, file) {
+			return nil, errors.New("Invalid Pi session file")
+		}
+		args = append(args, "--session", file)
+	}
+	return args, nil
+}
+func validPiFile(home, file string) bool {
+	rel, e := filepath.Rel(home, file)
+	if e != nil || !filepath.IsLocal(rel) || !filepath.IsAbs(file) || filepath.Ext(file) != ".jsonl" || filepath.Clean(file) != file {
+		return false
+	}
+	real, e := filepath.EvalSymlinks(file)
+	return e == nil && real == file
+}
+
+func (c *codexProcess) exchange(frame result) (result, error) {
+	id := newAgentID()
+	if c.protocol == "claude" {
+		frame = result{"type": "control_request", "request_id": id, "request": frame}
+	} else {
+		frame["id"] = id
+	}
+	timer := time.NewTimer(15 * time.Second)
+	defer timer.Stop()
+	select {
+	case c.send <- frame:
+	case <-c.done:
+		return nil, errors.New(c.protocol + " disconnected")
+	case <-timer.C:
+		return nil, errors.New("Provider write timed out")
+	}
+	for {
+		select {
+		case <-timer.C:
+			return nil, errors.New(c.protocol + " initialization timed out")
+		case m, ok := <-c.messages:
+			if !ok {
+				return nil, errors.New(c.protocol + " disconnected")
+			}
+			p := m.Params
+			if m.Method == "control_response" {
+				v := object(p["response"])
+				if v["request_id"] != id {
+					continue
+				}
+				if v["subtype"] != "success" {
+					return nil, errors.New("Claude initialization failed")
+				}
+				return object(v["response"]), nil
+			}
+			if m.Method == "response" && p["id"] == id {
+				if p["success"] != true {
+					return nil, errors.New(c.protocol + " rejected " + str(frame["type"]))
+				}
+				return object(p["data"]), nil
+			}
+			if m.Method == "control_request" || m.Method == "extension_ui_request" {
+				return nil, errors.New("Unexpected provider request during setup")
+			}
+		}
+	}
+}
+
+func nativeCommands(rows []any) []result {
+	commands := []result{}
+	for _, raw := range rows {
+		v := object(raw)
+		name := str(v["name"])
+		if name == "" {
+			name = str(raw)
+		}
+		if name != "" {
+			commands = append(commands, result{"name": name, "description": str(v["description"]), "argumentHint": str(v["argumentHint"]), "kind": "command"})
+		}
+	}
+	return commands
+}
+
+func (c *codexProcess) openNative(s result) (string, error) {
+	modes, _, _ := nativeModes(c.protocol)
+	mode, e := nativeMode(c.protocol, s)
+	if e != nil {
+		return "", e
+	}
+	s["availableModes"], s["currentModeId"] = modes, nullable(mode)
+	s["capabilities"] = result{"supportsStreaming": true, "supportsSessionPersistence": true, "supportsDynamicModes": true, "supportsMcpServers": false, "supportsReasoningStream": true, "supportsToolInvocations": true}
+	if c.openCode != nil {
+		return c.openCode.open(s)
+	}
+	if c.protocol == "claude" {
+		data, e := c.exchange(result{"subtype": "initialize"})
+		if e != nil {
+			return "", e
+		}
+		s["providerCommands"] = nativeCommands(array(data["commands"]))
+		id := str(s["id"])
+		if old := object(s["persistence"]); old != nil {
+			id = str(old["sessionId"])
+		}
+		return id, nil
+	}
+	state, e := c.exchange(result{"type": "get_state"})
+	if e != nil {
+		return "", e
+	}
+	id := str(state["sessionId"])
+	old := object(s["persistence"])
+	if id == "" || old != nil && (old["sessionId"] != id || old["nativeHandle"] != state["sessionFile"]) {
+		return "", errors.New("Provider session mismatch")
+	}
+	file := str(state["sessionFile"])
+	rel, err := filepath.Rel(c.home, file)
+	if err != nil || !filepath.IsLocal(rel) || filepath.Ext(file) != ".jsonl" {
+		return "", errors.New("Provider returned invalid session file")
+	}
+	c.handle = file
+	command := "get_commands"
+	if c.protocol == "omp" {
+		command = "get_available_commands"
+	}
+	data, e := c.exchange(result{"type": command})
+	if e != nil {
+		return "", e
+	}
+	s["providerCommands"] = nativeCommands(array(data["commands"]))
+	return id, nil
+}
+
+func (c *codexProcess) promptNative(id string, blocks []result) (result, error) {
+	if c.openCode != nil {
+		if e := c.subscribeOpenCode(); e != nil {
+			return nil, e
+		}
+		return c.openCode.prompt(blocks)
+	}
+	c.promptID = newAgentID()
+	var texts []string
+	var images []result
+	for _, v := range blocks {
+		if v["type"] == "text" {
+			texts = append(texts, str(v["text"]))
+		} else {
+			images = append(images, v)
+		}
+	}
+	frame := result{"type": "prompt", "id": c.promptID, "message": strings.Join(texts, "\n"), "streamingBehavior": "followUp"}
+	if len(images) > 0 {
+		frame["images"] = images
+	}
+	if c.protocol == "claude" {
+		for i, b := range blocks {
+			if b["type"] == "image" {
+				blocks[i] = result{"type": "image", "source": result{"type": "base64", "media_type": b["mimeType"], "data": b["data"]}}
+			}
+		}
+		frame = result{"type": "user", "session_id": id, "message": result{"role": "user", "content": blocks}, "parent_tool_use_id": nil}
+	}
+	select {
+	case c.send <- frame:
+		return result{"turn": result{"id": newAgentID()}}, nil
+	case <-c.done:
+		return nil, errors.New(c.protocol + " disconnected")
+	}
+}
+
+func (r *agentRun) nativeEnd(status string) bool {
+	if r.control != nil && !r.control.steer {
+		status = "interrupted"
+	}
+	return r.accept(codexMessage{Method: "turn/completed", Params: result{"turn": result{"id": object(r.agent["activeTurn"])["turnId"], "status": status}}})
+}
+func (r *agentRun) nativeText(text string, thinking bool) bool {
+	method := "item/agentMessage/delta"
+	if thinking {
+		method = "item/reasoning/textDelta"
+	}
+	return r.accept(codexMessage{Method: method, Params: result{"itemId": object(r.agent["activeTurn"])["turnId"], "delta": text}})
+}
+func (r *agentRun) acceptNative(m codexMessage) bool {
+	p := m.Params
+	if r.client.openCode != nil {
+		return r.acceptOpenCode(m)
+	}
+	if r.client.protocol == "claude" {
+		return r.acceptClaude(m)
+	}
+	switch m.Method {
+	case "tool_execution_start", "tool_execution_end":
+		status := "running"
+		if m.Method == "tool_execution_end" {
+			status = "completed"
+			if p["isError"] == true {
+				status = "failed"
+			}
+		}
+		return r.nativeTool(str(p["toolCallId"]), str(p["toolName"]), p["args"], p["result"], status)
+	case "extension_ui_request":
+		return r.nativeUI(p)
+	case "message_update":
+		delta := object(p["assistantMessageEvent"])
+		if delta["type"] == "text_delta" || delta["type"] == "thinking_delta" {
+			return r.nativeText(str(delta["delta"]), delta["type"] == "thinking_delta")
+		}
+	case "response":
+		if ctrl := r.control; ctrl != nil && p["id"] == ctrl.id {
+			if p["success"] != true {
+				r.finishControl("Provider rejected control")
+			} else if ctrl.steer {
+				r.finishControl("")
+			}
+			return false
+		}
+		if p["id"] == r.client.promptID {
+			if p["success"] != true {
+				r.fail("Provider rejected prompt")
+				return true
+			}
+			data := object(p["data"])
+			if data["agentInvoked"] == false || data["disposition"] == "handled" {
+				return r.nativeEnd("completed")
+			}
+		}
+	case "agent_end":
+		if p["isTerminal"] == false || p["willRetry"] != nil {
+			return false
+		}
+		return r.nativeEnd("completed")
+	case "agent_settled":
+		return r.nativeEnd("completed")
+	}
+	return false
+}
+
+// A tool notification only updates the timeline. Execution and approval are
+// separate protocol events, and never inferred from a displayed tool name.
+func (r *agentRun) nativeTool(id, name string, input, output any, status string) bool {
+	if id == "" {
+		return false
+	}
+	if r.client.tools == nil {
+		r.client.tools = map[string]result{}
+	}
+	prior := r.client.tools[id]
+	if input == nil {
+		input = prior["input"]
+	}
+	if name == "" {
+		name = str(prior["name"])
+	}
+	if name == "" {
+		return false
+	}
+	detail := result{"type": "unknown", "input": input, "output": output}
+	item := result{"type": "tool_call", "callId": id, "name": name, "status": status, "detail": detail, "error": nil}
+	if status == "failed" {
+		item["error"] = "Tool failed"
+	}
+	if status == "running" {
+		r.client.tools[id] = result{"name": name, "input": input}
+	} else {
+		delete(r.client.tools, id)
+	}
+	if r.a.commitAgent(r.agent, item, false) != nil {
+		r.fail("Could not persist tool event")
+		return true
+	}
+	return false
+}

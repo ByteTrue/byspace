@@ -236,6 +236,17 @@ func (r *agentRun) ask(m codexMessage) bool {
 		request["description"] = reason
 	}
 	switch m.Method {
+	case "provider/permission":
+		if _, _, ok := nativeModes(r.client.protocol); !ok {
+			return false
+		}
+		request["title"], request["name"], request["input"] = p["name"], p["name"], p["input"]
+		request["detail"] = result{"type": "unknown", "input": p["input"], "output": nil}
+		if len(array(p["questions"])) > 0 {
+			request["kind"] = "question"
+			meta["questions"] = p["questions"]
+			request["input"] = result{"questions": p["questions"]}
+		}
 	case "approval/requested":
 		if r.client.protocol != "MSP" {
 			return false
@@ -325,6 +336,12 @@ func (r *agentRun) answer(p *peer, id string, response result) bool {
 	if allow {
 		reply["decision"] = "accept"
 	}
+	if m.Method == "provider/permission" {
+		reply = r.nativeAnswer(m.Params, response)
+		if reply == nil {
+			return false
+		}
+	}
 	if m.Method == "approval/requested" {
 		choice := museChoice(m.Params, allow)
 		if choice == "" {
@@ -411,6 +428,9 @@ func (r *agentRun) answer(p *peer, id string, response result) bool {
 	}
 	delete(r.pending, id)
 	r.permissionEvent("permission_resolved", result{"requestId": id, "resolution": response})
+	if m.Method == "provider/permission" {
+		return r.writeNative(reply)
+	}
 	if m.Method == "approval/requested" {
 		r.client.next++
 		select {

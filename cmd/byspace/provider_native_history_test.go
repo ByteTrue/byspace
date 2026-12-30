@@ -1,0 +1,74 @@
+package main_test
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestNativeHistory(t *testing.T) {
+	f, c := toolFixture(t, "pi", "omp", "claude", "opencode")
+	rpc(t, c, record{"type": "set_daemon_config_request", "config": record{"providers": record{"omp": record{"enabled": true}}}}, "set_daemon_config_response")
+	w := rpc(t, c, record{"type": "workspace.create.request", "source": record{"kind": "managed_directory"}}, "workspace.create.response")["workspace"].(record)
+	cwd := w["workspaceDirectory"].(string)
+	for _, provider := range []string{"pi", "omp", "claude", "opencode"} {
+		t.Run(provider, func(t *testing.T) {
+			handle := "b0d60bcf-823c-403e-b8d8-2ca5918ca320"
+			if provider != "opencode" {
+				root := filepath.Join(f.home, provider, "."+provider, "agent", "sessions", "local")
+				if provider == "claude" {
+					root = filepath.Join(f.home, provider, ".claude", "projects", "local")
+				}
+				if err := os.MkdirAll(root, 0700); err != nil {
+					t.Fatal(err)
+				}
+				for _, dir := range []string{cwd, cwd + "-other"} {
+					id := handle
+					if dir != cwd {
+						id = "206de4b8-ab74-42f2-a497-9b83d889366b"
+					}
+					file, e := os.Create(filepath.Join(root, id+".jsonl"))
+					if e != nil {
+						t.Fatal(e)
+					}
+					enc := json.NewEncoder(file)
+					if provider != "claude" {
+						enc.Encode(record{"type": "session", "id": id, "cwd": dir})
+					}
+					for i, role := range []string{"user", "assistant"} {
+						msg := record{"role": role, "content": []record{{"type": "text", "text": role}}}
+						if provider == "claude" {
+							enc.Encode(record{"type": role, "sessionId": id, "cwd": dir, "message": msg})
+						} else {
+							var parent any
+							if i == 1 {
+								parent = "user"
+							}
+							enc.Encode(record{"type": "message", "id": role, "parentId": parent, "message": msg})
+						}
+					}
+					file.Close()
+				}
+			} else {
+				handle = "ses_past"
+			}
+			req := record{"type": "fetch_recent_provider_sessions_request", "providers": []string{provider}, "cwd": cwd}
+			listed := rpc(t, c, req, "fetch_recent_provider_sessions_response")
+			if len(listed["entries"].([]any)) != 1 || listed["entries"].([]any)[0].(record)["providerHandleId"] != handle {
+				t.Fatal(listed)
+			}
+			imp := record{"type": "import_agent_request", "providerId": provider, "workspaceId": w["id"], "cwd": cwd, "providerHandleId": "206de4b8-ab74-42f2-a497-9b83d889366b"}
+			if out := rpc(t, c, imp, "status"); out["status"] != "agent_create_failed" {
+				t.Fatal(out)
+			}
+			imp["providerHandleId"] = handle
+			if out := rpc(t, c, imp, "status"); out["status"] != "agent_resumed" || out["timelineSize"] != float64(2) {
+				t.Fatal(out)
+			}
+			if out := rpc(t, c, imp, "status"); out["status"] != "agent_create_failed" {
+				t.Fatal(out)
+			}
+		})
+	}
+}
