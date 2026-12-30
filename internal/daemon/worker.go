@@ -34,6 +34,7 @@ func ServeWorker(ctx context.Context, home string, in io.Reader, out io.Writer) 
 		return err
 	}
 	defer acl.db.Close()
+	acl.restoreTerminals()
 	if err := acl.loadPassword(live, deployment); err != nil {
 		return err
 	}
@@ -132,6 +133,13 @@ func ServeWorker(ctx context.Context, home string, in io.Reader, out io.Writer) 
 			}
 			var data result
 			switch command.Action {
+			case "terminal":
+				acl.mu.Lock()
+				data, err = acl.terminalCLI(command.Terminal)
+				acl.mu.Unlock()
+				if err != nil {
+					data = result{"error": err.Error()}
+				}
 			case "access":
 				data = acl.owner(command.Access)
 				data["listen"] = listener.Addr().String()

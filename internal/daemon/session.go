@@ -15,6 +15,8 @@ import (
 
 // A physical connection, never clientId, owns the writer, liveness and subscriptions.
 type peer struct {
+	streams                 map[byte]*terminalStream
+	terminalViews           map[string]terminalRequest
 	private                 bool
 	workspaceViews          map[string]*workspaceView
 	lastInfo                result
@@ -32,6 +34,8 @@ type peer struct {
 }
 
 type outbound struct {
+	binary    []byte
+	stream    *terminalStream
 	flushed   chan struct{}
 	frame     result
 	closeCode int
@@ -67,6 +71,7 @@ func (a *access) serverInfo(p *peer) result {
 		"permissions": current.Permissions, "currentAccount": current.summary(),
 		"currentCredentialId": credentialID,
 		"features": result{
+			"terminalCollection": true, "terminal-restore-modes": true, "terminal-size-ownership": true, "workspaceTerminals": true, "terminalCreateWithId": true, "terminalsSurviveRestart": true,
 			"workspaceArchiveList": true, "workspaceArchiveUndo": true, "workspaceRecovery": true, "workspaceArchiveWarnings": true,
 			"directorySync": true, "workspaceLabels": true, "workspaceMultiplicity": true, "projectlessWorkspaces": true, "workspacePinning": true,
 			"projectGithubClone": true, "stableProjectIdentity": true, "projectAdd": true, "projectList": true, "projectCreateDirectory": true,
@@ -132,11 +137,15 @@ func (a *access) changed() {
 			}
 		}
 		if !ok {
+			p.releaseTerminal("")
 			delete(a.peers, p)
 			p.offer(outbound{closeCode: 4401})
 			continue
 		}
 		caller := a.caller(p)
+		if !caller.can("workspace.read") {
+			p.releaseTerminal("")
+		}
 		if !caller.active() {
 			continue
 		}
@@ -170,7 +179,15 @@ func (p *peer) write(done <-chan struct{}) {
 				p.ws.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(msg.closeCode, "Device access revoked"))
 				return
 			}
-			err := p.ws.writeSession(msg.frame)
+			var err error
+			if msg.binary != nil {
+				if msg.stream.closed.Load() {
+					continue
+				}
+				err = p.ws.writeFrame(1, msg.binary)
+			} else {
+				err = p.ws.writeSession(msg.frame)
+			}
 			if msg.flushed != nil {
 				close(msg.flushed)
 			}
@@ -186,6 +203,7 @@ func (a *access) serve(p *peer) {
 	defer func() {
 		close(done)
 		a.mu.Lock()
+		p.releaseTerminal("")
 		if a.peers[p] {
 			delete(a.peers, p)
 			a.clientsChanged()
@@ -211,11 +229,15 @@ func (a *access) serve(p *peer) {
 		}
 		a.mu.Lock()
 		if a.peers[p] {
+			if b := ws.terminalFrame; b != nil {
+				ws.terminalFrame = nil
+				a.terminalBinary(p, b)
+			}
 			switch in.Type {
 			case "ping":
 				p.offer(outbound{frame: result{"type": "pong"}})
 			case "session":
-				if !a.directoryFrame(p, in.Message) {
+				if !a.terminalFrame(p, in.Message) && !a.directoryFrame(p, in.Message) {
 					var r AccessRequest
 					if json.Unmarshal(in.Message, &r) == nil {
 						a.dispatch(p, r)
@@ -273,6 +295,7 @@ func (a *access) dispatch(p *peer, r AccessRequest) {
 		}
 		p.emit(response, result{"requestId": r.RequestID, "evicted": len(targets)})
 		for _, other := range targets {
+			other.releaseTerminal("")
 			delete(a.peers, other)
 			other.offer(outbound{closeCode: 4401})
 		}
@@ -328,6 +351,9 @@ func (a *access) dispatch(p *peer, r AccessRequest) {
 			p.subscribe(data, topic)
 		}
 	case "subscription.release.request":
+		if r.SubscriptionID != "" {
+			p.releaseTerminal(r.SubscriptionID)
+		}
 		delete(p.subscriptions, r.SubscriptionID)
 		delete(p.events, r.SubscriptionID)
 		delete(p.workspaceViews, r.SubscriptionID)

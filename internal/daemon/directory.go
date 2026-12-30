@@ -144,6 +144,9 @@ func (a *access) directory(p *peer, r directoryRequest) (result, error) {
 		return nil, err
 	}
 	d.createdDir = ""
+	if r.Type == "archive_workspace_request" && out["archivedAt"] != nil {
+		a.archiveTerminals(r.WorkspaceID)
+	}
 	if d.disposeID != "" {
 		if err := removeManagedDirectory(a.home, d.disposeID); err == nil {
 			out["removedDirectory"] = true
