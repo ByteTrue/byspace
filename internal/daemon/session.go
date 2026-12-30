@@ -15,6 +15,9 @@ import (
 
 // A physical connection, never clientId, owns the writer, liveness and subscriptions.
 type peer struct {
+	uploads                 map[string]*pendingFile
+	downloads               map[string]download
+	files                   map[string]*fileWatch
 	private                 bool
 	workspaceViews          map[string]*workspaceView
 	lastInfo                result
@@ -32,6 +35,7 @@ type peer struct {
 }
 
 type outbound struct {
+	transfer  func() error
 	flushed   chan struct{}
 	frame     result
 	closeCode int
@@ -67,7 +71,7 @@ func (a *access) serverInfo(p *peer) result {
 		"permissions": current.Permissions, "currentAccount": current.summary(),
 		"currentCredentialId": credentialID,
 		"features": result{
-			"usageSources": true, "selectiveAgentTimeline": true, "agentTurnIdentity": true,
+			"uploadedImageAttachments": true, "projectCustomIcon": true, "workspaceFileEditing": true, "fileByteWrites": true, "usageSources": true, "selectiveAgentTimeline": true, "agentTurnIdentity": true,
 			"creationLifecycle": true, "agentRequestReceipts": true, "workspaceRequestReceipts": true,
 			"providersSnapshot": true, "providersSnapshotCwd": true, "providerInstallation": true,
 			"checkoutWorktreeList": true, "workspaceArchiveList": true, "workspaceArchiveUndo": true, "workspaceRecovery": true, "workspaceArchiveWarnings": true,
@@ -173,7 +177,12 @@ func (p *peer) write(done <-chan struct{}) {
 				p.ws.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(msg.closeCode, "Device access revoked"))
 				return
 			}
-			err := p.ws.writeSession(msg.frame)
+			var err error
+			if msg.transfer != nil {
+				err = msg.transfer()
+			} else {
+				err = p.ws.writeSession(msg.frame)
+			}
 			if msg.flushed != nil {
 				close(msg.flushed)
 			}
@@ -189,6 +198,13 @@ func (a *access) serve(p *peer) {
 	defer func() {
 		close(done)
 		a.mu.Lock()
+		for _, w := range p.files {
+			w.timer.Stop()
+		}
+		p.files = nil
+		for id := range p.uploads {
+			p.discardUpload(id)
+		}
 		if a.peers[p] {
 			delete(a.peers, p)
 			a.clientsChanged()
@@ -206,7 +222,8 @@ func (a *access) serve(p *peer) {
 			Type    string
 			Message json.RawMessage
 		}
-		if err := ws.readSession(&in); err != nil {
+		var upload []byte
+		if err := ws.readSession(&in, &upload); err != nil {
 			if errors.Is(err, badRecord) {
 				ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(1002, "Invalid session frame"), time.Now().Add(time.Second))
 			}
@@ -214,11 +231,16 @@ func (a *access) serve(p *peer) {
 		}
 		a.mu.Lock()
 		if a.peers[p] {
+			if upload != nil {
+				a.uploadFrame(p, upload)
+				a.mu.Unlock()
+				continue
+			}
 			switch in.Type {
 			case "ping":
 				p.offer(outbound{frame: result{"type": "pong"}})
 			case "session":
-				if !a.emptyTerminalDirectory(p, in.Message) && !a.agentFrame(p, in.Message) && !a.createFrame(p, in.Message) && !a.providerFrame(p, in.Message) && !a.directoryFrame(p, in.Message) {
+				if !a.fileFrame(p, in.Message) && !a.emptyTerminalDirectory(p, in.Message) && !a.agentFrame(p, in.Message) && !a.createFrame(p, in.Message) && !a.providerFrame(p, in.Message) && !a.directoryFrame(p, in.Message) {
 					var r AccessRequest
 					if json.Unmarshal(in.Message, &r) == nil {
 						a.dispatch(p, r)

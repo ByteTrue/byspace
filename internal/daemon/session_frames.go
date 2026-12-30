@@ -61,7 +61,7 @@ func (s *sessionSocket) writeSession(frame result) error {
 
 // One reader per physical connection preserves dispatch order and prevents
 // an incomplete or slow sequence from blocking other devices.
-func (s *sessionSocket) readSession(v any) error {
+func (s *sessionSocket) readSession(v any, upload *[]byte) error {
 	var data []byte
 	var encoded bool
 	for {
@@ -75,6 +75,10 @@ func (s *sessionSocket) readSession(v any) error {
 			}
 			data = b
 			break
+		}
+		if data == nil && len(b) >= 3 && b[0] >= 16 && b[0] <= 18 && b[1] != 0 && int(b[1])+2 <= len(b) {
+			*upload = b
+			return nil
 		}
 		if len(b) <= 4 || b[0] != 0x31 || b[1] != 1 || b[2] != 0 || b[3] > 7 {
 			return badRecord

@@ -124,7 +124,7 @@ func (a *access) sendAgent(p *peer, r agentRead, raw []byte) {
 			p.emit("send_agent_message_response", out)
 		}
 	}
-	if json.Unmarshal(raw, &m) != nil || strings.TrimSpace(m.Text) == "" || m.SourceAgentID != "" || len(m.Images)+len(m.Attachments) > 0 || m.ProviderSwitch != nil {
+	if json.Unmarshal(raw, &m) != nil || strings.TrimSpace(m.Text) == "" && len(m.Images)+len(m.Attachments) == 0 || m.SourceAgentID != "" || m.ProviderSwitch != nil {
 		reply("Unsupported message")
 		return
 	}
@@ -135,7 +135,7 @@ func (a *access) sendAgent(p *peer, r agentRead, raw []byte) {
 	var outcome sql.NullString
 	e := a.db.QueryRow("SELECT owner,content,outcome FROM agent_messages WHERE agent=? AND message=?", r.AgentID, m.MessageID).Scan(&who, &text, &outcome)
 	if e == nil {
-		if who != p.account || text != m.Text {
+		if who != p.account || text != messageContent(m.Text, m.Attachments, m.Images) {
 			reply("message_id_conflict")
 		} else if outcome.Valid {
 			reply(outcome.String)
@@ -164,6 +164,13 @@ func (a *access) sendAgent(p *peer, r agentRead, raw []byte) {
 		return
 	}
 	run := &agentRun{a: a, agent: s, text: m.Text, messageID: m.MessageID, owner: a.caller(p)}
+	var valid bool
+	run.attachments, valid = a.prepareAttachments(p, str(s["workspaceId"]), m.Attachments, m.Images)
+	if !valid {
+		reply("Invalid attachment")
+		return
+	}
+	run.receipt = messageContent(m.Text, m.Attachments, m.Images)
 	if run.prompt() != nil {
 		reply("Message not saved")
 		return

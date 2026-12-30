@@ -16,6 +16,8 @@ type agentSessions struct {
 	group   sync.WaitGroup
 }
 type agentRun struct {
+	attachments     []result
+	receipt         string
 	creationReplies []func(creation)
 
 	registered      func() error
@@ -69,7 +71,7 @@ func (a *access) runAgent(run *agentRun, register bool, ready func(error)) {
 					reason = err.Error()
 				}
 			}
-			if err != nil || run.text == "" {
+			if err != nil || run.text == "" && len(run.attachments) == 0 {
 				delete(a.sessions.running, id)
 			}
 			ready(err)
@@ -101,7 +103,7 @@ func (a *access) runAgent(run *agentRun, register bool, ready func(error)) {
 			a.mu.Unlock()
 			return
 		}
-		if run.text == "" {
+		if run.text == "" && len(run.attachments) == 0 {
 			done(nil)
 			a.mu.Unlock()
 			return
@@ -114,7 +116,7 @@ func (a *access) runAgent(run *agentRun, register bool, ready func(error)) {
 			}
 		}
 		a.mu.Unlock()
-		input := result{"threadId": thread, "input": []result{{"type": "text", "text": run.text}}}
+		input := result{"threadId": thread, "input": promptBlocks(run.text, run.attachments)}
 		if s["thinkingOptionId"] != nil {
 			input["effort"] = s["thinkingOptionId"]
 		}
@@ -145,6 +147,14 @@ func (r *agentRun) prompt() error {
 	s["status"], s["lastUserMessageAt"], s["requiresAttention"], s["attentionReason"] = "running", nowISO(), false, nil
 	delete(s, "lastError")
 	item := result{"type": "user_message", "text": r.text, "messageId": r.messageID, "clientMessageId": r.messageID, "author": result{"accountId": r.owner.ID, "label": r.owner.Label, "avatarRevision": r.owner.AvatarRevision}}
+	for _, v := range r.attachments {
+		if v["role"] == "image" && v["type"] == "uploaded_file" {
+			item["images"] = append(array(item["images"]), v)
+		}
+	}
+	if r.receipt != "" {
+		item["receipt"] = r.receipt
+	}
 	return r.a.commitAgent(s, item, false)
 }
 func (r *agentRun) fail(msg string) {
@@ -159,7 +169,7 @@ func (in *agentInput) validate() error {
 	if len([]rune(strings.TrimSpace(in.Config.Title))) > 200 {
 		return errors.New("Agent title exceeds 200 characters")
 	}
-	if !agentUUID.MatchString(in.AgentID) || in.Internal || in.Background || len(in.Config.McpServers) > 0 || len(in.Env) > 0 || len(in.Attachments) > 0 || len(in.Images) > 0 || len(in.Config.ToolPolicy) > 0 || len(in.Config.ProviderOptions) > 0 {
+	if !agentUUID.MatchString(in.AgentID) || in.Internal || in.Background || len(in.Config.McpServers) > 0 || len(in.Env) > 0 || len(in.Config.ToolPolicy) > 0 || len(in.Config.ProviderOptions) > 0 {
 		return errors.New("Unsupported Codex session options")
 	}
 	if mode := in.Config.ModeID; mode != "" && mode != "auto" && mode != "read-only" {

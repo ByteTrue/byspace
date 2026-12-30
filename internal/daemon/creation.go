@@ -305,6 +305,13 @@ func (a *access) createFrame(p *peer, raw []byte) bool {
 		return true
 	}
 	run := &agentRun{a: a, owner: caller, agent: agentSnapshot(in, ws), text: in.InitialPrompt, messageID: in.ClientMessageID}
+	var valid bool
+	run.attachments, valid = a.prepareAttachments(p, str(ws["id"]), in.Attachments, in.Images)
+	if !valid {
+		finish("agent", "invalid_attachment", "Invalid attachment")
+		return true
+	}
+	run.receipt = messageContent(run.text, in.Attachments, in.Images)
 	run.registered = func() error {
 		c.snapshot["agent"] = run.agent
 		return c.save(a, "agent_ready")

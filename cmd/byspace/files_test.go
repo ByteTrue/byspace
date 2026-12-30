@@ -1,0 +1,223 @@
+package main_test
+
+import (
+	"encoding/base64"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestExplorerSharedFiles(t *testing.T) {
+	f, addr := startPrivate(t)
+	c, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "note.txt"), []byte("hello"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	read := record{"type": "file_explorer_request", "cwd": root, "mode": "file", "path": "note.txt"}
+	if rpc(t, c, read, "file_explorer_response")["error"] == nil {
+		t.Fatal("unselected directory")
+	}
+	for _, title := range []string{"first", "second"} {
+		rpc(t, c, record{"type": "workspace.create.request", "source": record{"kind": "directory", "path": root}, "title": title}, "workspace.create.response")
+	}
+	got := rpc(t, c, read, "file_explorer_response")["file"].(record)
+	if got["content"] != "hello" || got["kind"] != "text" || got["revision"] == nil {
+		t.Fatal(got)
+	}
+	for _, p := range []string{"../note.txt", "/note.txt", "sub/../../note.txt"} {
+		read["path"] = p
+		if rpc(t, c, read, "file_explorer_response")["error"] == nil {
+			t.Fatal(p)
+		}
+	}
+	list := rpc(t, c, record{"type": "file_explorer_request", "cwd": root, "mode": "list"}, "file_explorer_response")
+	if len(list["directory"].(record)["entries"].([]any)) != 1 {
+		t.Fatal(list)
+	}
+}
+func TestExplorerConflict(t *testing.T) {
+	f, addr := startPrivate(t)
+	c, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	other, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	root := t.TempDir()
+	name := filepath.Join(root, "note")
+	if e := os.WriteFile(name, []byte("hello"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	for _, title := range []string{"writer", "observer"} {
+		rpc(t, c, record{"type": "workspace.create.request", "source": record{"kind": "directory", "path": root}, "title": title}, "workspace.create.response")
+	}
+	sub := rpc(t, other, record{"type": "fs.file.subscribe.request", "cwd": root, "path": "note", "subscriptionId": "1"}, "fs.file.subscribe.response")["initial"].(record)
+	write := record{"type": "fs.file.write.request", "cwd": root, "path": "note", "content": "first", "expectedRevision": sub["revision"], "expectedModifiedAt": sub["modifiedAt"]}
+	saved := rpc(t, c, write, "fs.file.write.response")["result"].(record)
+	if saved["status"] != "written" {
+		t.Fatal(saved)
+	}
+	if update := receive(t, other)["message"].(record)["payload"].(record); update["version"].(record)["revision"] != saved["revision"] {
+		t.Fatal(update)
+	}
+	write["content"] = "stale"
+	if conflict := rpc(t, other, write, "fs.file.write.response")["result"].(record); conflict["status"] != "conflict" || conflict["version"].(record)["revision"] != saved["revision"] {
+		t.Fatal(conflict)
+	}
+	if b, e := os.ReadFile(name); e != nil || string(b) != "first" {
+		t.Fatal(e, string(b))
+	}
+	if e := os.Remove(name); e != nil {
+		t.Fatal(e)
+	}
+	if update := receive(t, other)["message"].(record)["payload"].(record); update["version"].(record)["status"] != "missing" {
+		t.Fatal(update)
+	}
+}
+func TestExplorerTransfer(t *testing.T) {
+	f, addr := startPrivate(t)
+	c, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	root := t.TempDir()
+	rpc(t, c, record{"type": "workspace.create.request", "source": record{"kind": "directory", "path": root}}, "workspace.create.response")
+	if err := os.WriteFile(filepath.Join(root, "x.html"), []byte("<script>untrusted</script>"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	token := func() string {
+		out := rpc(t, c, record{"type": "file_download_token_request", "cwd": root, "path": "x.html"}, "file_download_token_response")
+		return "http://" + addr + "/api/files/download?token=" + out["token"].(string)
+	}
+	url := token()
+	fetch := func(url string, status int) {
+		r, e := http.Get(url)
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer r.Body.Close()
+		if r.StatusCode != status {
+			t.Fatal(r.Status)
+		}
+		if status == 200 {
+			b, _ := io.ReadAll(r.Body)
+			if !strings.HasPrefix(r.Header.Get("Content-Disposition"), "attachment") || string(b) != "<script>untrusted</script>" {
+				t.Fatal(r.Header)
+			}
+		}
+	}
+	fetch(url, 200)
+	fetch(url, 403)
+	url = token()
+	if err := os.WriteFile(filepath.Join(root, "x.html"), []byte("changed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	fetch(url, 409)
+	send(t, c, record{"type": "session", "message": record{"type": "file_explorer_request", "mode": "file", "cwd": root, "path": "x.html", "acceptBinary": true, "requestId": "r"}})
+	for _, op := range []byte{16, 17, 18} {
+		typ, b, e := c.ReadMessage()
+		if e != nil || typ != 2 || len(b) < 3 || b[0] != op || b[1] != 1 || b[2] != 'r' || op == 17 && string(b[3:]) != "changed" {
+			t.Fatal(e, string(b))
+		}
+	}
+}
+func TestExplorerUpload(t *testing.T) {
+	f, addr := codexFixture(t)
+	c, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	root := t.TempDir()
+	w := rpc(t, c, record{"type": "workspace.create.request", "source": record{"kind": "directory", "path": root}}, "workspace.create.response")["workspace"].(record)
+	var file record
+	for _, payload := range []string{"cut", "proof"} {
+		send(t, c, record{"type": "session", "message": record{"type": "file.upload.request", "fileName": "note.txt", "mimeType": "text/plain", "size": 5, "modifiedAt": "now", "requestId": "x"}})
+		meta := []byte(`{"mime":"text/plain","encoding":"binary","fileName":"note.txt","size":5,"modifiedAt":"now"}`)
+		for _, frame := range [][]byte{append([]byte{16, 1, 'x', 0, byte(len(meta))}, meta...), append([]byte{17, 1, 'x'}, payload...), {18, 1, 'x'}} {
+			if e := c.WriteMessage(2, frame); e != nil {
+				t.Fatal(e)
+			}
+		}
+		out := receive(t, c)["message"].(record)
+		if out["type"] != "file.upload.response" {
+			t.Fatal(out)
+		}
+		body := out["payload"].(record)
+		if payload == "cut" {
+			if body["file"] != nil || body["error"] == nil {
+				t.Fatal(body)
+			}
+			continue
+		}
+		file = body["file"].(record)
+		if b, e := os.ReadFile(file["path"].(string)); e != nil || string(b) != "proof" {
+			t.Fatal(body, e)
+		}
+	}
+	req := record{"type": "agent.create.request", "workspaceId": w["id"], "agentId": "21f332ae-77a7-4b22-bd19-780710628aa0", "config": record{"provider": "codex", "cwd": root, "modeId": "read-only"}, "initialPrompt": "verify", "clientMessageId": "first", "attachments": []record{file, {"type": "text", "mimeType": "text/plain", "text": "context 660"}}}
+	got := rpc(t, c, req, "agent.create.response")
+	if got["error"] != nil || got["agent"].(record)["lastError"] != "Received proof and context" {
+		t.Fatal(got)
+	}
+	file["path"] = filepath.Join(root, "other")
+	res := rpc(t, c, record{"type": "send_agent_message_request", "agentId": req["agentId"], "text": "verify", "attachments": []record{file}}, "send_agent_message_response")
+	if res["accepted"] != false || res["error"] != "Invalid attachment" {
+		t.Fatal(res)
+	}
+}
+
+func TestExplorerEntries(t *testing.T) {
+	f, addr := startPrivate(t)
+	c, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	root := t.TempDir()
+	rpc(t, c, record{"type": "workspace.create.request", "source": record{"kind": "directory", "path": root}}, "workspace.create.response")
+	entry := func(kind, name, parent, typ string, ok bool) record {
+		response := rpc(t, c, record{"type": "fs.entry." + kind + ".request", "cwd": root, "parentPath": parent, "path": parent, "name": name, "kind": typ}, "fs.entry."+kind+".response")
+		if response["success"] != ok {
+			t.Fatal(response)
+		}
+		return response
+	}
+	entry("create", "docs", ".", "directory", true)
+	entry("create", "note.txt", "docs", "file", true)
+	entry("create", "../other", "docs", "file", false)
+	if dup := entry("duplicate", "", "docs/note.txt", "", true); dup["duplicatedPath"] != "docs/note copy.txt" {
+		t.Fatal(dup)
+	}
+	entry("rename", "note.txt", "docs/note copy.txt", "", false)
+	entry("rename", "brief.txt", "docs/note copy.txt", "", true)
+	search := rpc(t, c, record{"type": "directory_suggestions_request", "cwd": root, "includeFiles": true, "query": "brf"}, "directory_suggestions_response")
+	if list := search["entries"].([]any); len(list) != 1 || list[0].(record)["path"] != "docs/brief.txt" {
+		t.Fatal(search)
+	}
+	entry("delete", "", "docs", "", true)
+	entry("delete", "", ".", "", false)
+	if _, e := os.Stat(filepath.Join(root, "docs")); !os.IsNotExist(e) {
+		t.Fatal(e)
+	}
+}
+
+func TestExplorerIconAndPermissions(t *testing.T) {
+	f, addr := startPrivate(t)
+	c, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	root := t.TempDir()
+	w := rpc(t, c, record{"type": "workspace.create.request", "source": record{"kind": "directory", "path": root}}, "workspace.create.response")["workspace"].(record)
+	invite := rpc(t, c, record{"type": "access.invitation.create.request", "targetKind": "new_account", "targetLabel": "Reader", "targetPermissions": []string{"daemon.read", "workspace.read"}}, "access.invitation.create.response")
+	reader, _ := invited(t, addr, invite["token"])
+	png := "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="
+	b, _ := base64.StdEncoding.DecodeString(png)
+	if e := os.WriteFile(filepath.Join(root, "favicon.png"), b, 0600); e != nil {
+		t.Fatal(e)
+	}
+	icon := rpc(t, reader, record{"type": "project_icon_request", "cwd": root}, "project_icon_response")
+	if icon["icon"].(record)["data"] != png {
+		t.Fatal(icon)
+	}
+	for _, typ := range []string{"file.upload.request", "fs.file.write.request", "fs.entry.delete.request", "project.icon.set.request"} {
+		if got := rpc(t, reader, record{"type": typ, "path": "favicon.png", "cwd": root, "projectId": w["projectId"]}, "rpc_error"); got["code"] != "permission_denied" {
+			t.Fatal(got)
+		}
+	}
+	if got := rpc(t, reader, record{"type": "file_explorer_request", "cwd": root, "path": "favicon.png", "maxBytes": 2, "mode": "file"}, "file_explorer_response"); got["error"] != "File is too large to display" {
+		t.Fatal(got)
+	}
+	if e := os.Symlink(t.TempDir(), filepath.Join(root, "link")); e == nil {
+		if got := rpc(t, reader, record{"type": "file_explorer_request", "cwd": root, "path": "link", "mode": "list"}, "file_explorer_response"); got["error"] == nil {
+			t.Fatal(got)
+		}
+	}
+}

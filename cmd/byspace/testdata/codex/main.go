@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 type obj = map[string]any
@@ -66,6 +67,17 @@ func main() {
 			}
 			continue
 		case "turn/start":
+			if a := req.Params["input"].([]any); len(a) == 3 && a[0].(obj)["text"] == "verify" && a[2].(obj)["text"] == "context 660" {
+				_, rest, _ := strings.Cut(a[1].(obj)["text"].(string), "Path: ")
+				name, _, _ := strings.Cut(rest, "\n")
+				if filepath.Base(name) == "note.txt" && strings.HasPrefix(filepath.Base(filepath.Dir(name)), "upload_") {
+					if b, e := os.ReadFile(name); e == nil && string(b) == "proof" {
+						enc.Encode(obj{"id": req.ID, "error": obj{"code": -32602, "message": "Received proof and context"}})
+						continue
+					}
+				}
+			}
+
 			if req.Params["input"].([]any)[0].(obj)["text"] == "ask" {
 				enc.Encode(obj{"id": req.ID, "result": obj{"turn": obj{"id": "turn"}}})
 				enc.Encode(obj{"method": "item/started", "params": obj{"item": obj{"type": "fileChange", "id": "f", "status": "inProgress"}}})
