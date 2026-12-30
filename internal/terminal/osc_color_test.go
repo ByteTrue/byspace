@@ -2,7 +2,9 @@ package terminal
 
 import (
 	"context"
+	"io"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -85,19 +87,19 @@ func TestAnswerOSCColorQueriesWritesReplies(t *testing.T) {
 	}
 }
 
-// All three queries in one chunk are answered.
-func TestAnswerOSCColorQueriesAnswersEach(t *testing.T) {
-	writer, reader := pipePair(t)
-	session := &Session{ptmx: writerOnly{writer}}
-	session.answerOSCColorQueries([]byte("\x1b]10;?\x1b]11;?\x1b]12;?"))
-
-	got, ok := readWithin(t, reader, 256, 2*time.Second)
-	if !ok {
-		t.Fatal("no reply")
-	}
-	for _, want := range []string{"\x1b]10;rgb:", "\x1b]11;rgb:", "\x1b]12;rgb:"} {
-		if !contains(got, want) {
-			t.Fatalf("reply %q lacks %q", got, want)
+func TestAnswerOSCColorQueriesAcrossReads(t *testing.T) {
+	const ask = "\x1b]12;?\a\x1b]10;?\x1b\\\x1b]10;?\a\x1b]11;?\x1b\\"
+	const want = "\x1b]12;rgb:e6e6/e6e6/e6e6\x1b\\\x1b]10;rgb:e6e6/e6e6/e6e6\x1b\\\x1b]10;rgb:e6e6/e6e6/e6e6\x1b\\\x1b]11;rgb:0b0b/0b0b/0b0b\x1b\\"
+	for i := 0; i <= len(ask); i++ {
+		writer, reader := pipePair(t)
+		session := &Session{ptmx: writerOnly{writer}}
+		session.answerOSCColorQueries([]byte("noise\x1b]10;?bad\a\x1b]11;?" + strings.Repeat("x", 100000)))
+		session.answerOSCColorQueries([]byte(ask[:i]))
+		session.answerOSCColorQueries([]byte(ask[i:] + "\x1b]12;?"))
+		writer.Close()
+		got, err := io.ReadAll(reader)
+		if err != nil || string(got) != want {
+			t.Fatalf("split %d: %q %v", i, got, err)
 		}
 	}
 }
@@ -111,14 +113,4 @@ func TestAnswerOSCColorQueriesIgnoresOtherOutput(t *testing.T) {
 	if got, wrote := readWithin(t, reader, 8, 200*time.Millisecond); wrote {
 		t.Fatalf("something was written for ordinary output: %q", got)
 	}
-}
-
-// contains reports whether haystack has needle.
-func contains(haystack, needle string) bool {
-	for i := 0; i+len(needle) <= len(haystack); i++ {
-		if haystack[i:i+len(needle)] == needle {
-			return true
-		}
-	}
-	return false
 }

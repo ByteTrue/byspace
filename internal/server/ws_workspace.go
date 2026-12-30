@@ -811,9 +811,10 @@ func (s *Server) resolveTerminalCommand(command string) string {
 
 func (s *Server) handleCreateTerminal(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req struct {
-		RequestID   string `json:"requestId"`
-		Cwd         string `json:"cwd"`
-		WorkspaceID string `json:"workspaceId"`
+		DefaultColors *terminal.DefaultColors `json:"defaultColors"`
+		RequestID     string                  `json:"requestId"`
+		Cwd           string                  `json:"cwd"`
+		WorkspaceID   string                  `json:"workspaceId"`
 		// AgentID: a terminal opened "for this agent" must start in that agent's cwd, not the
 		// daemon's. The client sends it whenever a session tab opens a shell.
 		AgentID string   `json:"agentId"`
@@ -828,18 +829,19 @@ func (s *Server) handleCreateTerminal(ctx context.Context, sink frameSink, raw j
 	_ = json.Unmarshal(raw, &req)
 
 	var rows, cols uint16
-	if req.Size != nil {
+	if req.Size != nil && terminal.ValidSize(int(req.Size.Rows), int(req.Size.Cols)) {
 		rows, cols = req.Size.Rows, req.Size.Cols
 	}
 	payload, err := s.commands().createTerminal(ctx, terminalCreateInput{
-		Cwd:         req.Cwd,
-		WorkspaceID: req.WorkspaceID,
-		AgentID:     req.AgentID,
-		Name:        req.Name,
-		Command:     req.Command,
-		Args:        req.Args,
-		Rows:        rows,
-		Cols:        cols,
+		DefaultColors: req.DefaultColors,
+		Cwd:           req.Cwd,
+		WorkspaceID:   req.WorkspaceID,
+		AgentID:       req.AgentID,
+		Name:          req.Name,
+		Command:       req.Command,
+		Args:          req.Args,
+		Rows:          rows,
+		Cols:          cols,
 	})
 	if err != nil {
 		_ = s.sendSessionMsg(ctx, sink, "terminal.create.response", map[string]any{
@@ -933,6 +935,17 @@ func pathWithinRoot(root, candidate string) bool {
 	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
 }
 
+type terminalRestoreOptions struct {
+	DefaultColors   *terminal.DefaultColors `json:"defaultColors"`
+	Mode            string                  `json:"mode"` // "live" | "visible-snapshot" | "full-snapshot"
+	Resume          *bool                   `json:"resume"`
+	ScrollbackLines *int                    `json:"scrollbackLines"`
+	Size            *struct {
+		Rows int `json:"rows"`
+		Cols int `json:"cols"`
+	} `json:"size"`
+}
+
 func (s *Server) handleSubscribeTerminal(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req struct {
 		RequestID       string `json:"requestId"`
@@ -940,15 +953,7 @@ func (s *Server) handleSubscribeTerminal(ctx context.Context, sink frameSink, ra
 		InitialSnapshot string `json:"initialSnapshot"`
 		// `restore` selects how the client catches up: replaying bytes is cheap but can be huge;
 		// a snapshot is bounded. Ignoring it meant every reconnect got both.
-		Restore *struct {
-			Mode            string `json:"mode"` // "live" | "visible-snapshot" | "full-snapshot"
-			Resume          *bool  `json:"resume"`
-			ScrollbackLines *int   `json:"scrollbackLines"`
-			Size            *struct {
-				Rows int `json:"rows"`
-				Cols int `json:"cols"`
-			} `json:"size"`
-		} `json:"restore"`
+		Restore *terminalRestoreOptions `json:"restore"`
 	}
 	_ = json.Unmarshal(raw, &req)
 
@@ -964,21 +969,19 @@ func (s *Server) handleSubscribeTerminal(ctx context.Context, sink frameSink, ra
 	}
 
 	slot := binding.slot
+	if req.Restore != nil && req.Restore.DefaultColors != nil {
+		s.applyTerminalControl(binding, terminalInput{Type: "palette", DefaultColors: req.Restore.DefaultColors, Intent: string(terminal.IntentClaim)})
+	}
+	if req.Restore != nil && req.Restore.Size != nil {
+		size := req.Restore.Size
+		s.applyTerminalControl(binding, terminalInput{Type: "resize", Rows: size.Rows, Cols: size.Cols, Intent: string(terminal.IntentClaim)})
+	}
 	_ = s.sendSessionMsg(ctx, sink, "terminal.subscribe.response", map[string]any{
 		"terminalId": req.TerminalID,
 		"slot":       slot,
 		"error":      nil,
 		"requestId":  req.RequestID,
 	})
-
-	// A subscribing client that reports its own size is claiming the terminal, exactly as Node does
-	// in handleSubscribeTerminalRequest. The subscribe frame is the first thing a remounting pane
-	// sends, and it carries the size it is about to render at; without applying it the pty keeps the
-	// size of whatever pane was focused before, and the client never sends a resize frame because it
-	// records this size as already sent.
-	if req.Restore != nil && req.Restore.Size != nil && s.boundTerminal(sink, slot) == sess {
-		terminal.ApplySize(sess, sinkOwnerToken(sink), uint16(req.Restore.Size.Rows), uint16(req.Restore.Size.Cols), terminal.IntentClaim)
-	}
 
 	// Restore mode decides what the client receives; see restorePlan below.
 	plan := planTerminalRestore(req.Restore)
@@ -1134,15 +1137,7 @@ func (s *Server) releaseTerminalSubscriptions(sink frameSink, terminalID string)
 }
 
 // restoreResumes reports whether the client asked to keep its grid and take only new bytes.
-func restoreResumes(restore *struct {
-	Mode            string `json:"mode"`
-	Resume          *bool  `json:"resume"`
-	ScrollbackLines *int   `json:"scrollbackLines"`
-	Size            *struct {
-		Rows int `json:"rows"`
-		Cols int `json:"cols"`
-	} `json:"size"`
-}) bool {
+func restoreResumes(restore *terminalRestoreOptions) bool {
 	return restore != nil && restore.Resume != nil && *restore.Resume
 }
 
@@ -1230,15 +1225,7 @@ type terminalRestorePlan struct {
 //
 // No restore field means the historical behaviour: snapshot then replay, which the app used
 // for a first mount.
-func planTerminalRestore(restore *struct {
-	Mode            string `json:"mode"`
-	Resume          *bool  `json:"resume"`
-	ScrollbackLines *int   `json:"scrollbackLines"`
-	Size            *struct {
-		Rows int `json:"rows"`
-		Cols int `json:"cols"`
-	} `json:"size"`
-}) terminalRestorePlan {
+func planTerminalRestore(restore *terminalRestoreOptions) terminalRestorePlan {
 	if restore == nil {
 		return terminalRestorePlan{sendSnapshot: true, sendReplay: true}
 	}

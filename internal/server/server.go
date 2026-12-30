@@ -1385,12 +1385,16 @@ func (s *Server) handleBinaryFrame(ctx context.Context, sink frameSink, raw []by
 		}
 	case terminal.OpcodeResize:
 		rsz, err := terminal.DecodeResizePayload(tf.Payload)
-		if err == nil {
-			sess := s.ensureTerminalSlot(tf.Slot, sink)
-			if sess != nil {
-				_ = sess.Resize(uint16(rsz.Rows), uint16(rsz.Cols))
-			}
+		if err != nil {
+			return
 		}
+		s.mu.Lock()
+		var binding *terminalBinding
+		if record := s.connectionRegistry.record(sink); record != nil {
+			binding = record.terminals[tf.Slot].binding
+		}
+		s.mu.Unlock()
+		s.applyTerminalControl(binding, terminalInput{Type: "resize", Rows: rsz.Rows, Cols: rsz.Cols, Intent: rsz.Intent})
 	}
 	_ = ctx
 }

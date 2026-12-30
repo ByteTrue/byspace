@@ -26,8 +26,14 @@ type OutputEvent struct {
 
 // Session manages a live PTY process, its output backlog, and active subscribers.
 type Session struct {
-	ID   string
-	Name string
+	deviceMu     sync.Mutex
+	sizeOwner    string
+	sizeResume   <-chan struct{}
+	paletteOwner string
+	colors       palette
+	colorQuery   colorQuery
+	ID           string
+	Name         string
 	// Title is the user's rename. It is separate from Name because Name is what the rename
 	// replaces and Title is what the client shows in the tab label.
 	Title         string
@@ -69,6 +75,7 @@ type Session struct {
 }
 
 type StartOptions struct {
+	DefaultColors *DefaultColors
 	ID            string
 	Name          string
 	Cwd           string
@@ -103,6 +110,10 @@ func StartSession(opts StartOptions) (*Session, error) {
 	cols := opts.Cols
 	if cols == 0 {
 		cols = 80
+	}
+
+	if !ValidSize(int(rows), int(cols)) {
+		return nil, fmt.Errorf("invalid terminal dimensions")
 	}
 
 	// Windows: point the PTY backend at the bundled ConPTY before the first pseudo console exists.
@@ -177,6 +188,7 @@ func StartSession(opts StartOptions) (*Session, error) {
 		exited:           make(chan struct{}),
 	}
 
+	s.colors, _ = opts.DefaultColors.resolve()
 	go s.readLoop()
 	// Reap the child in its own goroutine: without Wait the exit code is lost and a finished
 	// process stays a zombie until the session is closed.
@@ -504,36 +516,47 @@ func (s *Session) ClearAttention() {
 	s.mu.Unlock()
 }
 
-// terminalColorQueryResponses answers a program that asks the terminal for its colors.
-//
-// Ported from TERMINAL_OSC_COLOR_QUERY_RESPONSES. A TUI that adapts to the terminal's light/dark mode sends
-// OSC 10/11/12 and reads the reply; with no reply it falls back to its own default, which may be a light theme
-// rendered inside this app's dark one.
-//
-// The colors are the app's own theme, not the terminal's: BySpace renders the grid itself, so "the terminal
-// background" is the app's background.
-var terminalColorQueryResponses = map[string]string{
-	"10": "rgb:e6e6/e6e6/e6e6", // foreground
-	"11": "rgb:0b0b/0b0b/0b0b", // background
-	"12": "rgb:e6e6/e6e6/e6e6", // cursor
+// Only the PTY read loop advances this matcher. It never buffers the body
+// of a malformed OSC, and leaves every byte available to the renderer.
+type colorQuery struct {
+	step int
+	code byte
 }
 
-// answerOSCColorQueries writes replies for any color query in this chunk.
-//
-// A query can be split across reads — "\x1b]1" then "1;?" — so a chunk that ends inside a possible sequence is
-// skipped rather than half-answered: a malformed reply is worse than a late one, because the program reads it
-// as garbage in its input.
+func (q *colorQuery) feed(c byte) byte {
+	const prefix = "\x1b]10;?"
+	switch {
+	case q.step == len(prefix) && c == '\a', q.step == len(prefix)+1 && c == '\\':
+		q.step = 0
+		return q.code
+	case q.step == len(prefix) && c == '\x1b':
+		q.step++
+	case c == '\x1b':
+		q.step = 1
+	case q.step == 3 && c >= '0' && c <= '2':
+		q.code = c
+		q.step++
+	case q.step < len(prefix) && c == prefix[q.step]:
+		q.step++
+	default:
+		q.step = 0
+	}
+	return 0
+}
+
 func (s *Session) answerOSCColorQueries(chunk []byte) {
-	if s.ptmx == nil || !bytes.Contains(chunk, []byte("\x1b]")) {
+	if s.ptmx == nil || (s.colorQuery.step == 0 && bytes.IndexByte(chunk, 0x1b) < 0) {
 		return
 	}
-	for _, state := range []string{"10", "11", "12"} {
-		query := []byte("\x1b]" + state + ";?")
-		if !bytes.Contains(chunk, query) {
-			continue
+	var replies strings.Builder
+	for _, c := range chunk {
+		if digit := s.colorQuery.feed(c); digit != 0 {
+			code := "1" + string(digit)
+			replies.WriteString("\x1b]" + code + ";" + s.colorReply(digit) + "\x1b\\")
 		}
-		response := "\x1b]" + state + ";" + terminalColorQueryResponses[state] + "\x1b\\"
-		_, _ = s.ptmx.Write([]byte(response))
+	}
+	if replies.Len() != 0 {
+		_, _ = s.ptmx.Write([]byte(replies.String()))
 	}
 }
 

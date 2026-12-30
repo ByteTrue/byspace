@@ -63,7 +63,7 @@ func (s *Server) finishTerminal(sess *terminal.Session) {
 	}
 	s.mu.Unlock()
 	viewers.Wait()
-	terminal.ReleaseSizeOwnership(sess)
+	terminal.ReleaseDeviceClaims(sess)
 	s.mu.Lock()
 	for _, delivered := range s.terminalDelivered {
 		delete(delivered, sess.ID)

@@ -1000,33 +1000,35 @@ func (s *Server) handleTerminalParityOps(ctx context.Context, sink frameSink, ms
 			TerminalID string `json:"terminalId"`
 			RequestID  string `json:"requestId"`
 			Message    *struct {
-				Type   string `json:"type"`
-				Data   string `json:"data"`
-				Rows   uint16 `json:"rows"`
-				Cols   uint16 `json:"cols"`
-				Row    int    `json:"row"`
-				Col    int    `json:"col"`
-				Button int    `json:"button"`
-				Action string `json:"action"`
-				Intent string `json:"intent"`
+				DefaultColors *terminal.DefaultColors `json:"defaultColors"`
+				Type          string                  `json:"type"`
+				Data          string                  `json:"data"`
+				Rows          int                     `json:"rows"`
+				Cols          int                     `json:"cols"`
+				Row           int                     `json:"row"`
+				Col           int                     `json:"col"`
+				Button        int                     `json:"button"`
+				Action        string                  `json:"action"`
+				Intent        string                  `json:"intent"`
 			} `json:"message"`
 		}
 		_ = json.Unmarshal(raw, &req)
 		var message *terminalInput
 		if req.Message != nil {
 			message = &terminalInput{
-				Type:   req.Message.Type,
-				Data:   req.Message.Data,
-				Rows:   req.Message.Rows,
-				Cols:   req.Message.Cols,
-				Row:    req.Message.Row,
-				Col:    req.Message.Col,
-				Button: req.Message.Button,
-				Action: req.Message.Action,
-				Intent: req.Message.Intent,
+				DefaultColors: req.Message.DefaultColors,
+				Type:          req.Message.Type,
+				Data:          req.Message.Data,
+				Rows:          req.Message.Rows,
+				Cols:          req.Message.Cols,
+				Row:           req.Message.Row,
+				Col:           req.Message.Col,
+				Button:        req.Message.Button,
+				Action:        req.Message.Action,
+				Intent:        req.Message.Intent,
 			}
 		}
-		if err := s.commands().sendTerminalInput(req.TerminalID, message, sinkOwnerToken(sink)); err != nil {
+		if err := s.commands().sendTerminalInput(req.TerminalID, message, sink); err != nil {
 			_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{"requestId": req.RequestID, "requestType": "terminal.input.request", "error": err.Error(), "code": "handler_error"})
 			return
 		}

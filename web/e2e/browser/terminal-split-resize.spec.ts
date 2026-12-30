@@ -49,14 +49,14 @@ async function readXtermRows(page: Page): Promise<number | null> {
   return (await readXtermSize(page)).rows;
 }
 
-async function ptyRowsMatchXtermRows(
+async function ptyMatchesXterm(
   page: Page,
   harness: TerminalE2EHarness,
   terminalId: string,
 ): Promise<boolean> {
   const xterm = await readXtermSize(page);
   const pty = await readLatestPtySize(harness, terminalId);
-  return pty?.rows === xterm.rows;
+  return pty?.rows === xterm.rows && pty?.cols === xterm.cols;
 }
 
 async function verifySplitDownResizesPty(page: Page, harness: TerminalE2EHarness): Promise<void> {
@@ -97,14 +97,16 @@ async function verifySplitDownResizesPty(page: Page, harness: TerminalE2EHarness
       .toBeLessThan(beforeXterm.rows ?? Number.POSITIVE_INFINITY);
 
     // The PTY must follow the shrunken terminal, even though focus moved to the
-    // new pane. Today it stays stuck at the pre-split size until the terminal is
-    // clicked back into focus. This poll fails without the fix.
+    // new pane. Then refit the same unfocused owner on a width change.
     await expect
-      .poll(() => ptyRowsMatchXtermRows(page, harness, terminalInstance.id), {
+      .poll(() => ptyMatchesXterm(page, harness, terminalInstance.id), {
         message: "the PTY rows should match the resized terminal after split-down",
         timeout: 8_000,
       })
       .toBe(true);
+    await page.setViewportSize({ width: 1100, height: 900 });
+    await expect.poll(async () => (await readXtermSize(page)).cols).toBeLessThan(beforeXterm.cols!);
+    await expect.poll(() => ptyMatchesXterm(page, harness, terminalInstance.id)).toBe(true);
   });
 }
 

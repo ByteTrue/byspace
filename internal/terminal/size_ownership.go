@@ -1,7 +1,5 @@
 package terminal
 
-import "sync"
-
 // Terminal size ownership, ported from terminal-size-ownership.ts.
 //
 // Two clients can watch one terminal — a phone and a laptop. Without an owner, whichever
@@ -19,48 +17,69 @@ const (
 	IntentUpdate SizeIntent = "update"
 )
 
-// sizeOwners maps a session to the owner token that currently controls its size.
-var (
-	sizeOwnersMu sync.Mutex
-	sizeOwners   = map[*Session]string{}
-)
+// ValidSize bounds the backing grid before narrowing a wire dimension.
+func ValidSize(rows, cols int) bool {
+	return rows > 0 && cols > 0 && rows <= 4096 && cols <= 4096 && rows*cols <= 1<<20
+}
 
-// ApplySize applies a resize request subject to ownership. It reports whether it was applied.
+func canApply(owner, current string, intent SizeIntent) bool {
+	return owner != "" && (intent == IntentClaim || intent == IntentUpdate && current == owner)
+}
+
+// ApplySize serializes the ownership decision with the actual PTY resize.
 func ApplySize(sess *Session, owner string, rows, cols uint16, intent SizeIntent) bool {
-	if sess == nil || rows == 0 || cols == 0 {
+	if sess == nil || !ValidSize(int(rows), int(cols)) {
 		return false
 	}
-	sizeOwnersMu.Lock()
-	current, hasOwner := sizeOwners[sess]
-	if intent == IntentUpdate && hasOwner && current != owner {
-		sizeOwnersMu.Unlock()
+	sess.deviceMu.Lock()
+	defer sess.deviceMu.Unlock()
+	// Older clients omitted intent. Allow the first fit, never a takeover.
+	if intent == "" && (sess.sizeOwner == "" || sess.sizeOwner == owner) {
+		intent = IntentClaim
+	}
+	if !canApply(owner, sess.sizeOwner, intent) {
 		return false
 	}
-	if intent == IntentClaim {
-		sizeOwners[sess] = owner
+	if r, c := sess.Size(); r != rows || c != cols {
+		if err := sess.Resize(rows, cols); err != nil {
+			return false
+		}
 	}
-	sizeOwnersMu.Unlock()
-
-	curRows, curCols := sess.Size()
-	if curRows == rows && curCols == cols {
-		return true
-	}
-	_ = sess.Resize(rows, cols)
+	sess.sizeOwner = owner
+	sess.sizeResume = nil
 	return true
 }
 
-// ReleaseSizeOwnership drops a session's owner, used when the owning client disconnects.
-func ReleaseSizeOwnership(sess *Session) {
-	sizeOwnersMu.Lock()
-	delete(sizeOwners, sess)
-	sizeOwnersMu.Unlock()
+func ReleaseDeviceClaims(sess *Session) {
+	sess.deviceMu.Lock()
+	defer sess.deviceMu.Unlock()
+	sess.sizeOwner = ""
+	sess.sizeResume = nil
+	sess.paletteOwner = ""
+	sess.colors = palette{}
 }
 
-// ReleaseSizeOwnershipFor ignores delayed cleanup from a previous viewer.
-func ReleaseSizeOwnershipFor(sess *Session, owner string) {
-	sizeOwnersMu.Lock()
-	defer sizeOwnersMu.Unlock()
-	if sizeOwners[sess] == owner {
-		delete(sizeOwners, sess)
+func ReleaseDeviceClaimsFor(sess *Session, owner string, generation <-chan struct{}) {
+	sess.deviceMu.Lock()
+	defer sess.deviceMu.Unlock()
+	if sess.paletteOwner == owner {
+		sess.paletteOwner = ""
+		sess.colors = palette{}
+	}
+	if sess.sizeOwner == owner {
+		sess.sizeResume = generation
+		sess.sizeOwner = ""
+	}
+}
+
+// A split remounts the pane and briefly unsubscribes the same connection.
+// Restore only its last size claim, never across a new authorization
+// generation, a competing claim, or a different PTY.
+func ResumeSizeClaim(sess *Session, owner string, generation <-chan struct{}) {
+	sess.deviceMu.Lock()
+	defer sess.deviceMu.Unlock()
+	if generation != nil && sess.sizeResume == generation {
+		sess.sizeResume = nil
+		sess.sizeOwner = owner
 	}
 }

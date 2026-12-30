@@ -7,23 +7,16 @@ import { getTerminalBufferText, waitForTerminalContent } from "../support/helper
 const OSC11_CAPTURE_SCRIPT = `
 let captured = Buffer.alloc(0);
 
-function finish() {
-  process.stdout.write("BYSPACE_OSC11_CAPTURE:" + JSON.stringify(captured.toString("latin1")) + "\\n");
-  process.exit(0);
-}
-
-process.stdout.write("\\x1b]11;?\\x07");
-if (process.stdin.isTTY) {
-  process.stdin.setRawMode(true);
-}
-process.stdin.resume();
+process.stdin.setRawMode(true);
 process.stdin.on("data", (chunk) => {
   captured = Buffer.concat([captured, chunk]);
-  if (captured.includes(Buffer.from("rgb:"))) {
-    finish();
-  }
 });
-setTimeout(finish, 700);
+process.stdout.write("\\x1b]11;?\\x07");
+// Collect the entire reply window so a second responder fails the test.
+setTimeout(() => {
+  process.stdout.write("BYSPACE_OSC11_CAPTURE:" + captured.toString("hex") + ":END\\n");
+  process.exit(0);
+}, 700);
 `;
 
 test.describe("Terminal protocol queries", () => {
@@ -48,12 +41,22 @@ test.describe("Terminal protocol queries", () => {
       await terminal.pressSequentially("node osc11-capture.cjs\n", { delay: 0 });
 
       await waitForTerminalContent(page, (text) => text.includes("BYSPACE_OSC11_CAPTURE:"), 10_000);
-      await page.waitForTimeout(500);
-
-      const text = await getTerminalBufferText(page);
-
-      expect(text).toContain("rgb:0b0b/0b0b/0b0b");
-      expect(text).not.toContain("rgb:ffff/ffff/ffff");
+      const background = await page.evaluate(() => {
+        const view = window as Window & {
+          __byspaceTerminal?: { options: { theme?: { background?: string } } };
+        };
+        return view.__byspaceTerminal?.options.theme?.background;
+      });
+      expect(background).toMatch(/^#[a-fA-F0-9]{6}$/);
+      const rgb = background!
+        .slice(1)
+        .toLowerCase()
+        .match(/../g)!
+        .map((pair) => pair.repeat(2))
+        .join("/");
+      const expected = Buffer.from(`\x1b]11;rgb:${rgb}\x1b\\`).toString("hex");
+      const text = (await getTerminalBufferText(page)).replace(/\s/g, "");
+      expect(text).toContain(`BYSPACE_OSC11_CAPTURE:${expected}:END`);
     } finally {
       await harness.killTerminal(terminalInstance.id);
     }

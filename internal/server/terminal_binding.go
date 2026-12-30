@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"sync"
 
 	"github.com/ByteTrue/byspace/internal/terminal"
 )
@@ -16,13 +17,14 @@ type terminalAddress struct {
 }
 
 type terminalBinding struct {
-	sess   *terminal.Session
-	sink   frameSink
-	slot   uint8
-	access SessionContext
-	ready  chan struct{}
-	done   chan struct{}
-	stop   func()
+	claimMu sync.Mutex
+	sess    *terminal.Session
+	sink    frameSink
+	slot    uint8
+	access  SessionContext
+	ready   chan struct{}
+	done    chan struct{}
+	stop    func()
 }
 
 // Recheck the admission generation before each frame, including the initial
@@ -88,14 +90,19 @@ func (s *Server) bindTerminal(ctx context.Context, sink frameSink, sess *termina
 	}
 	b := &terminalBinding{sess: sess, sink: sink, slot: slot, access: access, ready: make(chan struct{}), done: make(chan struct{})}
 	record.terminals[slot] = terminalAddress{id: sess.ID, binding: b}
+	if access.principal.Authorization().Has("workspace.write") {
+		terminal.ResumeSizeClaim(sess, sinkOwnerToken(sink), access.revoked)
+	}
 	s.registerTerminalSubscriptionLocked(sink, sess.ID, func() {
 		close(b.done)
 		<-b.ready
 		b.stop()
+		b.claimMu.Lock()
+		defer b.claimMu.Unlock()
 		s.mu.Lock()
 		if record.terminals[slot].binding == b {
 			record.terminals[slot] = terminalAddress{id: sess.ID}
-			s.releaseTerminalBinding(sink, sess)
+			s.releaseTerminalBinding(b)
 		}
 		s.mu.Unlock()
 	})
@@ -120,6 +127,45 @@ func (s *Server) bindTerminal(ctx context.Context, sink frameSink, sess *termina
 
 // Called under Server.mu only for the displaced binding. Device claims must
 // match both the exact PTY and the connection that acquired them.
-func (s *Server) releaseTerminalBinding(sink frameSink, sess *terminal.Session) {
-	terminal.ReleaseSizeOwnershipFor(sess, sinkOwnerToken(sink))
+func (s *Server) releaseTerminalBinding(b *terminalBinding) {
+	terminal.ReleaseDeviceClaimsFor(b.sess, sinkOwnerToken(b.sink), b.access.revoked)
+}
+
+// All device controls require a live binding, even when addressed by ID.
+// Serialize the check and claim against teardown without holding Server.mu
+// across PTY operations.
+func (s *Server) applyTerminalControl(b *terminalBinding, message terminalInput) {
+	if b == nil {
+		return
+	}
+	b.claimMu.Lock()
+	defer b.claimMu.Unlock()
+	select {
+	case <-b.done:
+		return
+	default:
+	}
+	if s.boundTerminal(b.sink, b.slot) != b.sess {
+		return
+	}
+	owner := sinkOwnerToken(b.sink)
+	intent := terminal.SizeIntent(message.Intent)
+	if message.Type == "palette" {
+		b.sess.ApplyPalette(owner, message.DefaultColors, intent)
+	} else if message.Type == "resize" && terminal.ValidSize(message.Rows, message.Cols) {
+		terminal.ApplySize(b.sess, owner, uint16(message.Rows), uint16(message.Cols), intent)
+	}
+}
+
+func (s *Server) terminalBindingForID(sink frameSink, id string) *terminalBinding {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if record := s.connectionRegistry.record(sink); record != nil {
+		for _, address := range record.terminals {
+			if address.id == id {
+				return address.binding
+			}
+		}
+	}
+	return nil
 }

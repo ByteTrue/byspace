@@ -16,3 +16,8 @@ export function resolveTerminalTheme(active: Theme, preference: TerminalAppearan
   }
   return active;
 }
+
+export function terminalDefaultColors(theme: Theme) {
+  const { foreground, background, cursor } = theme.colors.terminal;
+  return { foreground, background, cursor };
+}

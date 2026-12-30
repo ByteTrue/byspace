@@ -48,3 +48,27 @@ func TestApplySizeIgnoresZeroDimensions(t *testing.T) {
 		t.Fatal("zero cols must be ignored")
 	}
 }
+
+func TestSizeUpdateRequiresCurrentClaim(t *testing.T) {
+	sess := newTestSession(t)
+	if ApplySize(sess, "phone", 40, 100, IntentUpdate) {
+		t.Fatal("unowned passive update resized the PTY")
+	}
+	if !ApplySize(sess, "desktop", 24, 80, IntentClaim) {
+		t.Fatal("same-size claim ignored")
+	}
+	if ApplySize(sess, "phone", 40, 100, IntentUpdate) {
+		t.Fatal("lost unchanged claim")
+	}
+	ReleaseDeviceClaimsFor(sess, "phone", nil)
+	if !ApplySize(sess, "desktop", 32, 90, IntentUpdate) {
+		t.Fatal("wrong disconnect cleared claim")
+	}
+	ReleaseDeviceClaimsFor(sess, "desktop", nil)
+	if ApplySize(sess, "desktop", 40, 100, IntentUpdate) {
+		t.Fatal("late update after release")
+	}
+	if ApplySize(sess, "phone", 65535, 65535, IntentClaim) {
+		t.Fatal("oversize claim")
+	}
+}
