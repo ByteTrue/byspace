@@ -22,6 +22,10 @@ type agentSessions struct {
 	group     sync.WaitGroup
 }
 type agentRun struct {
+	delegated       bool
+	authorized      func() bool
+	allowed         map[string]bool
+	systemPrompt    string
 	receipt         string
 	disposed        bool
 	cancel          context.CancelFunc
@@ -69,9 +73,20 @@ func (a *access) runAgent(run *agentRun, register bool, ready func(error)) {
 		return
 	}
 	ctx, cancel := context.WithCancel(a.sessions.ctx)
+	var options result
+	if a.codexInstance(provider) {
+		options = run.launchOptions()
+	} else if run.delegated {
+		ready(errors.New("Delegation requires a managed Codex instance"))
+		cancel()
+		return
+	}
 	run.cancel = cancel
 	initial := maps.Clone(run.agent)
 	a.sessions.running[id] = run
+	if !register {
+		a.settleWatches()
+	}
 	a.sessions.group.Add(1)
 	go func() {
 		defer a.sessions.group.Done()
@@ -80,6 +95,7 @@ func (a *access) runAgent(run *agentRun, register bool, ready func(error)) {
 			a.mu.Lock()
 			if a.sessions.running[id] == run {
 				delete(a.sessions.running, id)
+				a.settleWatches()
 			}
 			a.mu.Unlock()
 		}()
@@ -96,6 +112,7 @@ func (a *access) runAgent(run *agentRun, register bool, ready func(error)) {
 			}
 			if (err != nil || run.text == "" && len(run.attachments) == 0) && a.sessions.running[id] == run {
 				delete(a.sessions.running, id)
+				a.settleWatches()
 			}
 			ready(err)
 			for _, ack := range run.replies {
@@ -108,7 +125,7 @@ func (a *access) runAgent(run *agentRun, register bool, ready func(error)) {
 		if err == nil {
 			defer proc.close()
 			if proc.protocol == "" {
-				thread, err = proc.thread(run.agent)
+				thread, err = proc.thread(initial, options)
 			} else {
 				thread, err = proc.openTool(initial)
 			}
@@ -116,8 +133,8 @@ func (a *access) runAgent(run *agentRun, register bool, ready func(error)) {
 		a.mu.Lock()
 		run.client = proc
 		s := run.agent
-		if run.disposed {
-			done(errors.New("Workspace archived"))
+		if run.disposed || run.authorized != nil && !run.authorized() {
+			done(errors.New("Delegation or workspace no longer available"))
 			a.mu.Unlock()
 			return
 		}
@@ -158,6 +175,30 @@ func (a *access) runAgent(run *agentRun, register bool, ready func(error)) {
 			}
 		}
 		a.mu.Unlock()
+		if proc.protocol == "" {
+			if status, e := proc.userCommand(thread, run.text, run.delegated); status != "" || e != nil {
+				a.mu.Lock()
+				defer a.mu.Unlock()
+				if run.disposed {
+					done(errors.New("Agent archived"))
+					return
+				}
+				if e == nil {
+					s["status"], s["requiresAttention"], s["attentionReason"] = "idle", false, nil
+					e = a.commitAgent(s, result{"type": "assistant_message", "text": status}, false)
+				}
+				if e != nil {
+					run.fail(e.Error())
+				}
+				delete(a.sessions.running, id)
+				done(e)
+				if e == nil {
+					a.drain(id)
+				}
+				a.settleWatches()
+				return
+			}
+		}
 		input := result{"threadId": thread, "input": promptBlocks(run.text, run.attachments)}
 		if s["thinkingOptionId"] != nil {
 			input["effort"] = s["thinkingOptionId"]
@@ -170,7 +211,7 @@ func (a *access) runAgent(run *agentRun, register bool, ready func(error)) {
 		}
 		a.mu.Lock()
 		if run.disposed {
-			done(errors.New("Workspace archived"))
+			done(errors.New("Delegation or workspace no longer available"))
 			a.mu.Unlock()
 			return
 		}
@@ -231,7 +272,7 @@ func (in *agentInput) validate() error {
 	if len([]rune(strings.TrimSpace(in.Config.Title))) > 200 {
 		return errors.New("Agent title exceeds 200 characters")
 	}
-	if !agentUUID.MatchString(in.AgentID) || in.Internal || in.Background || len(in.Config.McpServers) > 0 || len(in.Env) > 0 || len(in.Config.ToolPolicy) > 0 || len(in.Config.ProviderOptions) > 0 {
+	if !agentUUID.MatchString(in.AgentID) || in.Internal || len(in.Config.McpServers) > 0 || len(in.Env) > 0 || len(in.Config.ToolPolicy) > 0 || len(in.Config.ProviderOptions) > 0 {
 		return errors.New("Unsupported Codex session options")
 	}
 	if strings.ContainsRune(in.Config.Model, 0) {

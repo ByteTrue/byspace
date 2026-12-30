@@ -141,6 +141,15 @@ func (r *agentRun) acceptTool(m codexMessage) bool {
 		return r.accept(codexMessage{Method: "turn/completed", Params: result{"turn": result{"id": turn, "status": status}}})
 	}
 	if m.Method != "" && m.ID != nil {
+		if m.Method != "session/request_permission" {
+			select {
+			case r.client.send <- result{"id": m.ID, "error": result{"code": -32601, "message": "Unsupported ACP request"}}:
+				return false
+			default:
+				r.fail("ACP response queue full")
+				return true
+			}
+		}
 		if m.Method == "session/request_permission" {
 			if m.Params["sessionId"] != session || str(object(m.Params["toolCall"])["toolCallId"]) == "" {
 				return !r.writeResult(m.ID, result{"outcome": result{"outcome": "cancelled"}})

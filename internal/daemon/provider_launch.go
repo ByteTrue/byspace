@@ -23,7 +23,7 @@ func (a *access) providerLaunch(id string) (launchProvider, error) {
 		if err != nil {
 			return nil, err
 		}
-		return func(ctx context.Context, cwd string) (*codexProcess, error) { return startCodex(ctx, dir, cwd, false) }, nil
+		return func(ctx context.Context, cwd string) (*codexProcess, error) { return startCodex(ctx, dir, cwd, true) }, nil
 	}
 	tool, cfg, ok := a.resolveTool(id)
 	if !ok || cfg["enabled"] == false {

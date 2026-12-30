@@ -39,6 +39,7 @@ func (a *access) recoverAgents(enabled bool, text string) error {
 	if e = rows.Err(); e != nil {
 		return e
 	}
+	defer a.settleWatches()
 	for _, c := range work {
 		s := c.s
 		id := str(s["id"])
@@ -86,6 +87,7 @@ func (d *directoryTx) suspendAgents(w result) error {
 }
 
 func (a *access) suspendRuntimes(workspace string) {
+	defer a.settleWatches()
 	for id, run := range a.sessions.running {
 		if run.agent["workspaceId"] != workspace {
 			continue
