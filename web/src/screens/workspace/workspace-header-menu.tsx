@@ -3,8 +3,19 @@ import { AdaptiveModalSheet, type SheetHeader } from "@/widgets/adaptive-modal-s
 import { WorkspaceHeaderArchive } from "@/screens/workspace/workspace-header-archive";
 import type { CompactWorkspaceActionQueue } from "@/screens/workspace/compact-action-queue";
 import type { WorkspaceScriptControls } from "@/screens/workspace/workspace-scripts-button";
-import { Copy, Ellipsis, Import as ImportIcon, Settings, Play, X } from "lucide-react";
+import {
+  Archive,
+  RotateCcw,
+  ChevronRight,
+  Copy,
+  Ellipsis,
+  Import as ImportIcon,
+  Settings,
+  Play,
+  X,
+} from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { RecoveryMenu, useRecovery } from "@/workspace-tabs/recovery";
 import { Button } from "@/ui/button";
 import {
   DropdownMenu,
@@ -145,6 +156,8 @@ export function WorkspaceHeaderMenuDesktop(props: WorkspaceHeaderWorkspaceAction
         onCloseAutoFocus={keepFocusElsewhere}
       >
         <WorkspaceHeaderWorkspaceActionItems {...props} />
+        <DropdownMenuSeparator />
+        <RecoveryMenu surface="header" />
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -165,7 +178,8 @@ export function WorkspaceHeaderMenuMobile({
   ...workspaceActions
 }: WorkspaceHeaderMenuMobileProps) {
   const { t } = useTranslation();
-  const [page, setPage] = useState<"closed" | "actions" | "scripts">("closed");
+  const [page, setPage] = useState<"closed" | "actions" | "scripts" | "archived">("closed");
+  const recovery = useRecovery(page !== "closed");
   const close = useCallback(() => {
     actionQueue.cancel();
     setPage("closed");
@@ -180,13 +194,16 @@ export function WorkspaceHeaderMenuMobile({
   const { renderContent, hasScripts } = scriptControls;
   const openActions = useCallback(() => setPage("actions"), []);
   const openScripts = useCallback(() => setPage("scripts"), []);
+  const defaultTitle =
+    page === "scripts"
+      ? t("workspace.scripts.title")
+      : t("workspace.header.actions.workspaceActions");
+  const openArchives = useCallback(() => setPage("archived"), []);
+  const chooseAgent = (id: string) => () => selectAction(() => recovery.open(id));
   const header = useMemo<SheetHeader>(
     () => ({
-      title:
-        page === "scripts"
-          ? t("workspace.scripts.title")
-          : t("workspace.header.actions.workspaceActions"),
-      back: page === "scripts" ? { onPress: openActions } : undefined,
+      title: page === "archived" ? t("workspace.tabs.actions.archivedAgents") : defaultTitle,
+      back: page === "scripts" || page === "archived" ? { onPress: openActions } : undefined,
       actions: (
         <Button
           variant="ghost"
@@ -198,7 +215,7 @@ export function WorkspaceHeaderMenuMobile({
         </Button>
       ),
     }),
-    [page, openActions, close, t],
+    [page, openActions, close, t, defaultTitle],
   );
   return (
     <>
@@ -219,13 +236,62 @@ export function WorkspaceHeaderMenuMobile({
         testID="workspace-header-menu"
         contentClassName="gap-1"
       >
+        {page === "archived" ? (
+          <>
+            {recovery.agents.map((agent) => (
+              <Button
+                variant="ghost"
+                size="lg"
+                key={agent.id}
+                className="w-full justify-start"
+                data-testid={`workspace-archived-agent-${agent.id}`}
+                onClick={chooseAgent(agent.id)}
+              >
+                <span className="truncate">{agent.title || agent.id}</span>
+              </Button>
+            ))}
+            {recovery.hasMore ? (
+              <Button variant="ghost" onClick={recovery.loadMore} disabled={recovery.isLoadingMore}>
+                {t("sessions.actions.loadMore")}
+              </Button>
+            ) : null}
+            {!recovery.available ? (
+              <span className="text-muted-foreground">
+                {recovery.error
+                  ? t("common.errors.daemonConnectionUnavailable")
+                  : t("sessions.empty")}
+              </span>
+            ) : null}
+          </>
+        ) : null}
         {page === "scripts" ? (
           <div className="flex flex-col gap-2" data-testid="workspace-scripts-menu">
             {renderContent(close)}
           </div>
-        ) : (
+        ) : null}
+        {page === "actions" ? (
           <CloseActionsContext value={selectAction}>
             <WorkspaceHeaderWorkspaceActionItems {...workspaceActions} />
+            <HeaderActionItem
+              data-testid="workspace-header-reopen-closed-tab"
+              disabled={!recovery.canReopen}
+              onSelect={recovery.reopen}
+            >
+              <RotateCcw />
+              {t("workspace.tabs.actions.reopenClosedTab")}
+            </HeaderActionItem>
+            <Button
+              variant="ghost"
+              size="lg"
+              className="w-full justify-start"
+              disabled={!recovery.available}
+              data-testid="workspace-header-archived-agents"
+              onClick={openArchives}
+            >
+              <Archive />
+              {t("workspace.tabs.actions.archivedAgents")}
+              <ChevronRight className="ml-auto" />
+            </Button>
             {hasScripts ? (
               <Button
                 variant="ghost"
@@ -245,7 +311,7 @@ export function WorkspaceHeaderMenuMobile({
               onClose={close}
             />
           </CloseActionsContext>
-        )}
+        ) : null}
       </AdaptiveModalSheet>
     </>
   );

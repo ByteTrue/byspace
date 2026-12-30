@@ -10,7 +10,9 @@ import {
   type ComponentType,
   type ReactElement,
 } from "react";
-import { Plus } from "lucide-react";
+import { useRecovery } from "@/workspace-tabs/recovery";
+import { formatCompactTimeAgo } from "@/lib/time";
+import { Archive, Plus } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Shortcut } from "@/widgets/shortcut";
 import { useKeyboardActionHandler } from "@/hooks/use-keyboard-action-handler";
@@ -37,14 +39,19 @@ function LauncherRow({ item }: { item: WorkspaceTabLaunchItem }) {
   const handlePress = useCallback(() => item.launch({ kind: "replace", tabId }), [item, tabId]);
   const Icon = item.Icon as ComponentType<PanelIconProps> | undefined;
   return (
-    <Item variant="muted" size="sm" asChild className="text-left">
+    <Item
+      variant="muted"
+      size="sm"
+      asChild
+      className="min-h-11 gap-2 text-left focus:border-ring focus:bg-muted focus-visible:ring-0"
+    >
       <button
         type="button"
         aria-label={item.label}
         data-new-tab-launcher-row="true"
         disabled={item.disabled}
         onClick={handlePress}
-        tabIndex={-1}
+        tabIndex={item.id === "agent" ? 0 : -1}
         data-testid={`workspace-new-tab-${item.id}`}
         className="hover:bg-muted disabled:opacity-50"
       >
@@ -76,6 +83,9 @@ function useNewTabDescriptor() {
 const NewTabPanel = memo(function NewTabPanel(): ReactElement {
   const { host, tabId } = usePaneContext();
   const { isInteractive, focusPane } = usePaneFocus();
+  const { t } = useTranslation();
+  const recovery = useRecovery(host === "main" && isInteractive);
+  const chooseAgent = (id: string) => () => recovery.open(id, tabId);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const groups = useWorkspaceTabLaunchCatalog({
     purpose: host === "explorer" ? "supporting" : "primary",
@@ -90,7 +100,8 @@ const NewTabPanel = memo(function NewTabPanel(): ReactElement {
   useEffect(() => {
     const container = containerRef.current;
     if (!isInteractive || !container) return;
-    const rows = () => Array.from(container.querySelectorAll<HTMLElement>(ROW_SELECTOR));
+    const rows = () =>
+      Array.from(container.querySelectorAll<HTMLElement>(ROW_SELECTOR + ":enabled"));
     const focusFirstRow = () => rows()[0]?.focus({ preventScroll: true });
     function handlePointerDown(event: PointerEvent) {
       focusPane();
@@ -162,8 +173,9 @@ const NewTabPanel = memo(function NewTabPanel(): ReactElement {
       className="flex min-h-0 flex-1 flex-col"
       data-testid="workspace-new-tab-panel"
     >
-      <div className="flex grow flex-col items-center justify-center overflow-y-auto p-6">
-        <div className="flex w-full max-w-[380px] flex-col gap-12">
+      <div className="flex grow flex-col items-center overflow-y-auto p-6">
+        <div className="max-h-16 flex-1" />
+        <div className="flex w-full max-w-[380px] flex-col gap-8">
           {groups.map((group) => (
             <div key={group.id} className="flex flex-col gap-1">
               {group.label ? (
@@ -176,7 +188,39 @@ const NewTabPanel = memo(function NewTabPanel(): ReactElement {
               ))}
             </div>
           ))}
+          {host === "main" && recovery.agents.length > 0 ? (
+            <div className="flex flex-col gap-1">
+              <span className="px-0.5 text-sm leading-6 text-muted-foreground">
+                {t("workspace.tabs.actions.archivedAgents")}
+              </span>
+              {recovery.agents.slice(0, 3).map((agent) => (
+                <Item
+                  key={agent.id}
+                  variant="muted"
+                  size="sm"
+                  asChild
+                  className="min-h-11 gap-2 text-left focus:border-ring focus:bg-muted focus-visible:ring-0"
+                >
+                  <button
+                    type="button"
+                    data-new-tab-launcher-row="true"
+                    data-testid={`workspace-archived-agent-${agent.id}`}
+                    onClick={chooseAgent(agent.id)}
+                  >
+                    <Archive className="size-4 text-muted-foreground" />
+                    <span className="min-w-0 flex-1 truncate">{agent.title || agent.id}</span>
+                    {agent.archivedAt ? (
+                      <span className="text-muted-foreground">
+                        {formatCompactTimeAgo(agent.archivedAt)}
+                      </span>
+                    ) : null}
+                  </button>
+                </Item>
+              ))}
+            </div>
+          ) : null}
         </div>
+        <div className="flex-1" />
       </div>
     </div>
   );

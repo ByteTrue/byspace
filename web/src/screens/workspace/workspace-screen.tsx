@@ -125,6 +125,7 @@ import { confirmDialog } from "@/utils/confirm-dialog";
 import { useArchiveAgent } from "@/hooks/use-archive-agent";
 import { useStableEvent } from "@/lib/use-stable-event";
 import { buildProviderCommand } from "@/screens/workspace/provider-command-templates";
+import { RecoveryScope } from "@/workspace-tabs/recovery";
 import { generateDraftId } from "@/stores/draft-keys";
 import { resolveWorkspaceRouteId } from "@/utils/workspace-identity";
 import { useOpenAgentTabLabels } from "@/subagents/use-open-agent-tab-labels";
@@ -248,6 +249,11 @@ function getWorkspaceFileLocationFields(
     return { path: null };
   }
   return { path: target.path, lineStart: target.lineStart, lineEnd: target.lineEnd };
+}
+
+function agentForTabClose(serverId: string, agentId: string) {
+  const session = useSessionStore.getState().sessions[serverId];
+  return session?.agents?.get(agentId) ?? session?.agentDetails?.get(agentId);
 }
 
 function previewAgentIdFor(preview: CompactPreviewTarget | null): string | null {
@@ -2246,8 +2252,11 @@ function WorkspaceScreenContent({
           return;
         }
 
-        const agent =
-          useSessionStore.getState().sessions[normalizedServerId]?.agents?.get(agentId) ?? null;
+        const agent = agentForTabClose(normalizedServerId, agentId);
+        if (agent?.archivedAt) {
+          closeWorkspaceTabWithCleanup({ tabId, target: { kind: "agent", agentId } });
+          return;
+        }
         let closePolicy = resolveCloseAgentTabPolicy(agent);
         if (closePolicy.kind === "non-closable") {
           return;
@@ -3827,12 +3836,21 @@ function WorkspaceScreenContent({
     </RenderProfile>
   );
 
+  const recoveryScope = useMemo(
+    () => ({
+      serverId: normalizedServerId,
+      workspaceId: normalizedWorkspaceId,
+      workspaceKey: persistenceKey,
+      connected: isConnected,
+    }),
+    [normalizedServerId, normalizedWorkspaceId, persistenceKey, isConnected],
+  );
   if (gatedWorkspaceScreen) {
     return gatedWorkspaceScreen;
   }
   return (
     <WorkspaceContentProviders key={persistenceKey}>
-      {renderedWorkspaceScreen}
+      <RecoveryScope value={recoveryScope}>{renderedWorkspaceScreen}</RecoveryScope>
     </WorkspaceContentProviders>
   );
 }

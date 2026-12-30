@@ -431,6 +431,8 @@ describe("deriveAgentScreenViewState", () => {
         ...createBaseInput(),
         agent: createAgent("agent-1"),
         isArchived: true,
+        visibilityCatchUpStatus: "error",
+        visibilityCatchUpError: "agent is archived: agent-1",
         needsAuthoritativeSync: true,
       },
       memory: createBaseMemory(),

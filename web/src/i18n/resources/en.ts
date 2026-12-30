@@ -757,6 +757,8 @@ export const en = {
       },
       actions: {
         newTab: "New tab",
+        reopenClosedTab: "Reopen closed tab",
+        archivedAgents: "Archived agents",
         newAgent: "New agent",
         newTerminal: "New terminal",
         preparingTerminal: "Preparing terminal tab",

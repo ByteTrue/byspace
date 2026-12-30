@@ -59,7 +59,7 @@ import {
 } from "@/stores/workspace-layout-actions";
 import { normalizeWorkspaceTabTarget } from "@/workspace-tabs/identity";
 import { createValidatedPersistStorage } from "@/storage/validated-persist-storage";
-import { panelSupportsHost } from "@/panels/panel-manifest";
+import { panelResourceKey, panelSupportsHost } from "@/panels/panel-manifest";
 
 export {
   AMBIENT_PLACEMENT,
@@ -102,7 +102,53 @@ export interface OpenWorkspaceTabInput {
   state?: JsonValue;
 }
 
+interface ClosedTab {
+  target: WorkspaceTabTarget;
+  paneId: string;
+}
+
+function recordClosedTab(
+  history: WorkspaceLayoutStore["closedTabsByWorkspace"],
+  key: string,
+  pane: SplitPane | null,
+  target?: WorkspaceTabTarget,
+) {
+  if (
+    !target ||
+    !pane ||
+    target.kind === "draft" ||
+    target.kind === "new_tab" ||
+    target.kind === "terminal" ||
+    target.kind === "browser"
+  )
+    return history;
+  const previous = history[key] ?? [];
+  const resource = panelResourceKey(target);
+  return {
+    ...history,
+    [key]: [
+      { target, paneId: pane.id },
+      ...previous.filter((entry) => panelResourceKey(entry.target) !== resource),
+    ].slice(0, 10),
+  };
+}
+
+// An explicit open through any entry point consumes the same recovery entry.
+function forgetOpenedTab(
+  history: WorkspaceLayoutStore["closedTabsByWorkspace"],
+  key: string,
+  target: WorkspaceTabTarget,
+) {
+  const previous = history[key];
+  if (!previous?.length) return history;
+  const resource = panelResourceKey(target);
+  const next = previous.filter((entry) => panelResourceKey(entry.target) !== resource);
+  return next.length === previous.length ? history : { ...history, [key]: next };
+}
+
 interface WorkspaceLayoutStore {
+  closedTabsByWorkspace: Record<string, ClosedTab[]>;
+  reopenClosedTab: (workspaceKey: string) => string | null;
   layoutByWorkspace: Record<string, WorkspaceLayout>;
   splitSizesByWorkspace: Record<string, Record<string, number[]>>;
   explorerSidebarWidthByWorkspace: Record<string, number>;
@@ -560,6 +606,18 @@ export function createWorkspaceLayoutStore(
   return create<WorkspaceLayoutStore>()(
     persist(
       (set, get) => ({
+        closedTabsByWorkspace: {},
+        reopenClosedTab: (workspaceKey) => {
+          const entry = get().closedTabsByWorkspace[workspaceKey]?.[0];
+          if (!entry) return null;
+          return get().openTab({
+            workspaceKey,
+            target: entry.target,
+            intent: entry.target.kind === "agent" ? "reveal" : "new",
+            pin: entry.target.kind === "agent",
+            placement: { mode: "prefer", paneId: entry.paneId },
+          });
+        },
         layoutByWorkspace: {},
         splitSizesByWorkspace: {},
         explorerSidebarWidthByWorkspace: {},
@@ -615,6 +673,11 @@ export function createWorkspaceLayoutStore(
           const shouldPinAgent = input.pin === true && normalizedTarget.kind === "agent";
           set((state) => ({
             ...withoutFocusRestoration(state, normalizedWorkspaceKey),
+            closedTabsByWorkspace: forgetOpenedTab(
+              state.closedTabsByWorkspace,
+              normalizedWorkspaceKey,
+              normalizedTarget,
+            ),
             hiddenAgentIdsByWorkspace:
               normalizedTarget.kind !== "agent"
                 ? state.hiddenAgentIdsByWorkspace
@@ -831,6 +894,12 @@ export function createWorkspaceLayoutStore(
             }
 
             return {
+              closedTabsByWorkspace: recordClosedTab(
+                state.closedTabsByWorkspace,
+                normalizedWorkspaceKey,
+                closingPane,
+                closingTab?.target,
+              ),
               ...withoutFocusRestoration(state, normalizedWorkspaceKey),
               ...reconcileRememberedSidePane(state, normalizedWorkspaceKey, nextLayout),
               layoutByWorkspace: {
@@ -1023,7 +1092,14 @@ export function createWorkspaceLayoutStore(
               explorerSidebarPaneId,
               currentLayout.focusedPaneId,
             );
-            if (nextLayout === rawLayout) {
+            // The initial launcher already exists in the default layout. Publish it once
+            // hydration finishes even when reconciliation has no entities to add.
+            if (
+              nextLayout === rawLayout &&
+              (state.layoutByWorkspace[normalizedWorkspaceKey] ||
+                !snapshot.agentsHydrated ||
+                !snapshot.terminalsHydrated)
+            ) {
               return state;
             }
 

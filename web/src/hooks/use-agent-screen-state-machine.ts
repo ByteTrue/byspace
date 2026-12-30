@@ -251,6 +251,7 @@ export function deriveAgentScreenViewState({
   }
 
   if (
+    !(input.isArchived && input.agent) &&
     input.visibilityCatchUpStatus === "error" &&
     input.visibilityCatchUpError &&
     !input.hasHydratedHistoryBefore &&

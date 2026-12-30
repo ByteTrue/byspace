@@ -755,6 +755,8 @@ export const zhCN: TranslationResources = {
       },
       actions: {
         newTab: "新建标签页",
+        reopenClosedTab: "重新打开关闭的标签页",
+        archivedAgents: "已归档的智能体",
         newAgent: "新建 Agent",
         newTerminal: "新建 Terminal",
         preparingTerminal: "正在准备 Terminal 标签",
