@@ -39,7 +39,13 @@ func mutatePR(ctx context.Context, cwd string, action prAction, method string) e
 				return errors.New("choose a supported merge method")
 			}
 		}
-		if DetectForge(ctx, cwd) == "gitlab" {
+		switch DetectForge(ctx, cwd) {
+		case "gitea":
+			if action != mergeNow {
+				return errors.New("auto-merge is unavailable on Gitea")
+			}
+			return mergeGiteaPR(ctx, cwd, method)
+		case "gitlab":
 			return mutateGitLabMR(ctx, cwd, action, method)
 		}
 		target, err := readMutationTarget(ctx, cwd)
