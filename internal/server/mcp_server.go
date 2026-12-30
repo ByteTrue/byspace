@@ -19,28 +19,26 @@ const mcpTunnelRequiresAuthMessage = "Keep Bearer tokens or OAuth on while a tun
 const mcpUnrequestedCloseMessage = "The tunnel provider closed the tunnel"
 
 type mcpServerRuntime struct {
-	s            *Server
-	mu           sync.Mutex
-	applyMu      sync.Mutex
-	oauthMu      sync.Mutex
-	stopped      bool
-	active       bool
-	auth         mcpServerAuth
-	credentials  *mcpCredentialStore
-	approvals    *mcpApprovals
-	oauth        *mcpOAuthServer
-	tunnel       map[string]any
-	tunnelServer *http.Server
-	tunnelLn     net.Listener
-	tunnelPort   int
-	// tunnelServeDone closes when the internal tunnel listener's Serve goroutine exits.
-	tunnelServeDone chan struct{}
-	statusSubs      map[int]func(map[string]any)
-	accessSubs      map[int]func()
-	nextSubID       int
-	cleanups        []func()
-	streamHandler   http.Handler
-	tunnelHandler   http.Handler
+	s           *Server
+	mu          sync.Mutex
+	applyMu     sync.Mutex
+	oauthMu     sync.Mutex
+	stopped     bool
+	active      bool
+	auth        mcpServerAuth
+	credentials *mcpCredentialStore
+	approvals   *mcpApprovals
+	oauth       *mcpOAuthServer
+	tunnel      map[string]any
+	// applyMu owns both listeners during a non-blocking provider switch.
+	current       *mcpTunnel
+	pending       *mcpTunnel
+	statusSubs    map[int]func(map[string]any)
+	accessSubs    map[int]func()
+	nextSubID     int
+	cleanups      []func()
+	streamHandler http.Handler
+	tunnelHandler http.Handler
 }
 
 func newMCPServerRuntime(s *Server) *mcpServerRuntime {
@@ -83,10 +81,8 @@ func (r *mcpServerRuntime) stop() {
 		cleanup()
 	}
 	r.applyMu.Lock()
-	if r.s.tunnelManager != nil {
-		r.s.tunnelManager.closeExposure(context.Background(), mcpTunnelExposureID)
-	}
-	r.closeTunnelListener()
+	r.retire(&r.pending)
+	r.retire(&r.current)
 	r.applyMu.Unlock()
 	r.approvals.clear()
 }
@@ -157,44 +153,16 @@ func (r *mcpServerRuntime) reconcile() error {
 	if !enabled || !nextAuth.OAuth {
 		r.approvals.clear()
 	}
-	var current map[string]any
-	if r.s.tunnelManager != nil {
-		current = r.s.tunnelManager.getExposure(mcpTunnelExposureID)
-	}
-	r.mu.Lock()
-	listener := r.tunnelServer
-	listenerPort := r.tunnelPort
-	tunnelState := ""
-	if r.tunnel != nil {
-		if value, ok := r.tunnel["state"].(string); ok {
-			tunnelState = value
-		}
-	}
-	r.mu.Unlock()
-	canOpen := enabled && providerID != "" && !mcpAuthIsOpen(nextAuth)
-	keep := false
-	if canOpen && current != nil && listener != nil && tunnelState != "error" && current["state"] != "error" {
-		if currentProvider, _ := current["providerId"].(string); currentProvider == providerID {
-			if target, ok := current["target"].(map[string]any); ok {
-				host, _ := target["host"].(string)
-				port := anyInt(target["port"])
-				if host == "127.0.0.1" && port == listenerPort {
-					keep = true
-				}
-			}
-		}
-	}
-	if !keep {
-		if current != nil && r.s.tunnelManager != nil {
-			r.s.tunnelManager.closeExposure(context.Background(), mcpTunnelExposureID)
-		}
-		r.closeTunnelListener()
+	// Stop serving before applying auth changes that would open the server.
+	if !enabled || providerID == "" || mcpAuthIsOpen(nextAuth) {
+		r.retire(&r.pending)
+		r.retire(&r.current)
 	}
 	r.mu.Lock()
 	r.auth = nextAuth
 	r.active = enabled && !r.stopped
 	r.mu.Unlock()
-	if err := r.reconcileTunnel(enabled, providerID, !mcpAuthIsOpen(nextAuth), keep, stopped); err != nil {
+	if err := r.reconcileTunnel(enabled, providerID, !mcpAuthIsOpen(nextAuth)); err != nil {
 		return err
 	}
 	if stored.PublicURL != nil && mcpServerConfigPublicURL(stored) == nil {
@@ -245,50 +213,71 @@ func mcpTunnelStatusFromExposure(exposure map[string]any) map[string]any {
 	}
 }
 
-func (r *mcpServerRuntime) startTunnelListener() (int, error) {
+type mcpTunnel struct {
+	id, provider, owner string
+	server              *http.Server
+	ln                  net.Listener
+	done                chan struct{}
+}
+
+func (t *mcpTunnel) stopListener() {
+	_ = t.ln.Close()
+	_ = t.server.Close()
+	<-t.done
+}
+
+func (r *mcpServerRuntime) retire(slot **mcpTunnel) {
+	t := *slot
+	if t == nil {
+		return
+	}
+	*slot = nil
+	t.stopListener()
+	if _, err := r.s.tunnelManager.closeExposureOwned(context.Background(), t.id, t.owner); err != nil {
+		slog.Warn("MCP Server tunnel cleanup failed", "error", err, "id", t.id)
+	}
+}
+
+func (r *mcpServerRuntime) openTunnel(providerID string) (*mcpTunnel, error) {
+	manager := r.s.tunnelManager
+	if manager == nil {
+		return nil, newMCPServerError("unavailable", "Tunnels are unavailable")
+	}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	server := &http.Server{Handler: r.tunnelHandler}
-	tcpAddr := ln.Addr().(*net.TCPAddr)
-	done := make(chan struct{})
-	r.mu.Lock()
-	r.tunnelLn = ln
-	r.tunnelServer = server
-	r.tunnelPort = tcpAddr.Port
-	r.tunnelServeDone = done
-	r.mu.Unlock()
+	id := mcpTunnelExposureID
+	if r.current != nil {
+		id += "-" + randomHex(8)
+	}
+	t := &mcpTunnel{
+		id: id, provider: providerID, owner: randomHex(8),
+		server: &http.Server{Handler: r.tunnelHandler}, ln: ln, done: make(chan struct{}),
+	}
 	go func() {
-		defer close(done)
-		_ = server.Serve(ln)
+		defer close(t.done)
+		_ = t.server.Serve(ln)
 	}()
-	slog.Info("MCP Server internal tunnel listener started", "host", "127.0.0.1", "port", tcpAddr.Port)
-	return tcpAddr.Port, nil
+	_, openErr := manager.openExposure(context.Background(), struct {
+		providerID string
+		host       string
+		port       int
+		id         string
+		label      string
+		slug       string
+	}{
+		providerID: providerID, host: "127.0.0.1", port: ln.Addr().(*net.TCPAddr).Port,
+		id: id, label: "MCP Server", slug: "byspace-mcp",
+	}, t.owner)
+	if openErr != nil {
+		t.stopListener()
+		return nil, newMCPServerError(openErr.code, openErr.message)
+	}
+	return t, nil
 }
 
-func (r *mcpServerRuntime) closeTunnelListener() {
-	r.mu.Lock()
-	server := r.tunnelServer
-	ln := r.tunnelLn
-	done := r.tunnelServeDone
-	r.tunnelServer = nil
-	r.tunnelLn = nil
-	r.tunnelPort = 0
-	r.tunnelServeDone = nil
-	r.mu.Unlock()
-	if ln != nil {
-		_ = ln.Close()
-	}
-	if server != nil {
-		_ = server.Close()
-	}
-	if done != nil {
-		<-done
-	}
-}
-
-func (r *mcpServerRuntime) reconcileTunnel(enabled bool, providerID string, authenticated bool, keepCurrent bool, stopped bool) error {
+func (r *mcpServerRuntime) reconcileTunnel(enabled bool, providerID string, authenticated bool) error {
 	if providerID == "" {
 		r.setTunnel(nil)
 		return nil
@@ -308,55 +297,85 @@ func (r *mcpServerRuntime) reconcileTunnel(enabled bool, providerID string, auth
 		})
 		return nil
 	}
-	if keepCurrent || stopped {
-		if r.s.tunnelManager != nil {
-			if exposure := r.s.tunnelManager.getExposure(mcpTunnelExposureID); exposure != nil {
-				r.setTunnel(mcpTunnelStatusFromExposure(exposure))
-			}
+	if r.pending != nil {
+		if r.pending.provider == providerID {
+			return r.refreshTunnel("")
 		}
-		return nil
+		r.retire(&r.pending)
 	}
-	port, err := r.startTunnelListener()
+	if r.current != nil {
+		current := r.s.tunnelManager.getExposureOwned(r.current.id, r.current.owner)
+		if current != nil && current["state"] != "error" && r.current.provider == providerID {
+			return r.refreshTunnel("")
+		}
+		if current == nil || current["state"] != "ready" {
+			r.retire(&r.current)
+		}
+	}
+	next, err := r.openTunnel(providerID)
 	if err != nil {
-		r.setTunnel(map[string]any{
-			"providerId": providerID, "state": "error", "url": nil, "stability": nil,
-			"detail": nil, "error": err.Error(),
-		})
+		if r.current != nil {
+			if restoreErr := r.restoreTunnel(); restoreErr != nil {
+				return restoreErr
+			}
+			return err
+		}
+		r.setTunnel(map[string]any{"providerId": providerID, "state": "error", "url": nil, "stability": nil, "detail": nil, "error": err.Error()})
 		return nil
 	}
-	if r.s.tunnelManager == nil {
-		r.closeTunnelListener()
-		r.setTunnel(map[string]any{
-			"providerId": providerID, "state": "error", "url": nil, "stability": nil,
-			"detail": nil, "error": "Tunnels are unavailable",
-		})
-		return nil
+	if r.current == nil {
+		r.current = next
+	} else {
+		r.pending = next
 	}
-	_, openErr := r.s.tunnelManager.open(context.Background(), struct {
-		providerID string
-		host       string
-		port       int
-		id         string
-		label      string
-		slug       string
-	}{
-		providerID: providerID, host: "127.0.0.1", port: port,
-		id: mcpTunnelExposureID, label: "MCP Server", slug: "byspace-mcp",
+	return r.refreshTunnel("")
+}
+
+// Roll back only the provider. A simultaneous edit to the manual URL or auth still applies.
+func (r *mcpServerRuntime) restoreTunnel() error {
+	r.retire(&r.pending)
+	provider := r.current.provider
+	err := r.s.updateMCPServerStoredConfig(func(stored *mcpServerStoredConfig) error {
+		stored.TunnelProviderID = &provider
+		return nil
 	})
-	if openErr != nil {
-		r.closeTunnelListener()
-		slog.Warn("MCP Server could not open its tunnel", "error", openErr, "providerId", providerID)
-		r.setTunnel(map[string]any{
-			"providerId": providerID, "state": "error", "url": nil, "stability": nil,
-			"detail": nil, "error": openErr.message,
-		})
-		return nil
+	r.refreshCurrentTunnel("")
+	return err
+}
+
+// Read live records, never queued snapshots from a retired provider.
+func (r *mcpServerRuntime) refreshTunnel(closeError string) error {
+	if r.pending != nil {
+		next := r.s.tunnelManager.getExposureOwned(r.pending.id, r.pending.owner)
+		if next == nil || next["state"] == "error" || next["state"] == "closed" {
+			return r.restoreTunnel()
+		}
+		if next["state"] != "ready" {
+			r.setTunnel(mcpTunnelStatusFromExposure(next))
+			return nil
+		}
+		rawURL, _ := next["url"].(string)
+		if _, err := normalizeMCPServerPublicURL(rawURL); err != nil {
+			return r.restoreTunnel()
+		}
+		r.retire(&r.current)
+		r.current, r.pending = r.pending, nil
 	}
-	exposure := r.s.tunnelManager.getExposure(mcpTunnelExposureID)
-	if exposure != nil {
+	r.refreshCurrentTunnel(closeError)
+	return nil
+}
+
+func (r *mcpServerRuntime) refreshCurrentTunnel(closeError string) {
+	exposure := r.s.tunnelManager.getExposureOwned(r.current.id, r.current.owner)
+	if exposure == nil {
+		if closeError == "" {
+			closeError = mcpUnrequestedCloseMessage
+		}
+		r.setTunnel(map[string]any{"providerId": r.current.provider, "state": "error", "url": nil, "stability": nil, "detail": nil, "error": closeError})
+		r.retire(&r.current)
+	} else {
 		r.setTunnel(mcpTunnelStatusFromExposure(exposure))
 	}
-	return nil
 }
 
 func (r *mcpServerRuntime) setTunnel(tunnel map[string]any) {
@@ -370,60 +389,14 @@ func (r *mcpServerRuntime) onTunnelManagerEvent(event tunnelManagerEvent) {
 		_ = r.apply()
 		return
 	}
-	if event.ExposureID != mcpTunnelExposureID {
-		return
-	}
 	r.applyMu.Lock()
 	defer r.applyMu.Unlock()
-	r.handleExposureChangedLocked(event.Error)
-}
-
-func (r *mcpServerRuntime) handleExposureChangedLocked(closeError string) {
-	stored := r.s.readMCPServerStoredConfig()
-	if stored.Enabled == nil || !*stored.Enabled {
+	if (r.current == nil || event.ExposureID != r.current.id) && (r.pending == nil || event.ExposureID != r.pending.id) {
 		return
 	}
-	auth := resolveMCPServerAuth(stored.Auth)
-	if mcpAuthIsOpen(auth) || stored.TunnelProviderID == nil {
-		return
+	if err := r.refreshTunnel(event.Error); err != nil {
+		slog.Error("MCP Server could not restore its tunnel", "error", err)
 	}
-	r.mu.Lock()
-	active := r.active
-	r.mu.Unlock()
-	if !active {
-		return
-	}
-	var exposure map[string]any
-	if r.s.tunnelManager != nil {
-		exposure = r.s.tunnelManager.getExposure(mcpTunnelExposureID)
-	}
-	if exposure == nil {
-		providerID := strings.TrimSpace(*stored.TunnelProviderID)
-		r.mu.Lock()
-		current := r.tunnel
-		currentProvider := ""
-		currentState := ""
-		if current != nil {
-			currentProvider, _ = current["providerId"].(string)
-			currentState, _ = current["state"].(string)
-		}
-		r.mu.Unlock()
-		if currentProvider == providerID && currentState != "error" {
-			message := mcpUnrequestedCloseMessage
-			if closeError != "" {
-				message = closeError
-			}
-			r.setTunnel(map[string]any{
-				"providerId": providerID, "state": "error", "url": nil, "stability": nil,
-				"detail": nil, "error": message,
-			})
-			r.closeTunnelListener()
-			r.emitStatus()
-		}
-		return
-	}
-	status := mcpTunnelStatusFromExposure(exposure)
-	r.setTunnel(status)
 	r.emitStatus()
 }
 
@@ -446,7 +419,7 @@ func (r *mcpServerRuntime) tunnelOrigin() string {
 	return mcpOriginOf(rawURL)
 }
 
-func (r *mcpServerRuntime) mcpURLs(stored mcpServerStoredConfig) []string {
+func (r *mcpServerRuntime) mcpURLs(stored mcpServerStoredConfig, tunnel map[string]any) []string {
 	if stored.Enabled == nil || !*stored.Enabled {
 		return []string{}
 	}
@@ -465,7 +438,8 @@ func (r *mcpServerRuntime) mcpURLs(stored mcpServerStoredConfig) []string {
 	if publicURL := mcpServerConfigPublicURL(stored); publicURL != nil {
 		add(*publicURL + "/mcp")
 	}
-	if tunnelOrigin := r.tunnelOrigin(); tunnelOrigin != "" {
+	rawURL, _ := tunnel["url"].(string)
+	if tunnelOrigin := mcpOriginOf(rawURL); tunnelOrigin != "" {
 		add(tunnelOrigin + "/mcp")
 	}
 	if address := r.daemonAddress(); address != nil {
@@ -500,7 +474,7 @@ func (r *mcpServerRuntime) getStatus() map[string]any {
 		"enabled":   enabled,
 		"tunnel":    tunnel,
 		"publicUrl": mcpNullableStringOrValue(mcpServerConfigPublicURL(stored)),
-		"mcpUrls":   r.mcpURLs(stored),
+		"mcpUrls":   r.mcpURLs(stored, tunnel),
 		"auth": map[string]any{
 			"bearerTokens":       auth.BearerTokens,
 			"oauth":              auth.OAuth,
