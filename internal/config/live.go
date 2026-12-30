@@ -75,7 +75,15 @@ func changed(a, b Document) []string {
 
 func reloadable(key string) bool {
 	switch key {
-	case "daemon.terminalProfiles", "daemon.agentProfiles", "daemon.hostnames", "daemon.trustedProxies", "daemon.cors.allowedOrigins", "daemon.relay.enabled", "daemon.relay.endpoint", "daemon.relay.publicEndpoint", "daemon.relay.useTls", "daemon.relay.publicUseTls", "daemon.relay.requireProtectedSecurity":
+	case "daemon.mcp.enabled", "daemon.mcp.injectIntoAgents", "daemon.tools.enabled",
+		"daemon.tools.groups.orchestration", "daemon.tools.groups.schedules", "daemon.tools.groups.changeRequests",
+		"daemon.tools.groups.browser", "daemon.usage.enabled", "daemon.browserTools.enabled",
+		"daemon.autoArchiveAfterMerge", "daemon.defaultSystemPrompt", "agents.idleRuntimeCleanup",
+		"agents.resumeOnStartup", "daemon.auth.password", "daemon.terminalProfiles",
+		"daemon.agentProfiles", "daemon.hostnames", "daemon.trustedProxies",
+		"daemon.cors.allowedOrigins", "daemon.relay.enabled", "daemon.relay.endpoint",
+		"daemon.relay.publicEndpoint", "daemon.relay.useTls", "daemon.relay.publicUseTls",
+		"daemon.relay.requireProtectedSecurity":
 		return true
 	}
 	return false

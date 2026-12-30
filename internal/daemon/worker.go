@@ -29,6 +29,13 @@ func ServeWorker(ctx context.Context, home string, in io.Reader, out io.Writer) 
 	if err != nil {
 		return err
 	}
+	acl, err := openAccess(home)
+	if err != nil {
+		return err
+	}
+	if err := acl.loadPassword(live, deployment); err != nil {
+		return err
+	}
 	addresses := live.Addresses()
 	address := addresses[0]
 	listener, err := net.Listen("tcp", address)
@@ -48,12 +55,20 @@ func ServeWorker(ctx context.Context, home string, in io.Reader, out io.Writer) 
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(result{"status": "ok", "timestamp": time.Now().UTC()})
 	})
-	mux.HandleFunc("/ws", requireLogin)
+	if err := acl.identity(); err != nil {
+		return err
+	}
+	mux.HandleFunc("/ws", acl.connect)
+	mux.HandleFunc("GET /api/status", acl.status(listener.Addr().String()))
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Authentication required", http.StatusUnauthorized)
 	})
 	var policy atomic.Pointer[config.Policy]
-	updatePolicy := func() { p := live.Policy(); policy.Store(&p) }
+	updatePolicy := func() {
+		p := live.Policy()
+		policy.Store(&p)
+		acl.settings(live.ClientSettings())
+	}
 	updatePolicy()
 	srv := http.Server{Handler: protected(mux, &policy), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second}
 	extra := listeners{}
@@ -70,13 +85,13 @@ func ServeWorker(ctx context.Context, home string, in io.Reader, out io.Writer) 
 			srv.Close()
 		}
 	}()
-	commands := make(chan string)
+	commands := make(chan request)
 	done := make(chan struct{})
 	defer close(done)
 	go func() {
 		defer close(commands)
 		for {
-			var command string
+			var command request
 			if err := dec.Decode(&command); err != nil {
 				return
 			}
@@ -101,7 +116,10 @@ func ServeWorker(ctx context.Context, home string, in io.Reader, out io.Writer) 
 				return nil
 			}
 			var data result
-			switch command {
+			switch command.Action {
+			case "access":
+				data = acl.owner(command.Access)
+				data["listen"] = listener.Addr().String()
 			case "status":
 				data = live.Settings()
 				data["extraListeners"] = extra.status(addresses[1:])
@@ -112,6 +130,9 @@ func ServeWorker(ctx context.Context, home string, in io.Reader, out io.Writer) 
 
 			case "reload":
 				data, err = live.Reload()
+				if err == nil {
+					err = acl.loadPassword(live, false)
+				}
 				updatePolicy()
 				addresses = live.Addresses()
 				extra.apply(addresses[1:], srv.Handler)

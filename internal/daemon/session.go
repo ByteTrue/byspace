@@ -1,0 +1,319 @@
+package daemon
+
+import (
+	"crypto/rand"
+	"os"
+	"reflect"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/gorilla/websocket"
+)
+
+// A physical connection, never clientId, owns the writer, liveness and subscriptions.
+type peer struct {
+	lastInfo                result
+	proven                  *credential
+	events                  map[string][]string
+	id, clientType, version string
+	info                    clientInfo
+	connected               time.Time
+	ceiling                 []string
+	subscriptions           map[string]string
+	ws                      *websocket.Conn
+	account, credential     string
+	queue                   chan outbound
+}
+
+type outbound struct {
+	frame     result
+	closeCode int
+}
+
+func (p *peer) offer(msg outbound) {
+	select {
+	case p.queue <- msg:
+	default:
+		p.ws.Close()
+	}
+}
+
+func (p *peer) emit(kind string, payload result) {
+	p.offer(outbound{frame: result{"type": "session", "message": result{"type": kind, "payload": payload}}})
+}
+
+func (a *access) serverInfo(p *peer) result {
+	current := a.caller(p)
+	name, _ := os.Hostname()
+	var credentialID any
+	if p.credential != "" {
+		credentialID = p.credential
+	}
+	return result{
+		"status": "server_info", "protocolVersion": 1,
+		"serverId": a.serverID, "hostname": name,
+		"permissions": current.Permissions, "currentAccount": current.summary(),
+		"currentCredentialId": credentialID,
+		"features": result{
+			"connectedClients": true, "daemonAccounts": true, "ownedSubscriptions": true,
+			"daemonPasswordManagement": true, "independentHostPassword": true,
+		},
+		"passwordConfigured": a.password != "", "passwordManagedByEnv": a.envPassword,
+		"localCredentialAuth": false,
+	}
+}
+
+// Callers are always resolved against current grants. A client-supplied
+// ceiling may narrow this connection, never increase an account's authority.
+func (a *access) caller(p *peer) account {
+	current := *a.data.account(p.account)
+	if p.ceiling != nil {
+		current.Permissions = slices.DeleteFunc(slices.Clone(current.Permissions), func(s string) bool { return !slices.Contains(p.ceiling, s) })
+	}
+	return current
+}
+
+func (p *peer) wants(event string) bool {
+	for _, events := range p.events {
+		if slices.Contains(events, event) {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *access) notifyInfo(p *peer) {
+	if !p.wants("status.server_info") {
+		return
+	}
+	info := a.serverInfo(p)
+	if !reflect.DeepEqual(info, p.lastInfo) {
+		p.emit("status", info)
+		p.lastInfo = info
+	}
+}
+
+func (a *access) settings(next result) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if reflect.DeepEqual(a.clientSettings, next) {
+		return
+	}
+	a.clientSettings = next
+	for p := range a.peers {
+		if p.wants("status.daemon_config_changed") && a.caller(p).can("daemon.read") {
+			p.emit("status", result{"status": "daemon_config_changed", "config": next})
+		}
+	}
+}
+
+func (a *access) changed() {
+	for p := range a.peers {
+		ok := p.credential == "" && a.password != ""
+		for _, c := range a.data.Credentials {
+			if c.ID == p.credential && c.AccountID == p.account {
+				ok = true
+				break
+			}
+		}
+		if !ok {
+			delete(a.peers, p)
+			p.offer(outbound{closeCode: 4401})
+			continue
+		}
+		caller := a.caller(p)
+		if !caller.active() {
+			continue
+		}
+		a.notifyInfo(p)
+		for id, topic := range p.subscriptions {
+			if topic == "access.accounts" {
+				list := a.data.list(caller)
+				list["subscriptionId"] = id
+				p.emit("access.accounts.changed", list)
+			}
+		}
+	}
+	a.clientsChanged()
+}
+
+func (p *peer) write(done <-chan struct{}) {
+	defer p.ws.Close()
+	tick := time.NewTicker(25 * time.Second)
+	defer tick.Stop()
+	for {
+		select {
+		case <-done:
+			return
+		case <-tick.C:
+			if p.ws.WriteControl(websocket.PingMessage, nil, time.Now().Add(3*time.Second)) != nil {
+				return
+			}
+		case msg := <-p.queue:
+			p.ws.SetWriteDeadline(time.Now().Add(3 * time.Second))
+			if msg.closeCode != 0 {
+				p.ws.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(msg.closeCode, "Device access revoked"))
+				return
+			}
+			if p.ws.WriteJSON(msg.frame) != nil {
+				return
+			}
+		}
+	}
+}
+
+func (a *access) serve(p *peer) {
+	done := make(chan struct{})
+	defer func() {
+		close(done)
+		a.mu.Lock()
+		if a.peers[p] {
+			delete(a.peers, p)
+			a.clientsChanged()
+		}
+		a.mu.Unlock()
+	}()
+	go p.write(done)
+	ws := p.ws
+	ws.SetReadLimit(768 << 10)
+	renew := func(string) error { return ws.SetReadDeadline(time.Now().Add(65 * time.Second)) }
+	ws.SetPongHandler(renew)
+	for {
+		renew("")
+		var in struct {
+			Type    string
+			Message AccessRequest
+		}
+		if ws.ReadJSON(&in) != nil {
+			return
+		}
+		a.mu.Lock()
+		if a.peers[p] {
+			switch in.Type {
+			case "ping":
+				p.offer(outbound{frame: result{"type": "pong"}})
+			case "session":
+				a.dispatch(p, in.Message)
+			}
+		}
+		a.mu.Unlock()
+	}
+}
+
+func (a *access) dispatch(p *peer, r AccessRequest) {
+	if r.RequestID == "" {
+		return
+	}
+	caller := a.caller(p)
+	before := a.revision
+	var data result
+	var err error
+	response := strings.TrimSuffix(r.Type, ".request") + ".response"
+	switch r.Type {
+	case "ping":
+		if !caller.can("daemon.read") {
+			err = denied
+			break
+		}
+		response = "pong"
+		now := time.Now().UnixMilli()
+		data = result{"serverReceivedAt": now, "serverSentAt": now}
+		if r.ClientSentAt != nil {
+			data["clientSentAt"] = *r.ClientSentAt
+		}
+	case "access.session.evict.request":
+		if !caller.can("access.manage") {
+			err = denied
+			break
+		}
+		if (r.AccountID == "") == (r.SessionID == "") {
+			err = invalid
+			break
+		}
+		targets := []*peer{}
+		for other := range a.peers {
+			if other.id != r.SessionID && other.account != r.AccountID {
+				continue
+			}
+			if other.account == "owner" && caller.ID != "owner" {
+				err = denied
+				break
+			}
+			targets = append(targets, other)
+		}
+		if err != nil {
+			break
+		}
+		p.emit(response, result{"requestId": r.RequestID, "evicted": len(targets)})
+		for _, other := range targets {
+			delete(a.peers, other)
+			other.offer(outbound{closeCode: 4401})
+		}
+		a.clientsChanged()
+		return
+	case "daemon.auth.password.set.request":
+		data, err = a.changePassword(p, r)
+		before = a.revision
+		if err == nil && data["enrolledCredentialId"] != nil {
+			before--
+		}
+	case "get_daemon_config_request":
+		if !caller.can("daemon.read") {
+			err = denied
+			break
+		}
+		response = "get_daemon_config_response"
+		data = result{"config": a.clientSettings}
+	case "daemon.clients.list.request":
+		if !caller.can("access.manage") {
+			err = denied
+			break
+		}
+		data = result{"sessions": a.clients(p, r.IncludeInternal)}
+		if r.Observe {
+			topic := "clients"
+			if r.IncludeInternal {
+				topic = "clients.all"
+			}
+			p.subscribe(data, topic)
+		}
+	case "subscription.release.request":
+		delete(p.subscriptions, r.SubscriptionID)
+		delete(p.events, r.SubscriptionID)
+		data = result{"subscriptionId": r.SubscriptionID}
+	case "session.events.set_subscription.request":
+		if !caller.can("workspace.read") && !caller.can("daemon.read") {
+			err = denied
+			break
+		}
+		data = result{}
+		p.subscribe(data, "events")
+		p.events[data["subscriptionId"].(string)] = r.Events
+	default:
+		data, err = a.command(caller, r)
+		if err == nil && r.Type == "access.accounts.list.request" && r.Observe {
+			p.subscribe(data, "access.accounts")
+		}
+	}
+	if err != nil {
+		code, msg, ok := strings.Cut(err.Error(), ": ")
+		if !ok || strings.ContainsAny(code, " /\\") {
+			code, msg = "access_error", "Access request failed"
+		}
+		p.emit("rpc_error", result{"requestId": r.RequestID, "requestType": r.Type, "code": strings.ToLower(code), "error": msg})
+		return
+	}
+	data["requestId"] = r.RequestID
+	p.emit(response, data)
+	// A device signing itself out must receive its acknowledgement before close.
+	if before != a.revision {
+		a.changed()
+	}
+}
+
+func (p *peer) subscribe(data result, kind string) {
+	id := "sub_" + rand.Text()
+	p.subscriptions[id] = kind
+	data["subscriptionId"] = id
+}

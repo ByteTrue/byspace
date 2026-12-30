@@ -65,7 +65,7 @@ func (w *worker) close() {
 	}
 }
 
-func (w *worker) call(command string) (result, error) {
+func (w *worker) call(command request) (result, error) {
 	if err := json.NewEncoder(w.input).Encode(command); err != nil {
 		return nil, err
 	}
@@ -77,6 +77,7 @@ func (w *worker) call(command string) (result, error) {
 type request struct {
 	Home   string
 	Action string
+	Access AccessRequest
 }
 
 func serveOwner(ctx context.Context, ln net.Listener, clients chan<- net.Conn) {
@@ -130,7 +131,7 @@ func Supervise(ctx context.Context, home string, deployment bool, ready io.Write
 		if err != nil {
 			return nil, err
 		}
-		status, err := next.call("status")
+		status, err := next.call(request{Action: "status"})
 		if err != nil {
 			next.close()
 			return nil, fmt.Errorf("daemon startup: %w", err)
@@ -204,8 +205,8 @@ func Supervise(ctx context.Context, home string, deployment bool, ready io.Write
 				data["previousWorkerPid"] = previous
 				data["supervisorPid"] = os.Getpid()
 				fmt.Fprintf(ready, "Restarted worker PID %d on %s\n", w.cmd.Process.Pid, data["listen"])
-			case "status", "reload":
-				data, err = w.call(req.Action)
+			case "status", "reload", "access":
+				data, err = w.call(req)
 				if err != nil {
 					// The worker may have crashed while the request was in flight. Do
 					// not replay a mutation; let the lifecycle loop observe its exit.

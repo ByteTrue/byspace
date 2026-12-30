@@ -17,7 +17,51 @@ import (
 )
 
 func call(ctx context.Context, home, action string) (result, error) {
-	c, err := local.Dial(ctx, home)
+	return exchange(ctx, request{Home: home, Action: action})
+}
+
+func Access(ctx context.Context, home string, message AccessRequest) (result, error) {
+	data, err := exchange(ctx, request{Home: home, Action: "access", Access: message})
+	if err != nil {
+		return nil, err
+	}
+	if data != nil {
+		data["offline"] = false
+		return data, nil
+	}
+	// Only a confirmed absent endpoint reaches this path. A timeout or lost
+	// reply must not replay a mutation. The same lock excludes every worker.
+	if err := local.Prepare(home); err != nil {
+		return nil, err
+	}
+	lock, err := local.Lock(home, "daemon.lock", false)
+	if err != nil {
+		return nil, errors.New("DAEMON_BUSY: local owner channel unavailable")
+	}
+	defer lock.Close()
+	acl, err := openAccess(home)
+	if err != nil {
+		return nil, err
+	}
+	data = acl.owner(message)
+	if message, ok := data["error"].(string); ok {
+		return nil, errors.New(message)
+	}
+	data["offline"] = true
+	// Match the owner socket's JSON field names and timestamp representation.
+	raw, err := json.Marshal(data)
+	if err != nil {
+		return nil, err
+	}
+	var reply result
+	if err := json.Unmarshal(raw, &reply); err != nil {
+		return nil, err
+	}
+	return reply, nil
+}
+
+func exchange(ctx context.Context, req request) (result, error) {
+	c, err := local.Dial(ctx, req.Home)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED) {
 			return nil, nil
@@ -28,7 +72,7 @@ func call(ctx context.Context, home, action string) (result, error) {
 	if deadline, ok := ctx.Deadline(); ok {
 		c.SetDeadline(deadline)
 	}
-	if err := json.NewEncoder(c).Encode(request{home, action}); err != nil {
+	if err := json.NewEncoder(c).Encode(req); err != nil {
 		return nil, err
 	}
 	var data result

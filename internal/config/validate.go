@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"golang.org/x/crypto/bcrypt"
 )
 
 func Address(raw string) (string, error) {
@@ -31,7 +33,7 @@ func (d Document) validate() error {
 	if version, ok := d.Get("version"); ok && version != float64(1) {
 		return errors.New("expected config version 1")
 	}
-	for _, key := range []string{"daemon", "daemon.cors", "daemon.relay", "daemon.mcp", "features", "features.webUi", "features.voiceMode", "features.dictation", "plugins"} {
+	for _, key := range []string{"daemon", "daemon.auth", "daemon.cors", "daemon.relay", "daemon.mcp", "features", "features.webUi", "features.voiceMode", "features.dictation", "plugins"} {
 		if v, ok := d.Get(key); ok {
 			if _, ok := v.(map[string]any); !ok {
 				return fmt.Errorf("%s must be an object", key)
@@ -43,6 +45,12 @@ func (d Document) validate() error {
 			if _, ok := v.(bool); !ok {
 				return fmt.Errorf("%s must be a boolean", key)
 			}
+		}
+	}
+	if raw, ok := d.Get("daemon.auth.password"); ok {
+		hash, _ := raw.(string)
+		if _, err := bcrypt.Cost([]byte(hash)); err != nil {
+			return errors.New("invalid daemon.auth.password; use daemon set-password")
 		}
 	}
 	if v, ok := d.Get("daemon.listen"); ok {
