@@ -167,7 +167,7 @@ func (s *sessionSocket) readRecord() (int, []byte, error) {
 }
 
 func (s *sessionSocket) ReadMessage() (int, []byte, error) {
-	if s.link == nil {
+	if s.receive == nil {
 		return s.Conn.ReadMessage()
 	}
 	return s.readRecord()

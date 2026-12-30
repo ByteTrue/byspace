@@ -81,6 +81,7 @@ func (a *access) identity() error {
 }
 
 type hello struct {
+	HostOrigin                 string
 	ClientInfo                 clientInfo
 	AppVersion                 string
 	Type, ClientType, ClientID string
@@ -129,6 +130,9 @@ func (a *access) prove(ws *sessionSocket, h hello) bool {
 	}
 	// COMPAT(deviceAuth): the transcript prefix is a wire constant, not an application identifier.
 	text := "paseo-device-auth/1\x00" + a.serverID + "\x00" + a.publicKey + "\x00" + nonce
+	if h.HostOrigin != "" {
+		text = hostProof(h.HostOrigin, a.serverID, a.publicKey, nonce)
+	}
 	return ed25519.Verify(key, []byte(text), canonical(proof.SignatureB64, ed25519.SignatureSize))
 }
 
@@ -189,7 +193,11 @@ func (a *access) upgrade(w http.ResponseWriter, r *http.Request, private bool) {
 		return
 	}
 	defer ws.Close()
-	a.authenticate(&sessionSocket{Conn: ws}, upgrade, private)
+	socket := &sessionSocket{Conn: ws}
+	if !private && r.URL.Query().Get("hostLink") == "1" && socket.handshake(a.relay.key, a.publicKey) != nil {
+		return
+	}
+	a.authenticate(socket, upgrade, private)
 }
 
 func (a *access) authenticate(ws *sessionSocket, upgrade string, private bool) {
@@ -214,6 +222,12 @@ func (a *access) authenticate(ws *sessionSocket, upgrade string, private bool) {
 	}
 	if h.Auth != nil && h.Auth.Kind != "password" || h.Device != nil && !a.prove(ws, h) {
 		reject(ws, h, "invalid_credential")
+		return
+	}
+	if h.HostOrigin != "" {
+		if ws.receive != nil && h.Device != nil && relayID.MatchString(h.HostOrigin) {
+			a.serveHost(ws, h)
+		}
 		return
 	}
 	var codecs []string

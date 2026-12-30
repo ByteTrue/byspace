@@ -19,6 +19,7 @@ type target struct {
 }
 
 func (w *Window) Close() {
+	w.endOutput(true)
 	w.guests.Lock()
 	w.guests.closed = true
 	for id := range w.guests.tabs {

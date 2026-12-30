@@ -269,6 +269,18 @@ func (r *agentRun) ask(m codexMessage) bool {
 		request["detail"] = result{"type": "plain_text", "text": str(tool["title"])}
 	case "item/tool/call":
 		request["name"], request["title"], request["input"] = p["tool"], "BySpace: "+str(p["tool"]), p["arguments"]
+		args := object(p["arguments"])
+		if server := str(args["serverId"]); server != "" {
+			var h host
+			if r.owner.ID != "owner" || h.scan(r.a.db.QueryRow("SELECT * FROM hosts WHERE server=? AND enabled=1", server)) != nil {
+				return r.toolReply(m, nil, "Destination unavailable")
+			}
+			m.hostIdentity = h.linkPublicKey()
+			request["title"] = "BySpace: " + str(p["tool"]) + " @ " + server
+			if p["tool"] == "create_agent" && args["subscribe"] == nil {
+				args["subscribe"] = true
+			}
+		}
 		request["detail"] = result{"type": "unknown", "input": p["arguments"], "output": nil}
 	case "item/commandExecution/requestApproval":
 		request["title"] = "Run command"

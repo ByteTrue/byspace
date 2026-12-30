@@ -37,6 +37,10 @@ const usage = `BySpace
   byspace schedule create <prompt> --provider <provider/model> --cron <expr> [--timezone <iana>] [--cwd <dir>] [--run-now] [--no-archive-on-finish]
   byspace heartbeat create <prompt> --cron <expr> [--timezone <iana>]  (current agent only)
   byspace schedule | heartbeat  ls | inspect | logs | pause | resume | update | run-once | delete
+  byspace host allow <origin> <linkPublicKey> <workspaceId> <accountId> | revoke <origin>
+  byspace host identity | ls | receipts <id> | enable <id> | disable <id> | rm <id>
+  byspace host add <direct|relay> <address> <serverId> <publicKey>
+  byspace host update|replace <id> <direct|relay> <address> <serverId> <publicKey>
   byspace agent ls                          List active agents
   byspace agent inspect <id>                Show agent status and usage
   byspace agent send <id> <prompt> [--behavior interrupt|queue|steer] [--no-wait]

@@ -31,13 +31,14 @@ var sessionTools = map[string]sessionTool{
 	"browser_upload":           {"Ask the local user to select a test file in the visible page.", []string{"ref"}, []string{"browserId"}},
 	"list_workspaces":          {"Find existing workspaces on this host.", nil, []string{"query", "projectId", "limit", "includeBackground"}},
 	"list_agents":              {"Find existing agents on this host.", nil, []string{"query", "workspaceId", "limit", "includeBackground", "includeArchived"}},
+	"list_hosts":               {"List registered destinations for approved delegation.", nil, nil},
 	"list_profiles":            {"List configured launch profiles and their notes.", nil, nil},
-	"create_agent":             {"Delegate to a read-only agent in this or another approved workspace. Use provider/model.", []string{"provider", "initialPrompt"}, []string{"workspaceId", "title", "settings", "detached", "subscribe", "background"}},
-	"get_agent_status":         {"Inspect one local agent.", []string{"agentId"}, nil},
-	"subscribe_agent":          {"Watch a local agent until unsubscribed.", []string{"agentId"}, nil},
-	"unsubscribe_agent":        {"Stop watching an agent.", []string{"agentId"}, nil},
+	"create_agent":             {"Delegate to a read-only agent in this or another approved workspace. Use provider/model.", []string{"provider", "initialPrompt"}, []string{"serverId", "workspaceId", "title", "settings", "detached", "subscribe", "background"}},
+	"get_agent_status":         {"Inspect a local or delegated agent.", []string{"agentId"}, []string{"serverId"}},
+	"subscribe_agent":          {"Watch a local or delegated agent until unsubscribed.", []string{"agentId"}, []string{"serverId"}},
+	"unsubscribe_agent":        {"Stop watching an agent.", []string{"agentId"}, []string{"serverId"}},
 	"list_agent_subscriptions": {"List this agent's subscriptions.", nil, nil},
-	"send_agent_prompt":        {"Send one prompt to a local read-only agent.", []string{"agentId", "prompt"}, []string{"activeTurnBehavior"}},
+	"send_agent_prompt":        {"Send a prompt to an idle delegated agent with serverId or a local read-only agent.", []string{"agentId", "prompt"}, []string{"serverId", "activeTurnBehavior"}},
 }
 
 func toolArgument(key string) result {

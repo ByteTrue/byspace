@@ -49,11 +49,11 @@ func DesktopHandler(files fs.FS, index, preload string) http.Handler {
 	scriptHash := base64.StdEncoding.EncodeToString(digest[:])
 	s := &site{files: files, index: strings.Replace(index, "<head>", `<head><script type="module" src="/wails/runtime.js"></script><script>`+preload+"</script>", 1)}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Host != "wails.localhost" {
+		if r.Host != "wails.localhost" && !(r.URL.Scheme == "wails" && r.Host == "localhost" && r.URL.User == nil) {
 			http.Error(w, "Forbidden", 403)
 			return
 		}
-		w.Header().Set("Content-Security-Policy", "script-src 'self' 'sha256-"+scriptHash+"' 'wasm-unsafe-eval'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+		w.Header().Set("Content-Security-Policy", "script-src 'self' 'sha256-"+scriptHash+"' 'wasm-unsafe-eval'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; frame-src 'none'; form-action 'none'")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		s.ServeHTTP(w, r)
 	})

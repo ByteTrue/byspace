@@ -257,6 +257,9 @@ func run(ctx context.Context, o options, stdout io.Writer) (result, error) {
 	if o.cmd == "schedule" || o.cmd == "heartbeat" {
 		return scheduleCommand(ctx, o)
 	}
+	if o.cmd == "host" && len(o.args) > 0 {
+		return sessionCommand(ctx, o, result{"type": "hosts.local.request", "requestId": "local-host", "hostArgs": o.args})
+	}
 	if o.cmd == "script" {
 		return runScript(ctx, o)
 	}
