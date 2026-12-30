@@ -300,19 +300,7 @@ const McpServerConfigSchema = z.discriminatedUnion("type", [
 
 export const ProviderOptionsSchema = z.record(z.string(), z.json());
 
-const McpToolRefSchema = z
-  .object({
-    kind: z.literal("mcp"),
-    server: z.string().trim().min(1),
-    tool: z.string().trim().min(1),
-  })
-  .strict();
-
-const ToolPolicySchema = z
-  .object({
-    preapproved: z.array(McpToolRefSchema),
-  })
-  .strict();
+export const ToolPolicySchema = z.object({ execution: z.enum(["none", "read-only"]) }).strict();
 
 export const AgentSessionConfigSchema = z.object({
   provider: AgentProviderSchema,

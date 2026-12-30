@@ -313,6 +313,29 @@ const piToolGuard = `  const byspaceDisableEveryTool = () => {
   }));
 `
 
+const piReadOnlyGuard = `  if (typeof pi.getActiveTools !== "function" || typeof pi.setActiveTools !== "function") {
+    throw new Error("Pi cannot enforce the BySpace read-only tool policy.");
+  }
+  const byspaceReadActive = () => {
+    try {
+      const active = pi.getActiveTools();
+      return Array.isArray(active) && active.includes("read");
+    } catch {
+      return false;
+    }
+  };
+  const byspaceReadOnly = () => {
+    pi.setActiveTools(byspaceReadActive() ? ["read"] : []);
+  };
+  pi.on("session_start", byspaceReadOnly);
+  pi.on("before_agent_start", byspaceReadOnly);
+  pi.on("tool_call", async (event) => {
+    if (event?.toolName !== "read" || !byspaceReadActive()) {
+      return { block: true, reason: "This BySpace session allows only an already active read tool." };
+    }
+  });
+`
+
 // piToolPolicyGuard is injected into a session's extension. setActiveTools narrows the active
 // set; the tool_call handler is the hard backstop for whatever is still reachable (a tool a
 // script calls directly, a nested call) and for every write outside the policy's paths. A blocked
@@ -344,6 +367,11 @@ func piToolPolicyGuard(policy ToolPolicy) (string, error) {
 		if trimmed := strings.TrimSpace(path); trimmed != "" {
 			entries = append(entries, trimmed)
 		}
+	}
+	if len(entries) == 0 && len(tools) == 1 && tools[0] == "read" {
+		// Intersect with Pi's current selection. Never enable an inactive tool,
+		// including when a nested call bypasses the visible tool set.
+		return piReadOnlyGuard, nil
 	}
 	if len(entries) == 0 {
 		return "", fmt.Errorf("pi tool policy needs at least one writable path")
@@ -579,6 +607,12 @@ func piMCPRegistrations(servers map[string]sdk.MCPServerConfig) (string, error) 
 	return source.String(), nil
 }
 
+// Bind the existing capture command to this generated extension instance.
+// A stale or unguarded extension must not satisfy a restricted launch.
+func guardedCaptureDescription(path string) string {
+	return "Internal BySpace entry capture bridge (guard " + filepath.Base(filepath.Dir(path)) + ")"
+}
+
 // WriteIntegrationExtension materialises the extension into a temp dir and returns its path
 // plus a cleanup function. Each agent gets its own copy: the MCP registrations and system
 // prompt it carries belong to that agent.
@@ -637,6 +671,10 @@ func WriteIntegrationExtension(opts ExtensionOptions) (string, func(), error) {
 		return "", nil, err
 	}
 	path := filepath.Join(dir, "byspace-integration.mjs")
+	if opts.DisableTools || opts.ToolPolicy != nil {
+		source = strings.Replace(source, `description: "Internal BySpace entry capture bridge"`,
+			fmt.Sprintf("description: %q", guardedCaptureDescription(path)), 1)
+	}
 	if err := os.WriteFile(path, []byte(strings.TrimLeft(source, "\n")), 0o600); err != nil {
 		_ = os.RemoveAll(dir)
 		return "", nil, err

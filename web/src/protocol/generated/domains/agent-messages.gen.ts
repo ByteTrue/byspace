@@ -1547,13 +1547,7 @@ export interface CreateAgentRequestMessageConfig {
 }
 
 export interface ToolPolicy {
-  preapproved: Array<McpToolRef>;
-}
-
-export interface McpToolRef {
-  kind: "mcp";
-  server: string;
-  tool: string;
+  execution: "none" | "read-only";
 }
 
 export type CreateAgentRequestMessageConfigMcpServersValue = McpStdioServerConfig | McpHttpServerConfig | McpSseServerConfig;
@@ -11047,42 +11041,13 @@ const __contract: __ProtocolContract = {
       "unknownKeys": "strict",
       "fields": [
         {
-          "name": "preapproved",
+          "name": "execution",
           "type": {
-            "kind": "array",
-            "items": {
-              "kind": "ref",
-              "name": "McpToolRef",
-            },
-          },
-        },
-      ],
-    },
-    "McpToolRef": {
-      "kind": "object",
-      "unknownKeys": "strict",
-      "fields": [
-        {
-          "name": "kind",
-          "type": {
-            "kind": "literal",
-            "value": "mcp",
-          },
-        },
-        {
-          "name": "server",
-          "type": {
-            "kind": "string",
-            "trimmed": true,
-            "minLength": 1,
-          },
-        },
-        {
-          "name": "tool",
-          "type": {
-            "kind": "string",
-            "trimmed": true,
-            "minLength": 1,
+            "kind": "enum",
+            "values": [
+              "none",
+              "read-only",
+            ],
           },
         },
       ],

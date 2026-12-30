@@ -4269,7 +4269,7 @@ class DaemonConnectionImpl
 
   async createAgent(options: CreateAgentRequestOptions): Promise<AgentSnapshotPayload> {
     const requestId = this.createRequestId(options.requestId);
-    const config = resolveAgentConfig(options);
+    const config = resolveAgentConfig(options, this.lastServerInfoMessage);
 
     const message = SessionInboundMessageSchema.parse({
       type: "agent.create.request",
@@ -4627,6 +4627,8 @@ class DaemonConnectionImpl
     handle: AgentPersistenceHandle,
     overrides?: Partial<AgentSessionConfig>,
   ): Promise<AgentSnapshotPayload> {
+    if (overrides && "toolPolicy" in overrides)
+      throw new Error("Agent tool policy cannot be overridden on resume");
     const requestId = this.createRequestId();
     const message = SessionInboundMessageSchema.parse({
       type: "agent.resume.request",
@@ -9127,7 +9129,10 @@ function createMcpClient(connection: DaemonConnectionImpl): McpClient {
   };
 }
 
-function resolveAgentConfig(options: CreateAgentRequestOptions): AgentSessionConfig {
+function resolveAgentConfig(
+  options: CreateAgentRequestOptions,
+  host: ServerInfoStatusPayload | null,
+): AgentSessionConfig {
   const {
     config,
     provider,
@@ -9149,6 +9154,15 @@ function resolveAgentConfig(options: CreateAgentRequestOptions): AgentSessionCon
   };
 
   const merged = config ? { ...baseConfig, ...config } : baseConfig;
+
+  if (options.toolPolicy !== undefined || merged.toolPolicy !== undefined) {
+    if (host?.features?.piToolRestrictions !== true) {
+      throw new Error("Host cannot enforce this tool policy");
+    }
+    if (options.outputSchema !== undefined || (config && options.toolPolicy !== undefined)) {
+      throw new Error("Unsupported tool policy combination");
+    }
+  }
 
   if (!merged.provider || !merged.cwd) {
     throw new Error("createAgent requires provider and cwd");

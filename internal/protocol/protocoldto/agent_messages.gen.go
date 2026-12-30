@@ -1989,13 +1989,7 @@ type CreateAgentRequestMessageConfig struct {
 }
 
 type ToolPolicy struct {
-	Preapproved []McpToolRef `json:"preapproved"`
-}
-
-type McpToolRef struct {
-	Kind   string `json:"kind"`
-	Server string `json:"server"`
-	Tool   string `json:"tool"`
+	Execution string `json:"execution"`
 }
 
 // CreateAgentRequestMessageConfigMcpServersValue flattens the discriminated union variants McpStdioServerConfig, McpHttpServerConfig, McpSseServerConfig.

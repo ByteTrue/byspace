@@ -68,11 +68,29 @@ try {
 }
 ```
 
-The provider must support the schema. The Host does not apply per-Agent tool policies to ordinary creation, so the SDK rejects them. Validate the returned JSON before use. Aborting a wait releases its local listener and timer. The Host may continue waiting until its deadline. Use `agent.interrupt(id)` to stop the turn.
+Use a provider with structured output support, such as Codex or OpenCode v1. Validate the returned JSON before use. Aborting a wait releases its local listener and timer. The Host may continue waiting until its deadline. Use `agent.interrupt(id)` to stop the turn.
 
 - Discover sessions with `agent.sessions({ cwd, providers: ["pi"] })`. Pass the chosen entry's `providerId`, `providerHandleId`, and `cwd` together with `workspaceId` to `agent.import`. Save the returned ID and use `agent.get(id)` after reconnect. A repeated import can be refused.
 - Inspect `requiresAttention`, `currentModeId` and `pendingPermissions` on the latest snapshot. Use `agent.answer(id, request.id, response)` with the current action or question answers. A stale answer or unsupported `agent.setMode(id, modeId, expectedProvider)` rejects. Refetch before deciding again. Use `agent.clearAttention(id)` to mark attention read.
 - Persist a fresh message ID **before** calling `agent.send(id, text, { messageId, activeTurnBehavior: "steer" })`. On `UnconfirmedDelivery`, query `agent.receipt(id, messageId)` on the same Host. An accepted receipt confirms admission. Pending and unknown leave the outcome unresolved. Never replay an uncertain send.
+
+## Restrict Pi tool calls
+
+On a connected client, pass an explicit execution limit when creating an Agent.
+
+```ts
+const reader = await client.agent.create({
+  provider: "pi",
+  workspaceId,
+  cwd,
+  toolPolicy: { execution: "read-only" },
+});
+```
+
+- `"read-only"` permits only the exact Pi tool named `read` when it is already active. `"none"` blocks every tool call. Omitting `toolPolicy` keeps ordinary creation behavior.
+- These limits govern Pi RPC tool calls. Existing filesystem and Workspace permissions still apply. They provide no process isolation or new access. The Host saves the limit with this Agent and verifies its built-in extension before sending work, including after restart. Restricted prompts keep a provisional title when no title is supplied.
+- The client refuses a Host without the runtime capability. The Host resolves aliases and profiles and rejects other protocols, provider switches, custom bridge overrides, per-Agent MCP servers and environment overrides. A missing guard stops the session before a prompt.
+- A request combining `toolPolicy` and `outputSchema` fails. Permission preapproval (native or MCP) and unmatched ask/deny rules concern permission requests that reach a daemon. They cannot guarantee tool execution limits and are unsupported here. Never retry a failed create with fewer restrictions.
 
 ## Follow committed history
 

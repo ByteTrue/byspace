@@ -26,6 +26,7 @@ type createAgentImage struct {
 }
 
 type createAgentRequest struct {
+	BadToolPolicy   json.RawMessage       `json:"toolPolicy,omitempty"`
 	LaunchSelection *launchSelection      `json:"launchSelection"`
 	AgentProfile    string                `json:"agentProfile"`
 	RequestID       string                `json:"requestId"`
@@ -53,6 +54,10 @@ type createAgentCommandResult struct {
 
 func (c *commandPort) createAgent(ctx context.Context, req createAgentRequest) (createAgentCommandResult, error) {
 	s := c.s
+	execution, err := req.toolExecution()
+	if err != nil {
+		return createAgentCommandResult{}, err
+	}
 	cwd := strings.TrimSpace(req.Config.Cwd)
 
 	var reviewKey *string
@@ -77,6 +82,11 @@ func (c *commandPort) createAgent(ctx context.Context, req createAgentRequest) (
 	}
 	if strings.TrimSpace(req.IdempotencyKey) != "" {
 		if existing, ok := s.lookupIdempotentAgent(req.IdempotencyKey); ok {
+			if execution != "" && (toolExecution(existing) != execution ||
+				existing.Provider != strings.TrimSpace(derefOr(req.Config.Provider, "")) ||
+				(req.WorkspaceID != "" && existing.WorkspaceID != req.WorkspaceID)) {
+				return createAgentCommandResult{}, errors.New("tool policy does not match the existing Agent")
+			}
 			return createAgentCommandResult{Snapshot: existing, Existing: true}, nil
 		}
 	}
@@ -219,6 +229,7 @@ func (c *commandPort) createAgent(ctx context.Context, req createAgentRequest) (
 		ChiefReviewKey: reviewKey,
 		Background:     req.Background != nil && *req.Background,
 		Config: &store.AgentConfig{
+			ToolExecution:    execution,
 			Model:            req.Config.Model,
 			ThinkingOptionID: req.Config.ThinkingOptionID,
 			ModeID:           resolvedMode,
@@ -294,7 +305,8 @@ func (c *commandPort) createAgent(ctx context.Context, req createAgentRequest) (
 
 	createdSnapshot := mp.recordSnapshot()
 	s.broadcastAgentUpdate(createdSnapshot)
-	if req.InitialPrompt != nil && strings.TrimSpace(*req.InitialPrompt) != "" {
+	// Naming uses a separate metadata session which cannot inherit this guard.
+	if execution == "" && req.InitialPrompt != nil && strings.TrimSpace(*req.InitialPrompt) != "" {
 		if !createdSnapshot.ManualTitleSet {
 			s.scheduleAgentAutoName(createdSnapshot, *req.InitialPrompt)
 		} else if ws := s.findWorkspaceRecord(createdSnapshot.WorkspaceID); ws != nil && ws.BranchAutoNameEligible {

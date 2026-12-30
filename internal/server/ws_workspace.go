@@ -544,6 +544,10 @@ func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json
 		failImport("invalid resume or import request")
 		return
 	}
+	if _, supplied := req.Overrides["toolPolicy"]; supplied {
+		failImport("tool policy cannot be overridden on resume or import")
+		return
+	}
 	provider := strings.TrimSpace(req.Provider)
 	resolved, err := selectProvider(provider, s.store.LoadDaemonConfig())
 	spec := resolved.Spec()

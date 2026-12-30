@@ -93,6 +93,15 @@ globalThis.WebSocket = PeerSocket;
 const client = createBySpaceClient({ url: "ws://fixture.invalid/ws" });
 try {
   await client.connect();
+  await assert.rejects(
+    client.agent.create({
+      provider: "pi",
+      cwd: "/fixture",
+      workspaceId: "ws",
+      toolPolicy: { execution: "none" },
+    }),
+    /Host.*tool policy/i,
+  );
   const result = await client.getDaemonStatus({ requestId: "first" });
   assert.deepEqual(result, {
     serverId,
