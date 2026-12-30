@@ -59,6 +59,7 @@ export function PairDeviceSection({ serverId, onClose, onOpenPassword }: PairDev
     runtimeSnapshot?.connectionStatus === "error";
   const pairingQuery = useDaemonPairingOffers({
     serverId,
+    connectionEpoch: runtimeSnapshot?.connectionEpoch,
     enabled: Boolean(connection && isConnected),
     staleTimeMs: 5 * 60 * 1000,
     retry: 1,
@@ -79,7 +80,7 @@ export function PairDeviceSection({ serverId, onClose, onOpenPassword }: PairDev
   return (
     <div data-testid="pair-device-content">
       <PairDeviceBody
-        isPending={pairingQuery.isPending}
+        isPending={!isConnected || pairingQuery.isPending || pairingQuery.isFetching}
         isDisconnected={isDisconnected}
         error={pairingQuery.error}
         offers={pairingQuery.data?.offers}
