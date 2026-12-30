@@ -1,11 +1,16 @@
 package tray
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -15,8 +20,10 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/ByteTrue/byspace/internal/daemon"
+	"github.com/ByteTrue/byspace/internal/selfupdate"
 	"github.com/ByteTrue/byspace/internal/server"
 	"github.com/ByteTrue/byspace/internal/testutil/providerfixture"
+	"github.com/ByteTrue/byspace/internal/testutil/updatefixture"
 )
 
 // The tray is tested as a trigger: every menu action is asserted to call the daemon API, over the
@@ -409,5 +416,116 @@ func TestTraySurfacesStructuredHelloRejection(t *testing.T) {
 	menu.onCheck()
 	if len(labels) == 0 || !strings.Contains(labels[len(labels)-1], "password_required") {
 		t.Fatalf("tray rendered %v, want the structured refusal reason", labels)
+	}
+}
+
+func TestTraySurfacesDaemonUpdateVerificationRefusalAndPreservesPredecessor(t *testing.T) {
+	predecessor := updatefixture.BySpaceBinary(t, "0.38.1")
+
+	for _, tc := range []struct {
+		name    string
+		payload []byte
+		wantErr string
+	}{
+		{"wrong version binary", predecessor, `reports version "0.38.1", want "0.38.2"`},
+		{"16 plain-text bytes", []byte("not-a-real-bin!\n"), "not a valid"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
+			sum := sha256.Sum256(tc.payload)
+			sumHex := hex.EncodeToString(sum[:])
+			assetName := selfupdate.BinaryAsset()
+			feed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/feed" {
+					_ = json.NewEncoder(w).Encode(selfupdate.Release{
+						Version: "0.38.2",
+						URL:     "https://example.invalid/releases/v0.38.2",
+						Assets: map[string]selfupdate.Asset{
+							assetName: {
+								URL:    "http://" + r.Host + "/download",
+								Size:   int64(len(tc.payload)),
+								SHA256: sumHex,
+							},
+						},
+					})
+					return
+				}
+				_, _ = w.Write(tc.payload)
+			}))
+			t.Cleanup(feed.Close)
+			t.Setenv("BYSPACE_UPDATE_FEED", feed.URL+"/feed")
+
+			homeDir := t.TempDir()
+			exe := filepath.Join(t.TempDir(), updatefixture.ExecutableName())
+			if err := os.WriteFile(exe, predecessor, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			srv, err := server.New(isolatedServerOptions(t, server.Options{
+				HomeDir:          homeDir,
+				Version:          "0.38.1",
+				UpdateExecutable: exe,
+			}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = srv.Close() })
+			ts := httptest.NewServer(srv)
+			t.Cleanup(ts.Close)
+
+			connection := &daemonConnection{
+				addr:    func() string { return strings.TrimPrefix(ts.URL, "http://") },
+				homeDir: homeDir,
+			}
+			var labels []string
+			menu := trayMenuActions(trayWordsForLocale("en"), connection, func(string) error { return nil }, func() {}, func(label string) {
+				labels = append(labels, label)
+			})
+			menu.onCheck()
+
+			if len(labels) == 0 {
+				t.Fatal("tray rendered no result label")
+			}
+			last := labels[len(labels)-1]
+			if !strings.Contains(last, tc.wantErr) {
+				t.Fatalf("tray rendered %q, want substring %q", last, tc.wantErr)
+			}
+			if strings.Contains(last, "installed") || strings.Contains(last, "waiting") {
+				t.Fatalf("tray rendered false success: %q", last)
+			}
+			state, err := connection.UpdateState(context.Background())
+			if err != nil {
+				t.Fatalf("UpdateState: %v", err)
+			}
+			if state.PendingRestart || state.InstalledVersion != nil {
+				t.Fatalf("daemon entered pending restart after rejected update: %+v", state)
+			}
+			gotBytes, err := os.ReadFile(exe)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(gotBytes, predecessor) {
+				t.Fatalf("predecessor executable changed on disk")
+			}
+			updatefixture.AssertInstalledProductAndVersion(t, exe, "0.38.1")
+		})
+	}
+}
+
+func TestTrayRendersUpdateErrorEvenWithPriorPendingRestart(t *testing.T) {
+	daemon := newRecordingDaemon(t)
+	daemon.setState(map[string]any{
+		"currentVersion":   "0.38.1",
+		"installedVersion": "0.38.2",
+		"pendingRestart":   true,
+		"error":            "recovery required: previous verified executable preserved at /tmp/byspace.old",
+		"phase":            "idle",
+	})
+	state, err := daemon.connection().UpdateState(context.Background())
+	if err != nil {
+		t.Fatalf("UpdateState: %v", err)
+	}
+	label := trayWordsForLocale("en").updateLabel(state)
+	if !strings.Contains(label, "recovery required") {
+		t.Fatalf("tray label = %q, want visible recovery error", label)
 	}
 }

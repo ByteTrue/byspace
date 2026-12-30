@@ -59,10 +59,10 @@ func (words trayWords) updateLabel(state daemonapi.UpdateState) string {
 		return label
 	}
 	switch {
-	case state.PendingRestart && state.InstalledVersion != nil:
-		return fmt.Sprintf(words.installed, *state.InstalledVersion)
 	case state.Error != nil:
 		return words.failed + *state.Error
+	case state.PendingRestart && state.InstalledVersion != nil:
+		return fmt.Sprintf(words.installed, *state.InstalledVersion)
 	case state.UpdateAvailable && state.LatestVersion != nil:
 		return fmt.Sprintf(words.available, *state.LatestVersion)
 	default:

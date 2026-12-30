@@ -688,26 +688,45 @@ func fetchAssetAttempt(ctx context.Context, a Asset, destPath string) error {
 	return nil
 }
 
-// StageBinary downloads and verifies the release binary next to exe (as exe + ".new").
-func StageBinary(ctx context.Context, rel *Release, exe string) (string, error) {
+// StageVerifiedBinary downloads the selected release binary next to exe (as exe + ".new")
+// and verifies its checksum, executable format, product metadata, OS/architecture, and
+// reported version before returning a staging receipt for promotion.
+func StageVerifiedBinary(ctx context.Context, rel *Release, exe string) (*StagedBinary, error) {
 	stageInstallMu.Lock()
 	defer stageInstallMu.Unlock()
 	if exe == "" {
 		var err error
 		exe, err = Executable()
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 	}
 	_, asset, err := ResolveBinaryAsset(rel)
 	if err != nil {
-		return "", err
+		return nil, err
+	}
+	if !Released(rel.Version) {
+		return nil, fmt.Errorf("refusing update: invalid release version %q", rel.Version)
 	}
 	staged := exe + ".new"
 	if err := DownloadAsset(ctx, asset, staged); err != nil {
+		return nil, err
+	}
+	verified, err := VerifyBinary(ctx, staged, rel.Version, asset.SHA256)
+	if err != nil {
+		_ = os.Remove(staged)
+		return nil, err
+	}
+	return verified, nil
+}
+
+// StageBinary downloads and verifies the release binary next to exe (as exe + ".new").
+func StageBinary(ctx context.Context, rel *Release, exe string) (string, error) {
+	verified, err := StageVerifiedBinary(ctx, rel, exe)
+	if err != nil {
 		return "", err
 	}
-	return staged, nil
+	return verified.Path, nil
 }
 
 const (
@@ -880,19 +899,18 @@ func moveAside(exe string) (string, error) {
 	return "", fmt.Errorf("could not move running executable %s aside: %w", filepath.Base(exe), err)
 }
 
-// InstallBinary swaps a staged binary into place at exe, waiting up to heldFor on Windows when
-// an antivirus scanner holds the new download open and restoring from .old on failure (ported
-// from magpie's InstallBinaryAside).
+// InstallBinary swaps a staged binary into place at exe, keeping a recoverable predecessor on
+// Windows (waiting up to heldFor when an antivirus scanner holds the download open) and
+// restoring from .old on failure (ported from magpie's InstallBinaryAside).
 func InstallBinary(staged, exe string) error {
 	stageInstallMu.Lock()
 	defer stageInstallMu.Unlock()
-	if err := os.Rename(staged, exe); err == nil {
-		return nil
-	} else if runtime.GOOS != "windows" {
-		return err
+	if runtime.GOOS != "windows" {
+		return os.Rename(staged, exe)
 	}
 
-	// Earlier generations can still host live terminal workers.
+	// Earlier generations can still host live terminal workers. Always move an existing Windows
+	// executable aside first so a recoverable predecessor survives any promotion failure.
 	var old, previous string
 	if _, statErr := os.Stat(exe); statErr == nil {
 		previous = fileSHA256(exe)
@@ -907,10 +925,22 @@ func InstallBinary(staged, exe string) error {
 	if err := moveIn(staged, exe); err != nil {
 		if old != "" {
 			if restoreErr := moveIn(old, exe); restoreErr != nil {
-				return errors.Join(err, fmt.Errorf("restore previous executable from %s: %w", old, restoreErr))
+				return &PromotionRecoveryError{
+					TargetPath:     exe,
+					BackupPath:     old,
+					PreviousSHA256: previous,
+					PromoteErr:     err,
+					RestoreErr:     restoreErr,
+				}
 			}
-			if fileSHA256(exe) != previous {
-				return errors.Join(err, fmt.Errorf("could not verify restored executable at %s", exe))
+			if got := fileSHA256(exe); got != previous {
+				return &PromotionRecoveryError{
+					TargetPath:     exe,
+					BackupPath:     old,
+					PreviousSHA256: previous,
+					PromoteErr:     err,
+					RestoreErr:     fmt.Errorf("could not verify restored executable at %s (got %q, want %s)", exe, got, previous),
+				}
 			}
 		}
 		return err
