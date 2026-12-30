@@ -1,0 +1,299 @@
+package main_test
+
+import (
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/gorilla/websocket"
+)
+
+type worktreeFixture struct {
+	*fixture
+	addr, root string
+	c          *websocket.Conn
+}
+
+func (f *worktreeFixture) git(args ...string) string {
+	f.Helper()
+	cmd := exec.Command("git", append([]string{"-c", "user.name=Example", "-c", "user.email=test@example.invalid", "-c", "core.hooksPath=" + os.DevNull}, args...)...)
+	cmd.Dir = f.root
+	cmd.Env = f.env
+	b, err := cmd.CombinedOutput()
+	if err != nil {
+		f.Fatalf("git %v: %v %s", args, err, b)
+	}
+	return strings.TrimSpace(string(b))
+}
+func (f *worktreeFixture) write(file, body string) {
+	f.Helper()
+	path := filepath.Join(f.root, file)
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		f.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+		f.Fatal(err)
+	}
+}
+func newWorktreeFixture(t *testing.T) *worktreeFixture {
+	path, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &worktreeFixture{fixture: isolated(t), root: t.TempDir()}
+	f.env = append(f.env, "PATH="+filepath.Dir(path), "SYSTEMROOT="+os.Getenv("SYSTEMROOT"), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_ALLOW_PROTOCOL=", "GIT_TERMINAL_PROMPT=0")
+	f.git("init", "--template=", "-b", "trunk")
+	f.write("app/example.txt", "one")
+	f.git("add", ".")
+	f.git("commit", "-m", "initial")
+	f.ok("daemon", "config", "set", "daemon.listen", "127.0.0.1:0")
+	f.addr = f.ok("start")["listen"].(string)
+	t.Cleanup(func() { f.cmd("stop").Run() })
+	f.c = f.connect()
+	return f
+}
+func (f *worktreeFixture) connect() *websocket.Conn {
+	c, _ := invited(f.T, f.addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	return c
+}
+func (f *worktreeFixture) create(source record) record {
+	f.Helper()
+	reply := rpc(f.T, f.c, record{"type": "workspace.create.request", "source": source}, "workspace.create.response")
+	if reply["error"] != nil {
+		f.Fatal(reply)
+	}
+	return reply["workspace"].(record)
+}
+func TestWorktreeBranchOff(t *testing.T) {
+	f := newWorktreeFixture(t)
+	app := filepath.Join(f.root, "app")
+	p := rpc(t, f.c, record{"type": "project.add.request", "cwd": app}, "project.add.response")["project"].(record)
+	w := f.create(record{"kind": "worktree", "projectId": p["projectId"], "action": "branch-off", "refName": "refs/heads/trunk", "branchName": "topic/one", "worktreeSlug": "topic"})
+	dir := w["workspaceDirectory"].(string)
+	if w["workspaceKind"] != "worktree" || w["projectId"] != p["projectId"] || filepath.Base(dir) != "app" || filepath.Base(filepath.Dir(dir)) != "topic" || f.git("-C", dir, "branch", "--show-current") != "topic/one" || w["gitRuntime"].(record)["currentBranch"] != "topic/one" {
+		t.Fatal(w)
+	}
+	t.Log(w, f.git("worktree", "list"))
+}
+
+func TestWorktreeCheckout(t *testing.T) {
+	f := newWorktreeFixture(t)
+	f.git("update-ref", "refs/remotes/origin/trunk", "HEAD")
+	f.git("branch", "feature/demo")
+	f.write("app/example.txt", "two")
+	f.git("commit", "-am", "second")
+	remote := f.create(record{"kind": "worktree", "cwd": f.root, "refName": "trunk", "worktreeSlug": "remote"})
+	if f.git("-C", remote["workspaceDirectory"].(string), "show", "HEAD:app/example.txt") != "one" {
+		t.Fatal(remote)
+	}
+	req := record{"kind": "worktree", "action": "checkout", "cwd": f.root, "refName": "feature/demo", "worktreeSlug": "topic"}
+	first, second := f.create(req), f.create(req)
+	if first["branch"] != "feature/demo" || second["branch"] != "feature/demo-1" || filepath.Base(second["workspaceDirectory"].(string)) != "topic-1" {
+		t.Fatal(first, second)
+	}
+	for _, src := range []record{{"kind": "worktree", "cwd": f.root, "action": "checkout"}, {"kind": "worktree", "cwd": f.root, "checkoutSource": record{"kind": "change_request", "number": 1}}, {"kind": "worktree", "cwd": f.root, "worktreeSlug": "../bad"}} {
+		if r := rpc(t, f.c, record{"type": "workspace.create.request", "source": src}, "workspace.create.response"); r["error"] == nil || r["workspace"] != nil {
+			t.Fatal(r)
+		}
+	}
+	t.Log(f.git("worktree", "list"))
+}
+
+func (f *worktreeFixture) archive(id any, force bool) record {
+	return rpc(f.T, f.c, record{"type": "archive_workspace_request", "workspaceId": id, "force": force}, "archive_workspace_response")
+}
+func TestWorktreeReuse(t *testing.T) {
+	f := newWorktreeFixture(t)
+	external := filepath.Join(t.TempDir(), "manual")
+	f.git("worktree", "add", "-b", "manual", external)
+	f.write(".git/worktrees/manual/paseo.json", "{}")
+	w := f.create(record{"kind": "worktree", "cwd": f.root, "worktreeSlug": "created"})
+	reply := rpc(t, f.c, record{"type": "checkout.worktrees.list.request", "cwd": f.root}, "checkout.worktrees.list.response")
+	rows := reply["worktrees"].([]any)
+	if len(rows) != 3 || rows[0].(record)["containsCwd"] != true {
+		t.Fatal(reply)
+	}
+	for _, path := range []string{external, w["workspaceDirectory"].(string)} {
+		other := f.create(record{"kind": "directory", "projectId": w["projectId"], "path": path})
+		if other["workspaceKind"] != "worktree" || other["projectId"] != w["projectId"] || other["gitRuntime"].(record)["isPaseoOwnedWorktree"] != (path != external) {
+			t.Fatal(other)
+		}
+		if out := f.archive(other["id"], true); out["removedDirectory"] != false || out["error"] != nil {
+			t.Fatal(out)
+		}
+		if _, err := os.Stat(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Log(reply)
+}
+
+func TestWorktreeArchiveRecovery(t *testing.T) {
+	f := newWorktreeFixture(t)
+	w := f.create(record{"kind": "worktree", "cwd": f.root, "worktreeSlug": "blue"})
+	path := w["workspaceDirectory"].(string)
+	other := f.create(record{"kind": "directory", "path": filepath.Join(path, "app")})
+	t.Log("before", f.git("worktree", "list"))
+	if out := f.archive(w["id"], true); out["removedDirectory"] != false {
+		t.Fatal(out)
+	}
+	if err := os.WriteFile(filepath.Join(path, "extra"), []byte("pending"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if out := f.archive(other["id"], false); out["error"] == nil || out["warnings"].([]any)[0].(record)["code"] != "worktree.uncommitted_changes" {
+		t.Fatal(out)
+	}
+	if err := os.Remove(filepath.Join(path, "extra")); err != nil {
+		t.Fatal(err)
+	}
+	if out := f.archive(other["id"], false); out["removedDirectory"] != true {
+		t.Fatal(out)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	t.Log("archived", f.git("worktree", "list"))
+	f.addr = f.ok("restart")["listen"].(string)
+	f.c = f.connect()
+	inspect := rpc(t, f.c, record{"type": "workspace.recovery.inspect.request", "workspaceId": w["id"]}, "workspace.recovery.inspect.response")["state"].(record)
+	if inspect["action"] != "restore" {
+		t.Fatal(inspect)
+	}
+	if reply := rpc(t, f.c, record{"type": "workspace.recovery.restore.request", "workspaceId": w["id"]}, "workspace.recovery.restore.response"); reply["accepted"] != true {
+		t.Fatal(reply)
+	}
+	if f.git("-C", path, "branch", "--show-current") != "blue" {
+		t.Fatal("wrong branch")
+	}
+	t.Log("restored", f.git("worktree", "list"))
+	for _, req := range []record{{"type": "archive_workspace_request", "workspaceId": w["id"], "requestId": "a"}, {"type": "workspace.archive.undo.request", "workspaceId": w["id"], "requestId": "b"}} {
+		send(t, f.c, record{"type": "session", "message": req})
+	}
+	for _, id := range []string{"a", "b"} {
+		msg := receive(t, f.c)["message"].(record)["payload"].(record)
+		if msg["requestId"] != id || msg["error"] != nil || id == "b" && msg["accepted"] != true {
+			t.Fatal(msg)
+		}
+		t.Log(msg)
+	}
+	if f.git("-C", path, "branch", "--show-current") != "blue" || len(f.ok("workspace", "ls")["entries"].([]any)) != 1 {
+		t.Fatal("lost undo")
+	}
+}
+func (f *worktreeFixture) allow(files ...string) {
+	allowed, _ := json.Marshal(map[string][]string{f.root: files})
+	f.ok("daemon", "config", "set", "worktrees.copyFiles", string(allowed))
+}
+
+func TestWorktreeInclude(t *testing.T) {
+	f := newWorktreeFixture(t)
+	f.write(".gitignore", "*.sample\ncache/\n")
+	f.write(".worktreeinclude", "# examples\n*.sample\n!skip.sample\nnormal.txt\ncache/selected.sample\n")
+	f.git("add", ".")
+	f.git("commit", "-m", "rules")
+	paths := []string{"local.sample", "skip.sample", "normal.txt", "cache/selected.sample", "cache/skip.sample"}
+	for _, file := range paths {
+		f.write(file, "example")
+	}
+	check := func(root string, allowed bool) {
+		for _, file := range append(paths, "other.sample") {
+			b, err := os.ReadFile(filepath.Join(root, file))
+			if allowed && (file == "local.sample" || file == "cache/selected.sample") {
+				if err != nil || string(b) != "example" {
+					t.Fatal(file, string(b), err)
+				}
+			} else if !os.IsNotExist(err) {
+				t.Fatal("unexpected file", file)
+			}
+		}
+	}
+	req := record{"kind": "worktree", "cwd": f.root, "worktreeSlug": "sample"}
+	check(f.create(req)["workspaceDirectory"].(string), false)
+	f.write("other.sample", "not authorized")
+	f.allow(paths...)
+	w := f.create(req)
+	path := w["workspaceDirectory"].(string)
+	check(path, true)
+	f.write("local.sample", "changed")
+	f.create(record{"kind": "directory", "path": path})
+	check(path, true)
+	t.Log("authorized copy", path)
+}
+
+func TestWorktreeCopyRollback(t *testing.T) {
+	f := newWorktreeFixture(t)
+	f.write(".gitignore", "*.sample\n")
+	f.write(".worktreeinclude", "*.sample\n")
+	if err := os.Symlink("app", filepath.Join(f.root, "config")); err != nil {
+		t.Skip("host does not permit symlinks")
+	}
+	f.git("add", ".")
+	f.git("commit", "-m", "linked parent")
+	if err := os.Remove(filepath.Join(f.root, "config")); err != nil {
+		t.Fatal(err)
+	}
+	f.write("config/local.sample", "sample")
+	f.allow("config/local.sample")
+	before := f.git("worktree", "list")
+	reply := rpc(t, f.c, record{"type": "workspace.create.request", "source": record{"kind": "worktree", "cwd": f.root, "worktreeSlug": "unsafe"}}, "workspace.create.response")
+	after := f.git("worktree", "list")
+	t.Log(before, reply, after)
+	if reply["errorCode"] != "worktree_copy_failed" || before != after || f.git("branch", "--list", "unsafe") != "" || len(f.ok("workspace", "ls")["entries"].([]any)) != 0 {
+		t.Fatal(reply, after)
+	}
+}
+
+func TestWorktreeUnsafeRoot(t *testing.T) {
+	f := newWorktreeFixture(t)
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(f.home, "worktrees")); err != nil {
+		t.Skip("host does not permit symlinks")
+	}
+	r := rpc(t, f.c, record{"type": "workspace.create.request", "source": record{"kind": "worktree", "cwd": f.root, "worktreeSlug": "unsafe"}}, "workspace.create.response")
+	entries, err := os.ReadDir(outside)
+	if r["error"] == nil || len(entries) != 0 || err != nil {
+		t.Fatal(r, entries, err)
+	}
+}
+func TestWorktreeArchiveScope(t *testing.T) {
+	f := newWorktreeFixture(t)
+	w := rpc(t, f.c, record{"type": "create_paseo_worktree_request", "cwd": f.root, "worktreeSlug": "dual", "refName": "trunk"}, "create_paseo_worktree_response")["workspace"].(record)
+	path := w["workspaceDirectory"].(string)
+	second := f.create(record{"kind": "directory", "path": path})
+	res := rpc(t, f.c, record{"type": "paseo_worktree_archive_request", "workspaceId": second["id"]}, "paseo_worktree_archive_response")
+	if res["success"] != true || res["removedDirectory"] != false || f.ok("workspace", "ls")["entries"].([]any)[0].(record)["id"] != w["id"] {
+		t.Fatal(res)
+	}
+	f.create(record{"kind": "directory", "path": path})
+	res = rpc(t, f.c, record{"type": "paseo_worktree_archive_request", "worktreePath": path, "scope": "worktree"}, "paseo_worktree_archive_response")
+	if res["success"] != true || res["removedDirectory"] != true || len(f.ok("workspace", "ls")["entries"].([]any)) != 0 {
+		t.Fatal(res)
+	}
+}
+
+func TestWorktreeCopyGrant(t *testing.T) {
+	f := newWorktreeFixture(t)
+	f.write(".gitignore", "*.sample\n")
+	f.write(".worktreeinclude", "*.sample\n")
+	f.write("byspace.json", `{"worktrees":{"copyFiles":{"*":["local.sample"]}}}`)
+	f.write("local.sample", "ordinary sample")
+	f.git("add", ".")
+	f.git("commit", "-m", "rules")
+	create := func() {
+		w := f.create(record{"kind": "worktree", "cwd": f.root, "worktreeSlug": "denied"})
+		if _, err := os.Stat(filepath.Join(w["workspaceDirectory"].(string), "local.sample")); !os.IsNotExist(err) {
+			t.Fatal(w, err)
+		}
+	}
+	create()
+	f.allow("local.sample")
+	invitation := rpc(t, f.c, record{"type": "access.invitation.create.request", "targetKind": "new_account", "targetLabel": "Team", "targetPermissions": []string{"workspace.manage", "workspace.read", "workspace.write"}}, "access.invitation.create.response")
+	f.c, _ = invited(t, f.addr, invitation["token"])
+	if r := rpc(t, f.c, record{"type": "set_daemon_config_request", "config": record{"worktrees": record{"copyFiles": record{f.root: []string{"local.sample"}}}}}, "rpc_error"); r["code"] != "permission_denied" {
+		t.Fatal(r)
+	}
+	create()
+}

@@ -66,7 +66,7 @@ func (a *access) serverInfo(p *peer) result {
 		"permissions": current.Permissions, "currentAccount": current.summary(),
 		"currentCredentialId": credentialID,
 		"features": result{
-			"workspaceArchiveList": true, "workspaceArchiveUndo": true, "workspaceRecovery": true, "workspaceArchiveWarnings": true,
+			"checkoutWorktreeList": true, "workspaceArchiveList": true, "workspaceArchiveUndo": true, "workspaceRecovery": true, "workspaceArchiveWarnings": true,
 			"directorySync": true, "workspaceLabels": true, "workspaceMultiplicity": true, "projectlessWorkspaces": true, "workspacePinning": true,
 			"projectGithubClone": true, "stableProjectIdentity": true, "projectAdd": true, "projectList": true, "projectCreateDirectory": true,
 			"frameCodecs": []string{"deflate-raw"}, "binaryChunkingV1": true,

@@ -14,6 +14,9 @@ import (
 )
 
 type directoryRequest struct {
+	WorktreePath, Scope string
+	RepoRoot            string
+	workspaceSource
 	Repo, CloneProtocol, TargetDirectory string
 	Label                                struct{ Name, Color string }
 	NewName                              *string
@@ -23,7 +26,7 @@ type directoryRequest struct {
 	Before                               *struct{ ArchivedAt, WorkspaceID string }
 	Force                                bool
 	WorkspaceID, ProjectID, Title        string
-	Source                               struct{ Kind, Path, ProjectID string }
+	Source                               workspaceSource
 	Agent, Subscribe                     json.RawMessage
 	Metadata, Patch                      result
 	Pinned                               bool
@@ -45,6 +48,10 @@ type directoryRequest struct {
 }
 
 var directoryPermissions = map[string]string{
+	"paseo_worktree_archive_request":         "workspace.manage",
+	"checkout.worktrees.list.request":        "workspace.read",
+	"paseo_worktree_list_request":            "workspace.read",
+	"create_paseo_worktree_request":          "workspace.manage",
 	"project.github.clone.request":           "workspace.manage",
 	"workspace.label.list.request":           "workspace.read",
 	"workspace.label.assignment.set.request": "workspace.manage",
@@ -85,6 +92,12 @@ func (a *access) directoryFrame(p *peer, raw []byte) bool {
 	} else if json.Unmarshal(raw, &r) != nil || r.RequestID == "" {
 		err = errors.New("invalid_request: Invalid request")
 	} else {
+		if r.Type == "create_paseo_worktree_request" {
+			r.Source = r.workspaceSource
+			r.Source.Kind = "worktree"
+			r.Source.Cwd = r.Cwd
+			r.Source.ProjectID = r.ProjectID
+		}
 		if r.Type == "project.github.clone.request" {
 			out, err = a.cloneProject(p, r)
 		} else {
@@ -93,6 +106,10 @@ func (a *access) directoryFrame(p *peer, raw []byte) bool {
 	}
 	if err != nil {
 		code, msg, found := strings.Cut(err.Error(), ": ")
+		if (r.Type == "workspace.create.request" || r.Type == "create_paseo_worktree_request") && r.Source.Kind == "worktree" && found && !strings.ContainsAny(code, " /\\") && err != denied {
+			p.emit(strings.TrimSuffix(r.Type, "request")+"response", result{"requestId": hdr.RequestID, "workspace": nil, "error": msg, "errorCode": code, "setupTerminalId": nil})
+			return true
+		}
 		if !found || strings.ContainsAny(code, " /\\") {
 			code, msg = "directory_error", "Directory operation failed"
 		}
@@ -106,16 +123,20 @@ func (a *access) directoryFrame(p *peer, raw []byte) bool {
 }
 
 type directoryTx struct {
+	copyAllowed            bool
 	projectHead, labelHead int64
 	*sql.Tx
-	a          *access
-	labelEvent result
-	events     []result
-	changes    []result
-	createdDir string
-	disposeID  string
-	generation string
-	head       int64
+	a           *access
+	labelEvent  result
+	events      []result
+	changes     []result
+	abortTree   func()
+	createdDir  string
+	disposeID   string
+	disposeTree func() error
+	treePath    string
+	generation  string
+	head        int64
 }
 
 func (a *access) directory(p *peer, r directoryRequest) (result, error) {
@@ -127,11 +148,14 @@ func (a *access) directory(p *peer, r directoryRequest) (result, error) {
 		return nil, err
 	}
 	defer tx.Rollback()
-	d := directoryTx{Tx: tx, a: a}
+	d := directoryTx{Tx: tx, a: a, copyAllowed: p != nil && p.account == "owner" && a.caller(p).can("workspace.read") && a.caller(p).can("workspace.write")}
 	if err = tx.QueryRow("SELECT generation,head,project_head,label_head FROM directory_state").Scan(&d.generation, &d.head, &d.projectHead, &d.labelHead); err != nil {
 		return nil, err
 	}
 	defer func() {
+		if d.abortTree != nil {
+			d.abortTree()
+		}
 		if d.createdDir != "" {
 			os.Remove(d.createdDir)
 		}
@@ -140,10 +164,21 @@ func (a *access) directory(p *peer, r directoryRequest) (result, error) {
 	if err != nil {
 		return nil, err
 	}
+	if r.Type == "paseo_worktree_archive_request" && out["success"] != true {
+		return out, nil
+	}
 	if err = tx.Commit(); err != nil {
 		return nil, err
 	}
+	d.abortTree = nil
 	d.createdDir = ""
+	if d.disposeTree != nil {
+		if err := d.disposeTree(); err != nil {
+			out["directoryLeftBehind"] = result{"path": d.treePath, "reason": err.Error()}
+		} else {
+			out["removedDirectory"] = true
+		}
+	}
 	if d.disposeID != "" {
 		if err := removeManagedDirectory(a.home, d.disposeID); err == nil {
 			out["removedDirectory"] = true
@@ -208,6 +243,12 @@ func (a *access) directory(p *peer, r directoryRequest) (result, error) {
 
 func (d *directoryTx) run(r directoryRequest) (result, error) {
 	switch r.Type {
+	case "paseo_worktree_archive_request":
+		return d.archiveTree(r)
+	case "checkout.worktrees.list.request", "paseo_worktree_list_request":
+		return d.listTrees(r)
+	case "create_paseo_worktree_request":
+		return d.createWorkspace(r)
 	case "project.list.request":
 		after := int64(0)
 		sync := result{"generation": d.generation, "headSeq": d.projectHead, "mode": "snapshot", "removals": []result{}}
