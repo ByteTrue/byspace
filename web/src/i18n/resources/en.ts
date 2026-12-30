@@ -358,6 +358,12 @@ export const en = {
     tooManyMatches: "Too many matches — narrow your search",
     hostLoadFailed: "{{host}}: Could not load history",
     searchPlaceholder: "Search history",
+    sessionsView: "Sessions",
+    archivedWorkspaces: "Archived workspaces",
+    noArchivedWorkspaces: "No archived workspaces",
+    noMatchingWorkspaces: "No archived workspaces match",
+    workspaceAgentCount_one: "{{count}} agent",
+    workspaceAgentCount_other: "{{count}} agents",
     actions: {
       loadMore: "Load more",
       clearSearch: "Clear search",

@@ -18,6 +18,7 @@ import { MenuHeader } from "@/app/menu-header";
 import { Button } from "@/ui/button";
 import { Spinner } from "@/ui/spinner";
 import { AgentList } from "@/screens/agent-list";
+import { WorkspaceHistoryList } from "@/archived-workspaces/workspace-history-list";
 import { Search, X } from "lucide-react";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/ui/input-group";
 import { HostFilter } from "@/hosts/host-filter";
@@ -126,6 +127,9 @@ function SessionsScreenContent() {
   const hosts = useHosts();
   const [selectedHost, setSelectedHost] = useState(ALL_HOSTS_OPTION_ID);
   const [searchInput, setSearchInput] = useState("");
+  const [showWorkspaces, setShowWorkspaces] = useState(false);
+  const showSessionsView = useCallback(() => setShowWorkspaces(false), []);
+  const showArchivedView = useCallback(() => setShowWorkspaces(true), []);
   const handleSearchInput = useCallback(
     (event: ChangeEvent<HTMLInputElement>) => setSearchInput(event.target.value),
     [],
@@ -144,6 +148,7 @@ function SessionsScreenContent() {
     loadMore,
     refreshAll,
   } = useAgentHistory({
+    enabled: !showWorkspaces,
     serverId: historyServerId,
     search,
   });
@@ -223,52 +228,80 @@ function SessionsScreenContent() {
           />
         ) : null}
       </div>
-      {hostErrors.length > 0 ? <SessionHostErrorsBanner errors={hostErrors} t={t} /> : null}
-      {isInitialLoad ? (
-        <div className="flex flex-1 items-center justify-center text-muted-foreground">
-          <Spinner className="size-8" />
-        </div>
-      ) : null}
-      {!isInitialLoad && showLoadError ? (
-        <div className={EMPTY_CONTAINER}>
-          <span className={EMPTY_TEXT}>Unable to load sessions</span>
-          <Button variant="ghost" onClick={handleRefresh}>
-            Try again
-          </Button>
-        </div>
-      ) : null}
-      {!isInitialLoad && !showLoadError && agents.length === 0 ? (
-        <div className={EMPTY_CONTAINER} data-testid="sessions-empty">
-          <span className={EMPTY_TEXT}>{emptyText}</span>
-          {isSearching ? (
-            <Button variant="ghost" onClick={handleClearSearch}>
-              {t("sessions.actions.clearSearch")}
-            </Button>
-          ) : (
-            <Button variant="ghost" onClick={handleBack}>
-              <ChevronLeft data-icon="inline-start" />
-              Back
-            </Button>
-          )}
-          <Button variant="ghost" onClick={importSession.open}>
-            <Import data-icon="inline-start" />
-            {t("importSession.title")}
-          </Button>
-        </div>
-      ) : null}
-      {!isInitialLoad && !showLoadError && agents.length > 0 ? (
-        <AgentList
-          agents={agents}
-          showCheckoutInfo={false}
-          isRefreshing={isManualRefresh}
-          onRefresh={handleRefresh}
-          listFooterComponent={listFooterComponent}
-          showAttentionIndicator={false}
-          showHostColumn
-          searchMatchesByAgentKey={isSearching ? searchMatchesByAgentKey : undefined}
-          flat={isSearching}
+      <div className="flex gap-1 px-3 pt-2 md:px-6" role="group" aria-label={t("sessions.title")}>
+        <Button
+          size="sm"
+          variant={showWorkspaces ? "ghost" : "secondary"}
+          aria-pressed={!showWorkspaces}
+          onClick={showSessionsView}
+        >
+          {t("sessions.sessionsView")}
+        </Button>
+        <Button
+          size="sm"
+          variant={showWorkspaces ? "secondary" : "ghost"}
+          aria-pressed={showWorkspaces}
+          onClick={showArchivedView}
+        >
+          {t("sessions.archivedWorkspaces")}
+        </Button>
+      </div>
+      {showWorkspaces ? (
+        <WorkspaceHistoryList
+          serverId={historyServerId}
+          search={search}
+          isSearchPending={searchInput.trim() !== search}
         />
-      ) : null}
+      ) : (
+        <>
+          {hostErrors.length > 0 ? <SessionHostErrorsBanner errors={hostErrors} t={t} /> : null}
+          {isInitialLoad ? (
+            <div className="flex flex-1 items-center justify-center text-muted-foreground">
+              <Spinner className="size-8" />
+            </div>
+          ) : null}
+          {!isInitialLoad && showLoadError ? (
+            <div className={EMPTY_CONTAINER}>
+              <span className={EMPTY_TEXT}>Unable to load sessions</span>
+              <Button variant="ghost" onClick={handleRefresh}>
+                Try again
+              </Button>
+            </div>
+          ) : null}
+          {!isInitialLoad && !showLoadError && agents.length === 0 ? (
+            <div className={EMPTY_CONTAINER} data-testid="sessions-empty">
+              <span className={EMPTY_TEXT}>{emptyText}</span>
+              {isSearching ? (
+                <Button variant="ghost" onClick={handleClearSearch}>
+                  {t("sessions.actions.clearSearch")}
+                </Button>
+              ) : (
+                <Button variant="ghost" onClick={handleBack}>
+                  <ChevronLeft data-icon="inline-start" />
+                  Back
+                </Button>
+              )}
+              <Button variant="ghost" onClick={importSession.open}>
+                <Import data-icon="inline-start" />
+                {t("importSession.title")}
+              </Button>
+            </div>
+          ) : null}
+          {!isInitialLoad && !showLoadError && agents.length > 0 ? (
+            <AgentList
+              agents={agents}
+              showCheckoutInfo={false}
+              isRefreshing={isManualRefresh}
+              onRefresh={handleRefresh}
+              listFooterComponent={listFooterComponent}
+              showAttentionIndicator={false}
+              showHostColumn
+              searchMatchesByAgentKey={isSearching ? searchMatchesByAgentKey : undefined}
+              flat={isSearching}
+            />
+          ) : null}
+        </>
+      )}
       {importSession.sheet}
     </div>
   );

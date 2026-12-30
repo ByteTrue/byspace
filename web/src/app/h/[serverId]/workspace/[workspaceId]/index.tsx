@@ -88,6 +88,7 @@ function HostWorkspaceRouteContent() {
   }>();
   const globalParams = useGlobalSearchParams<{
     open?: string | string[];
+    recover?: string | string[];
   }>();
   const serverId = getParamValue(params.serverId);
   const workspaceValue = getParamValue(params.workspaceId);
@@ -100,6 +101,7 @@ function HostWorkspaceRouteContent() {
   const openIntent = useMemo(() => parseWorkspaceOpenIntent(openValue), [openValue]);
   const recoveryAgentId = openIntent?.kind === "agent" ? openIntent.agentId : null;
   const isAgentOpenIntent = recoveryAgentId !== null;
+  const recoverArchivedWorkspace = !openValue && getParamValue(globalParams.recover) === "1";
   const isOpenIntentWaitingForWorkspace = Boolean(
     isAgentOpenIntent && (!hasHydratedWorkspaces || !workspaceExists),
   );
@@ -109,6 +111,13 @@ function HostWorkspaceRouteContent() {
     }
     stripHostWorkspaceRouteEchoSearchFromBrowserUrlAfterCommit();
   }, [serverId, workspaceId]);
+
+  useEffect(() => {
+    if (!recoverArchivedWorkspace || !hasHydratedWorkspaces || !workspaceExists) return;
+    const url = new URL(window.location.href);
+    url.searchParams.delete("recover");
+    router.replace(`${url.pathname}${url.search}${url.hash}`);
+  }, [hasHydratedWorkspaces, recoverArchivedWorkspace, workspaceExists]);
 
   useEffect(() => {
     if (!openValue) {
@@ -161,7 +170,12 @@ function HostWorkspaceRouteContent() {
     return null;
   }
 
-  return <WorkspaceDeck recoveryRequested={isAgentOpenIntent} recoveryAgentId={recoveryAgentId} />;
+  return (
+    <WorkspaceDeck
+      recoveryRequested={isAgentOpenIntent || recoverArchivedWorkspace}
+      recoveryAgentId={recoveryAgentId}
+    />
+  );
 }
 
 function WorkspaceDeck({

@@ -750,6 +750,32 @@ export interface WorkspacePinSetResponsePayload {
   error: string | null;
 }
 
+export interface WorkspaceArchiveListResponse {
+  type: "workspace.archive.list.response";
+  payload: WorkspaceArchiveListResponsePayload;
+}
+
+export interface WorkspaceArchiveListResponsePayload {
+  requestId: string;
+  workspaces: Array<WorkspaceArchiveListResponsePayloadWorkspacesItem>;
+  nextCursor: WorkspaceArchiveCursor | null;
+}
+
+export interface WorkspaceArchiveListResponsePayloadWorkspacesItem {
+  archivedAt: string;
+  workspaceId: string;
+  name: string;
+  projectName: string;
+  cwd: string;
+  branch: string | null;
+  agentCount: number;
+}
+
+export interface WorkspaceArchiveCursor {
+  archivedAt: string;
+  workspaceId: string;
+}
+
 export interface WorkspaceRecoveryInspectResponse {
   type: "workspace.recovery.inspect.response";
   payload: WorkspaceRecoveryInspectResponsePayload;
@@ -994,6 +1020,14 @@ export interface WorkspaceLabelDeleteInspectRequest {
   type: "workspace.label.delete.inspect.request";
   requestId: string;
   name: string;
+}
+
+export interface WorkspaceArchiveListRequest {
+  type: "workspace.archive.list.request";
+  requestId: string;
+  limit: number;
+  query?: string;
+  before?: WorkspaceArchiveCursor;
 }
 
 export interface WorkspaceRecoveryInspectRequest {
@@ -5253,6 +5287,123 @@ const __contract: __ProtocolContract = {
         },
       ],
     },
+    "WorkspaceArchiveListResponse": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "type",
+          "type": {
+            "kind": "literal",
+            "value": "workspace.archive.list.response",
+          },
+        },
+        {
+          "name": "payload",
+          "type": {
+            "kind": "ref",
+            "name": "WorkspaceArchiveListResponsePayload",
+          },
+        },
+      ],
+    },
+    "WorkspaceArchiveListResponsePayload": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "requestId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "workspaces",
+          "type": {
+            "kind": "array",
+            "items": {
+              "kind": "ref",
+              "name": "WorkspaceArchiveListResponsePayloadWorkspacesItem",
+            },
+          },
+        },
+        {
+          "name": "nextCursor",
+          "type": {
+            "kind": "ref",
+            "name": "WorkspaceArchiveCursor",
+          },
+          "nullable": true,
+        },
+      ],
+    },
+    "WorkspaceArchiveListResponsePayloadWorkspacesItem": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "archivedAt",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "workspaceId",
+          "type": {
+            "kind": "string",
+            "minLength": 1,
+          },
+        },
+        {
+          "name": "name",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "projectName",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "cwd",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "branch",
+          "type": {
+            "kind": "string",
+          },
+          "nullable": true,
+        },
+        {
+          "name": "agentCount",
+          "type": {
+            "kind": "number",
+            "integer": true,
+            "minimum": 0,
+          },
+        },
+      ],
+    },
+    "WorkspaceArchiveCursor": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "archivedAt",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "workspaceId",
+          "type": {
+            "kind": "string",
+            "minLength": 1,
+          },
+        },
+      ],
+    },
     "WorkspaceRecoveryInspectResponse": {
       "kind": "object",
       "fields": [
@@ -6408,6 +6559,48 @@ const __contract: __ProtocolContract = {
           "type": {
             "kind": "string",
           },
+        },
+      ],
+    },
+    "WorkspaceArchiveListRequest": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "type",
+          "type": {
+            "kind": "literal",
+            "value": "workspace.archive.list.request",
+          },
+        },
+        {
+          "name": "requestId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "limit",
+          "type": {
+            "kind": "number",
+            "integer": true,
+            "minimum": 1,
+            "maximum": 200,
+          },
+        },
+        {
+          "name": "query",
+          "type": {
+            "kind": "string",
+          },
+          "optional": true,
+        },
+        {
+          "name": "before",
+          "type": {
+            "kind": "ref",
+            "name": "WorkspaceArchiveCursor",
+          },
+          "optional": true,
         },
       ],
     },
@@ -7975,6 +8168,7 @@ const __contract: __ProtocolContract = {
     "project.remove.commit.response": "ProjectRemoveCommitResponse",
     "workspace.metadata.patch.response": "WorkspaceMetadataPatchResponse",
     "workspace.pin.set.response": "WorkspacePinSetResponse",
+    "workspace.archive.list.response": "WorkspaceArchiveListResponse",
     "workspace.recovery.inspect.response": "WorkspaceRecoveryInspectResponse",
     "workspace.recovery.restore.response": "WorkspaceRecoveryRestoreResponse",
     "project.directory.suggest.response": "DirectorySuggestionsResponse",
@@ -7996,6 +8190,7 @@ const __contract: __ProtocolContract = {
     "workspace.label.update.request": "WorkspaceLabelUpdateRequest",
     "workspace.label.delete.request": "WorkspaceLabelDeleteRequest",
     "workspace.label.delete.inspect.request": "WorkspaceLabelDeleteInspectRequest",
+    "workspace.archive.list.request": "WorkspaceArchiveListRequest",
     "workspace.recovery.inspect.request": "WorkspaceRecoveryInspectRequest",
     "workspace.recovery.restore.request": "WorkspaceRecoveryRestoreRequest",
     "project.directory.suggest.request": "DirectorySuggestionsRequest",
@@ -8443,6 +8638,16 @@ export const protocolSchemas = {
       return result.data;
     },
   },
+  "workspace.archive.list.response": {
+    safeParse(input: unknown): ValidationResult<WorkspaceArchiveListResponse> {
+      return __safeParse<WorkspaceArchiveListResponse>(__contract, "workspace.archive.list.response", input);
+    },
+    parse(input: unknown): WorkspaceArchiveListResponse {
+      const result = __safeParse<WorkspaceArchiveListResponse>(__contract, "workspace.archive.list.response", input);
+      if (!result.success) throw new ValidationError(result.error.issues);
+      return result.data;
+    },
+  },
   "workspace.recovery.inspect.response": {
     safeParse(input: unknown): ValidationResult<WorkspaceRecoveryInspectResponse> {
       return __safeParse<WorkspaceRecoveryInspectResponse>(__contract, "workspace.recovery.inspect.response", input);
@@ -8649,6 +8854,16 @@ export const protocolSchemas = {
     },
     parse(input: unknown): WorkspaceLabelDeleteInspectRequest {
       const result = __safeParse<WorkspaceLabelDeleteInspectRequest>(__contract, "workspace.label.delete.inspect.request", input);
+      if (!result.success) throw new ValidationError(result.error.issues);
+      return result.data;
+    },
+  },
+  "workspace.archive.list.request": {
+    safeParse(input: unknown): ValidationResult<WorkspaceArchiveListRequest> {
+      return __safeParse<WorkspaceArchiveListRequest>(__contract, "workspace.archive.list.request", input);
+    },
+    parse(input: unknown): WorkspaceArchiveListRequest {
+      const result = __safeParse<WorkspaceArchiveListRequest>(__contract, "workspace.archive.list.request", input);
       if (!result.success) throw new ValidationError(result.error.issues);
       return result.data;
     },

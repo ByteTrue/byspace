@@ -809,6 +809,32 @@ type WorkspacePinSetResponsePayload struct {
 	Error       Nullable[string] `json:"error"`
 }
 
+type WorkspaceArchiveListResponse struct {
+	Type    string                              `json:"type"`
+	Payload WorkspaceArchiveListResponsePayload `json:"payload"`
+}
+
+type WorkspaceArchiveListResponsePayload struct {
+	RequestId  string                                              `json:"requestId"`
+	Workspaces []WorkspaceArchiveListResponsePayloadWorkspacesItem `json:"workspaces"`
+	NextCursor Nullable[WorkspaceArchiveCursor]                    `json:"nextCursor"`
+}
+
+type WorkspaceArchiveListResponsePayloadWorkspacesItem struct {
+	ArchivedAt  string           `json:"archivedAt"`
+	WorkspaceId string           `json:"workspaceId"`
+	Name        string           `json:"name"`
+	ProjectName string           `json:"projectName"`
+	Cwd         string           `json:"cwd"`
+	Branch      Nullable[string] `json:"branch"`
+	AgentCount  int              `json:"agentCount"`
+}
+
+type WorkspaceArchiveCursor struct {
+	ArchivedAt  string `json:"archivedAt"`
+	WorkspaceId string `json:"workspaceId"`
+}
+
 type WorkspaceRecoveryInspectResponse struct {
 	Type    string                                  `json:"type"`
 	Payload WorkspaceRecoveryInspectResponsePayload `json:"payload"`
@@ -1067,6 +1093,14 @@ type WorkspaceLabelDeleteInspectRequest struct {
 	Type      string `json:"type"`
 	RequestId string `json:"requestId"`
 	Name      string `json:"name"`
+}
+
+type WorkspaceArchiveListRequest struct {
+	Type      string                  `json:"type"`
+	RequestId string                  `json:"requestId"`
+	Limit     int                     `json:"limit"`
+	Query     *string                 `json:"query,omitempty"`
+	Before    *WorkspaceArchiveCursor `json:"before,omitempty"`
 }
 
 type WorkspaceRecoveryInspectRequest struct {

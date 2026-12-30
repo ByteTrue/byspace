@@ -1,8 +1,11 @@
 import {
   keepPreviousData,
   skipToken,
+  useInfiniteQuery,
   useQueries,
   useQuery,
+  type InfiniteData,
+  type UseInfiniteQueryOptions,
   type QueryKey,
   type QueryClient,
   type UseQueryOptions,
@@ -59,6 +62,24 @@ export function useFetchQuery<
   queryClient?: QueryClient,
 ): UseQueryResult<TData, TError> {
   return useQuery(fetchQueryOptions(input), queryClient);
+}
+
+export function useFetchInfiniteQuery<TPage, TPageParam>(
+  input: Omit<
+    UseInfiniteQueryOptions<TPage, Error, InfiniteData<TPage>, QueryKey, TPageParam>,
+    "initialData" | "placeholderData" | "refetchOnMount" | "staleTime"
+  > & { staleTimeMs: number },
+) {
+  const { meta, staleTimeMs, ...options } = input;
+  if (!Number.isFinite(staleTimeMs)) {
+    throw new Error("Fetch queries must declare a finite staleTimeMs.");
+  }
+  return useInfiniteQuery<TPage, Error, InfiniteData<TPage>, QueryKey, TPageParam>({
+    ...options,
+    meta: { ...meta, serverDataPolicy: { class: "fetch", dataShape: "list" } },
+    refetchOnMount: "always",
+    staleTime: staleTimeMs,
+  });
 }
 
 export function useFetchQueries<TData>(
