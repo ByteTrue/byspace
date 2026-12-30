@@ -55,14 +55,14 @@ func TestDaemonConfigPersistenceFailure(t *testing.T) {
 	ctx, ws := dialUpdateSession(t, srv)
 	blockConfigWrites(t, srv)
 	applied := make(chan bool, 2)
-	srv.SetStartAtLoginApplier(func(v bool) error { applied <- v; return nil })
+	srv.SetStartAtLoginApplier(func(v bool, persist func() error) error { applied <- v; return persist() })
 	sendSessionFrame(t, ctx, ws, map[string]any{"type": "daemon.config.set.request", "requestId": "settings", "config": map[string]any{"startAtLogin": false}})
 	kind, resp := readSessionResponseForTestRequest(t, ctx, ws, "settings")
 	if kind != "daemon.config.set.response" || resp["error"] == nil || resp["config"].(map[string]any)["startAtLogin"] != true {
 		t.Errorf("configuration error missing: %s %v", kind, resp["error"])
 	}
-	if len(applied) != 2 || <-applied || !<-applied {
-		t.Error("start at login registration was not restored")
+	if len(applied) != 0 {
+		t.Error("changed registration before acquiring config lock")
 	}
 	// A following request is a barrier for changes broadcast by the settings handler.
 	sendSessionFrame(t, ctx, ws, map[string]any{"type": "ping", "requestId": "barrier"})
@@ -93,11 +93,11 @@ func TestDaemonConfigWritesLifecycleSettingsAndAppliesStartAtLogin(t *testing.T)
 	srv := newIsolatedTestServer(t, t.TempDir())
 	var mu sync.Mutex
 	var applied []bool
-	srv.SetStartAtLoginApplier(func(enabled bool) error {
+	srv.SetStartAtLoginApplier(func(enabled bool, persist func() error) error {
 		mu.Lock()
 		defer mu.Unlock()
 		applied = append(applied, enabled)
-		return nil
+		return persist()
 	})
 	ctx, ws := dialUpdateSession(t, srv)
 
@@ -162,9 +162,9 @@ func TestDevelopmentModeDisablesMachineLifecycleAutomation(t *testing.T) {
 		"update":       map[string]any{"autoCheck": true, "autoDownload": true, "idleAutoRestart": true},
 	})
 	var applied []bool
-	srv.SetStartAtLoginApplier(func(enabled bool) error {
+	srv.SetStartAtLoginApplier(func(enabled bool, persist func() error) error {
 		applied = append(applied, enabled)
-		return nil
+		return persist()
 	})
 	if err := srv.ApplyStartAtLogin(); err != nil {
 		t.Fatal(err)
@@ -189,11 +189,11 @@ func TestDaemonConfigRejectsAMalformedLifecycleSetting(t *testing.T) {
 	srv := newIsolatedTestServer(t, t.TempDir())
 	var mu sync.Mutex
 	var applied []bool
-	srv.SetStartAtLoginApplier(func(enabled bool) error {
+	srv.SetStartAtLoginApplier(func(enabled bool, persist func() error) error {
 		mu.Lock()
 		defer mu.Unlock()
 		applied = append(applied, enabled)
-		return nil
+		return persist()
 	})
 	ctx, ws := dialUpdateSession(t, srv)
 
@@ -255,11 +255,11 @@ func TestReloadAppliesTheLifecycleSettingsFromDisk(t *testing.T) {
 	srv := newIsolatedTestServer(t, home)
 	var mu sync.Mutex
 	var applied []bool
-	srv.SetStartAtLoginApplier(func(enabled bool) error {
+	srv.SetStartAtLoginApplier(func(enabled bool, persist func() error) error {
 		mu.Lock()
 		defer mu.Unlock()
 		applied = append(applied, enabled)
-		return nil
+		return persist()
 	})
 	ctx, ws := dialUpdateSession(t, srv)
 
@@ -342,7 +342,7 @@ func TestTheDesktopSettingsEndpointIsGone(t *testing.T) {
 // stores nothing, so a door keeps showing what the machine actually does.
 func TestStartAtLoginWriteThatTheMachineRefusesIsNotStored(t *testing.T) {
 	srv := newIsolatedTestServer(t, t.TempDir())
-	srv.SetStartAtLoginApplier(func(bool) error {
+	srv.SetStartAtLoginApplier(func(bool, func() error) error {
 		return errors.New("move BySpace.app to /Applications first")
 	})
 	ctx, ws := dialUpdateSession(t, srv)
@@ -408,11 +408,11 @@ func TestStartingTheDaemonAppliesTheResolvedStartAtLogin(t *testing.T) {
 			srv := newIsolatedTestServer(t, home)
 			var mu sync.Mutex
 			var applied []bool
-			srv.SetStartAtLoginApplier(func(enabled bool) error {
+			srv.SetStartAtLoginApplier(func(enabled bool, persist func() error) error {
 				mu.Lock()
 				defer mu.Unlock()
 				applied = append(applied, enabled)
-				return nil
+				return persist()
 			})
 
 			if err := srv.ApplyStartAtLogin(); err != nil {

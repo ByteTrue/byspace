@@ -577,3 +577,21 @@ func TestTheDefaultHomeKeepsTheEntryNameOlderBuildsRegistered(t *testing.T) {
 		t.Fatalf("the same home got two entry names: %q and %q", other, again)
 	}
 }
+
+func (s *memoryLoginStore) Snapshot(label string) (func() error, error) {
+	s.mu.Lock()
+	args, present := s.entries[label]
+	off := s.switchedOff[label]
+	s.mu.Unlock()
+	return func() error {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if present {
+			s.entries[label] = args
+		} else {
+			delete(s.entries, label)
+		}
+		s.switchedOff[label] = off
+		return nil
+	}, nil
+}

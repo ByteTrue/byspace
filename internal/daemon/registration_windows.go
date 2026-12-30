@@ -3,7 +3,11 @@
 package daemon
 
 import (
+	"bytes"
+	"encoding/binary"
 	"errors"
+	"fmt"
+	"unicode/utf16"
 
 	"golang.org/x/sys/windows/registry"
 )
@@ -102,4 +106,89 @@ func clearSwitchedOff(label string) error {
 		return err
 	}
 	return nil
+}
+
+// Snapshot includes StartupApproved because Put clears a user's disabled
+// override after updating Run. Restore both even if one write is denied.
+func (runKeyStore) Snapshot(label string) (func() error, error) {
+	run, err := readLoginValue(runKey, label)
+	if err != nil {
+		return nil, err
+	}
+	approved, err := readLoginValue(approvedKey, label)
+	if err != nil {
+		return nil, err
+	}
+	return func() error { return errors.Join(run.restore(runKey, label), approved.restore(approvedKey, label)) }, nil
+}
+
+type loginValue struct {
+	kind uint32
+	data string
+}
+
+func readLoginValue(path, label string) (loginValue, error) {
+	k, err := registry.OpenKey(registry.CURRENT_USER, path, registry.QUERY_VALUE)
+	if errors.Is(err, registry.ErrNotExist) {
+		return loginValue{}, nil
+	}
+	if err != nil {
+		return loginValue{}, err
+	}
+	defer k.Close()
+	n, kind, err := k.GetValue(label, nil)
+	if errors.Is(err, registry.ErrNotExist) {
+		return loginValue{}, nil
+	}
+	if err != nil {
+		return loginValue{}, err
+	}
+	buf := make([]byte, n)
+	size, typ, err := k.GetValue(label, buf)
+	if err != nil {
+		return loginValue{}, err
+	}
+	if size != n || typ != kind {
+		return loginValue{}, errors.New("login entry changed during read")
+	}
+	switch kind {
+	case registry.BINARY:
+		return loginValue{kind, string(buf)}, nil
+	case registry.SZ, registry.EXPAND_SZ:
+		// Reject malformed strings rather than losing trailing or invalid data.
+		s, _, err := k.GetStringValue(label)
+		if err != nil {
+			return loginValue{}, err
+		}
+		raw, err := binary.Append(nil, binary.LittleEndian, utf16.Encode([]rune(s+"\x00")))
+		if err == nil && bytes.Equal(raw, buf) {
+			return loginValue{kind, s}, nil
+		}
+	}
+	return loginValue{}, fmt.Errorf("cannot safely restore registry value %s\\%s", path, label)
+}
+
+func (v loginValue) restore(path, label string) error {
+	if current, err := readLoginValue(path, label); err == nil && current == v {
+		return nil
+	}
+	k, err := registry.OpenKey(registry.CURRENT_USER, path, registry.SET_VALUE)
+	if err != nil {
+		return err
+	}
+	defer k.Close()
+	switch v.kind {
+	case registry.SZ:
+		return k.SetStringValue(label, v.data)
+	case registry.EXPAND_SZ:
+		return k.SetExpandStringValue(label, v.data)
+	case registry.BINARY:
+		return k.SetBinaryValue(label, []byte(v.data))
+	default:
+		err = k.DeleteValue(label)
+		if errors.Is(err, registry.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
 }
