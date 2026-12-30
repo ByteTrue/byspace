@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -81,6 +82,7 @@ func TestWSAndMCPSurfacesShareWorkspaceCommandsAndQueries(t *testing.T) {
 	readUntilSessionType(t, ctx, ws, "workspace.list.response", "")
 
 	dir := t.TempDir()
+	gitInit(t, dir)
 	sendSessionFrame(t, ctx, ws, map[string]any{
 		"type": "workspace.create.request", "requestId": "ws_create",
 		"cwd": dir, "title": "WS Made",
@@ -100,24 +102,40 @@ func TestWSAndMCPSurfacesShareWorkspaceCommandsAndQueries(t *testing.T) {
 		t.Fatalf("MCP list_workspaces did not see WS-created workspace: %+v %s", listed, mcpErrorText(listRes))
 	}
 	inspectRes, inspected := callMCPTool(t, session, "inspect_workspace", map[string]any{"workspaceId": workspaceID})
-	if inspectRes.IsError || inspected["title"] != "WS Made" || inspected["workspaceId"] != workspaceID {
+	if inspectRes.IsError || inspected["branch"] == nil || inspected["title"] != "WS Made" || inspected["workspaceId"] != workspaceID {
 		t.Fatalf("MCP inspect_workspace = %+v %s", inspected, mcpErrorText(inspectRes))
 	}
 
+	branch := inspected["branch"]
 	updateRes, updated := callMCPTool(t, session, "update_workspace", map[string]any{
 		"workspaceId": workspaceID,
 		"title":       "MCP Renamed",
-		"metadata":    map[string]any{"notes": "shared command"},
+		"metadata":    map[string]any{"notes": "shared command", "drop": true, "nested": map[string]any{"old": true}},
 	})
 	if updateRes.IsError || updated["title"] != "MCP Renamed" {
 		t.Fatalf("MCP update_workspace = %+v %s", updated, mcpErrorText(updateRes))
 	}
 	updateEvent := readWSMessageUntil(t, ctx, ws, "workspace_update", func(payload map[string]any) bool {
 		space, _ := payload["workspace"].(map[string]any)
-		return payload["kind"] == "upsert" && space["id"] == workspaceID && space["name"] == "MCP Renamed"
+		metadata, _ := space["metadata"].(map[string]any)
+		return payload["kind"] == "upsert" && space["id"] == workspaceID && metadata["notes"] == "shared command"
 	})
-	if updateEvent == nil {
-		t.Fatal("MCP workspace update did not broadcast workspace_update")
+	projection := updateEvent["workspace"].(map[string]any)
+
+	want := map[string]any{"notes": "shared command", "nested": map[string]any{"new": true}}
+	for _, id := range []string{"patch", "retry"} {
+		sendSessionFrame(t, ctx, ws, map[string]any{
+			"type": "workspace.metadata.patch.request", "requestId": id, "workspaceId": workspaceID,
+			"patch": map[string]any{"drop": nil, "nested": map[string]any{"new": true}},
+		})
+		kind, reply := readSessionResponseForTestRequest(t, ctx, ws, id)
+		if kind != "workspace.metadata.patch.response" || reply["workspaceId"] != workspaceID || reply["error"] != nil || !reflect.DeepEqual(reply["metadata"], want) {
+			t.Fatalf("%s = %s %+v", id, kind, reply)
+		}
+	}
+	res, inspected := callMCPTool(t, session, "inspect_workspace", map[string]any{"workspaceId": workspaceID})
+	if res.IsError || inspected["title"] != "MCP Renamed" || inspected["branch"] != branch || !reflect.DeepEqual(inspected["metadata"], want) {
+		t.Fatalf("inspect after patch = %+v %s", inspected, mcpErrorText(res))
 	}
 
 	sendSessionFrame(t, ctx, ws, map[string]any{
@@ -126,7 +144,7 @@ func TestWSAndMCPSurfacesShareWorkspaceCommandsAndQueries(t *testing.T) {
 	_, listedPayload := readSessionResponseForTestRequest(t, ctx, ws, "ws_list_after_update")
 	wsList := listedPayload
 	entry := findWorkspaceEntry(t, wsList, workspaceID)
-	if entry == nil || entry["name"] != "MCP Renamed" {
+	if entry == nil || entry["name"] != projection["name"] || !reflect.DeepEqual(entry["metadata"], want) {
 		t.Fatalf("WS fetch_workspaces did not reflect MCP rename: %+v", entry)
 	}
 

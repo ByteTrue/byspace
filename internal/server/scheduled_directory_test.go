@@ -39,6 +39,16 @@ func TestScheduledDirectoryRestart(t *testing.T) {
 	}
 	first := runDirectorySchedule(t, srv, directoryRun{cwd: source.Cwd})
 	second := runDirectorySchedule(t, srv, directoryRun{cwd: source.Cwd})
+	writeCtx, url := directHelloGate(t, srv)
+	writer := dialOpenSession(t, writeCtx, url, "writer")
+	agentsBefore, err := srv.store.ListByWorkspace(first.WorkspaceID)
+	if err != nil || len(agentsBefore) != 1 {
+		t.Fatalf("run Agent before patch: %+v %v", agentsBefore, err)
+	}
+	patchMetadata(t, writeCtx, writer, "first", first.WorkspaceID, map[string]any{"owner": "first"})
+	patchMetadata(t, writeCtx, writer, "second", second.WorkspaceID, map[string]any{"owner": "second"})
+	patchMetadata(t, writeCtx, writer, "clear", second.WorkspaceID, map[string]any{"owner": nil})
+	writer.CloseNow()
 	if err := srv.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -65,6 +75,17 @@ func TestScheduledDirectoryRestart(t *testing.T) {
 		if inherited {
 			t.Fatalf("inherited parent repository on %s: %+v", ws.WorkspaceID, entry)
 		}
+		want := map[string]any{}
+		if ws.WorkspaceID == first.WorkspaceID {
+			want["owner"] = "first"
+		}
+		if got := entry["metadata"]; !reflect.DeepEqual(got, want) {
+			t.Fatalf("metadata after restart on %s = %+v", ws.WorkspaceID, got)
+		}
+	}
+	agentsAfter, err := srv.store.ListByWorkspace(first.WorkspaceID)
+	if err != nil || len(agentsAfter) != 1 || agentsAfter[0].ID != agentsBefore[0].ID || agentsAfter[0].ArchivedAt != nil {
+		t.Fatalf("run Agent after restart: %+v %v", agentsAfter, err)
 	}
 	archiveScheduledDirectory(t, ctx, subscriber, first.WorkspaceID)
 	ts.Close()
@@ -109,7 +130,7 @@ func TestScheduledDirectoryScopedUpdates(t *testing.T) {
 	source := directorySourceCase{home: true, wantProject: true}.create(t, srv)
 	run := runDirectorySchedule(t, srv, directoryRun{cwd: source.Cwd})
 	sibling := runDirectorySchedule(t, srv, directoryRun{cwd: source.Cwd})
-	_, pub, key, device := createAccessTestAccountAndDevice(t, ctx, manager, url, "limited", []string{"workspace.read"})
+	_, pub, key, device := createAccessTestAccountAndDevice(t, ctx, manager, url, "limited", []string{"workspace.read", "workspace.manage"})
 	sink := connectionSinkForClientID(t, srv, "limited")
 	sessionID := srv.clientSessionID(sink)
 	setScope := func(id string, scope map[string]any) {
@@ -122,6 +143,7 @@ func TestScheduledDirectoryScopedUpdates(t *testing.T) {
 			t.Fatalf("scope %s rejected: %+v", id, result)
 		}
 	}
+	patchMetadata(t, ctx, manager, "private", sibling.WorkspaceID, map[string]any{"private": "sibling"})
 	setScope("project", map[string]any{"projectIds": []string{source.ProjectID}})
 	before := fetchWorkspacesWithSubscription(t, ctx, device, "before", nil, nil, "workspace.list.response")
 	if !workspaceResponseContains(before, source.WorkspaceID) {
@@ -138,8 +160,8 @@ func TestScheduledDirectoryScopedUpdates(t *testing.T) {
 	observer := startDeviceProofHandshake(t, ctx, url, "limited", pub, key, nil)
 	readUntilSessionType(t, ctx, observer, "status", "server_info")
 	after := fetchWorkspacesWithSubscription(t, ctx, observer, "after", map[string]any{}, nil, "workspace.list.response")
-	if workspaceResponseContains(after, source.WorkspaceID) {
-		t.Fatal("run grant leaked Home")
+	if workspaceResponseContains(after, source.WorkspaceID) || workspaceResponseContains(after, sibling.WorkspaceID) {
+		t.Fatal("run grant leaked Home or sibling")
 	}
 	if !workspaceResponseContains(after, run.WorkspaceID) {
 		t.Fatal("missing run after reconnect")
@@ -171,7 +193,41 @@ func TestScheduledDirectoryScopedUpdates(t *testing.T) {
 	if !slices.Equal(labels, []any{"Review"}) {
 		t.Fatalf("run labels %+v", labels)
 	}
+	patchMetadata(t, ctx, manager, "hidden", sibling.WorkspaceID, map[string]any{"private": "updated"})
+	sendSessionFrame(t, ctx, observer, map[string]any{
+		"type": "workspace.metadata.patch.request", "requestId": "deny-sibling", "workspaceId": sibling.WorkspaceID,
+		"patch": map[string]any{"private": nil},
+	})
+	denied := readUntilSessionType(t, ctx, observer, "rpc_error", "")
+	if denied["requestId"] != "deny-sibling" || denied["code"] != "access_denied" {
+		t.Fatalf("sibling grant: %+v", denied)
+	}
+	sendSessionFrame(t, ctx, observer, map[string]any{
+		"type": "workspace.metadata.patch.request", "requestId": "allowed", "workspaceId": run.WorkspaceID,
+		"patch": map[string]any{"notes": "run"},
+	})
+	updated := next()
+	if !reflect.DeepEqual(updated["metadata"], map[string]any{"notes": "run"}) || updated["pinnedAt"] == nil || !reflect.DeepEqual(updated["labels"], labels) {
+		t.Fatalf("unexpected run: %+v", updated)
+	}
+	reply := readSessionResponseForRequest(t, ctx, observer, "workspace.metadata.patch.response", "allowed")
+	if !reflect.DeepEqual(reply["metadata"], updated["metadata"]) {
+		t.Fatalf("reply disagrees with projection: %+v", reply)
+	}
+	if got := workspaceByID(t, srv, sibling.WorkspaceID).Metadata; !reflect.DeepEqual(got, map[string]any{"private": "updated"}) {
+		t.Fatalf("sibling metadata: %+v", got)
+	}
+	setScope("revoke-run", map[string]any{"workspaceIds": []string{source.WorkspaceID}})
+	sendSessionFrame(t, ctx, observer, map[string]any{
+		"type": "workspace.metadata.patch.request", "requestId": "revoked", "workspaceId": run.WorkspaceID,
+		"patch": map[string]any{"notes": nil},
+	})
+	if refusal := readSessionResponseForRequest(t, ctx, observer, "rpc_error", "revoked"); refusal["code"] != "access_denied" {
+		t.Fatalf("revoked grant: %+v", refusal)
+	}
+	setScope("restore-run", map[string]any{"workspaceIds": []string{run.WorkspaceID}, "pathPrefixes": []string{source.Cwd}})
 	archiveScheduledDirectory(t, ctx, manager, run.WorkspaceID)
+	rejectMetadataPatch(t, ctx, manager, "archived", run.WorkspaceID, map[string]any{"notes": nil})
 	removed := readUntilSessionType(t, ctx, observer, "workspace_update", "")
 	wrongTarget := removed["kind"] != "remove" || removed["id"] != run.WorkspaceID
 	if wrongTarget {
@@ -203,6 +259,9 @@ func TestScheduledDirectoryScopedUpdates(t *testing.T) {
 	visible := fetchWorkspacesWithSubscription(t, ctx, observer, "restored", nil, nil, "workspace.list.response")
 	if !workspaceResponseContains(visible, run.WorkspaceID) || workspaceResponseContains(visible, sibling.WorkspaceID) || workspaceResponseContains(visible, source.WorkspaceID) {
 		t.Fatal("Undo changed the run grant")
+	}
+	if got := findWorkspaceEntry(t, visible, run.WorkspaceID)["metadata"]; !reflect.DeepEqual(got, updated["metadata"]) {
+		t.Fatalf("refused patch changed archived or revoked run: %+v", got)
 	}
 }
 

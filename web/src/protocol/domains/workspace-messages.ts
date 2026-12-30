@@ -53,6 +53,25 @@ export const ProjectRemoveRequestSchema = z.object({
   requestId: z.string(),
 });
 
+export const WorkspaceMetadataPatchRequestSchema = z
+  .object({
+    type: z.literal("workspace.metadata.patch.request"),
+    workspaceId: z.string().min(1),
+    patch: z.record(z.string(), z.unknown()),
+    requestId: z.string().min(1),
+  })
+  .strict();
+
+export const WorkspaceMetadataPatchResponseSchema = z.object({
+  type: z.literal("workspace.metadata.patch.response"),
+  payload: z.object({
+    requestId: z.string(),
+    workspaceId: z.string(),
+    metadata: z.record(z.string(), z.unknown()).nullable(),
+    error: z.string().nullable(),
+  }),
+});
+
 export const WorkspacePinSetRequestSchema = z.object({
   type: z.literal("workspace.pin.set.request"),
   workspaceId: z.string(),
@@ -558,6 +577,7 @@ export const WorkspaceDescriptorPayloadSchema = z.object({
   workspaceKind: z.enum(["directory", "local_checkout", "worktree"]),
   name: z.string(),
   pinnedAt: z.string().nullable().optional(),
+  metadata: z.record(z.string(), z.unknown()).optional(),
   labels: z.array(z.string()).optional(),
   archivingAt: z.string().nullable().optional().default(null),
   status: WorkspaceStateBucketSchema,

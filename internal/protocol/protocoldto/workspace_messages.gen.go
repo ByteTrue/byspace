@@ -38,6 +38,7 @@ type WorkspaceDescriptorPayload struct {
 	WorkspaceKind             string                                       `json:"workspaceKind"`
 	Name                      string                                       `json:"name"`
 	PinnedAt                  Nullable[string]                             `json:"pinnedAt,omitzero"`
+	Metadata                  *map[string]any                              `json:"metadata,omitempty"`
 	Labels                    *[]string                                    `json:"labels,omitempty"`
 	ArchivingAt               Nullable[string]                             `json:"archivingAt,omitzero"`
 	Status                    WorkspaceStateBucket                         `json:"status"`
@@ -739,6 +740,18 @@ type ProjectRemoveCommitResponse struct {
 	Payload ProjectRemoveResponsePayload `json:"payload"`
 }
 
+type WorkspaceMetadataPatchResponse struct {
+	Type    string                                `json:"type"`
+	Payload WorkspaceMetadataPatchResponsePayload `json:"payload"`
+}
+
+type WorkspaceMetadataPatchResponsePayload struct {
+	RequestId   string                   `json:"requestId"`
+	WorkspaceId string                   `json:"workspaceId"`
+	Metadata    Nullable[map[string]any] `json:"metadata"`
+	Error       Nullable[string]         `json:"error"`
+}
+
 type WorkspacePinSetResponse struct {
 	Type    string                         `json:"type"`
 	Payload WorkspacePinSetResponsePayload `json:"payload"`
@@ -947,6 +960,13 @@ type ProjectRemoveCommitRequest struct {
 	ProjectId string `json:"projectId"`
 	RequestId string `json:"requestId"`
 	Review    string `json:"review"`
+}
+
+type WorkspaceMetadataPatchRequest struct {
+	Type        string         `json:"type"`
+	WorkspaceId string         `json:"workspaceId"`
+	Patch       map[string]any `json:"patch"`
+	RequestId   string         `json:"requestId"`
 }
 
 type WorkspacePinSetRequest struct {

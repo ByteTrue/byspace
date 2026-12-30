@@ -703,6 +703,32 @@ func (s *Server) findWorkspaceRecord(workspaceID string) *store.WorkspaceRecord 
 	return nil
 }
 
+func (s *Server) handleWorkspaceMetadataPatch(ctx context.Context, sink frameSink, requestID string, raw json.RawMessage) {
+	req, err := protocoldto.DecodeProtocolRequest[protocoldto.WorkspaceMetadataPatchRequest]("workspace.metadata.patch.request", raw)
+	if err != nil || strings.TrimSpace(req.WorkspaceId) != req.WorkspaceId {
+		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+			"requestId": requestID, "requestType": "workspace.metadata.patch.request",
+			"code": "invalid_request", "error": "Provide an exact workspace ID and a metadata patch object",
+		})
+		return
+	}
+	reply := func(metadata map[string]any, message *string) {
+		_ = s.sendSessionMsg(ctx, sink, "workspace.metadata.patch.response", map[string]any{
+			"requestId": req.RequestId, "workspaceId": req.WorkspaceId,
+			"metadata": metadata, "error": message,
+		})
+	}
+	updated, err := s.commands().updateWorkspace(workspaceUpdateInput{
+		WorkspaceID: req.WorkspaceId, HasMetadata: true, Metadata: req.Patch,
+	})
+	if err != nil {
+		message := err.Error()
+		reply(nil, &message)
+		return
+	}
+	reply(cloneWorkspaceMetadata(updated.Metadata), nil)
+}
+
 func (s *Server) handleWorkspacePinSet(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req protocoldto.WorkspacePinSetRequest
 	_ = json.Unmarshal(raw, &req)

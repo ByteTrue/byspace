@@ -1552,6 +1552,11 @@ export interface WorkspaceGitClient {
   previewWorkspaceArchive(workspaceId: string): Promise<ArchiveImpact>;
   removeProject(projectId: string, requestId?: string, review?: string): Promise<ProjectRemoval>;
   getProjectIcon(projectId: string, requestId?: string): Promise<ProjectIconGetResponse["payload"]>;
+  patchWorkspaceMetadata(
+    workspaceId: string,
+    patch: Record<string, unknown>,
+    requestId?: string,
+  ): Promise<Record<string, unknown>>;
   setWorkspacePinned(
     workspaceId: string,
     pinned: boolean,
@@ -4436,6 +4441,22 @@ class DaemonConnectionImpl
       removedWorkspaceIds: payload.removedWorkspaceIds ?? [],
       ...(payload.cleanupIncomplete ? { cleanupIncomplete: true } : {}),
     };
+  }
+
+  async patchWorkspaceMetadata(
+    workspaceId: string,
+    patch: Record<string, unknown>,
+    requestId?: string,
+  ): Promise<Record<string, unknown>> {
+    const payload =
+      await this.sendNamespacedCorrelatedSessionRequest<"workspace.metadata.patch.response">({
+        requestId,
+        message: { type: "workspace.metadata.patch.request", workspaceId, patch },
+      });
+    if (payload.error || payload.metadata === null || payload.workspaceId !== workspaceId) {
+      throw new Error(payload.error ?? "Invalid workspace metadata response");
+    }
+    return payload.metadata;
   }
 
   async setWorkspacePinned(
@@ -8693,6 +8714,7 @@ function createWorkspaceGitClient(connection: DaemonConnectionImpl): WorkspaceGi
     previewProjectRemoval: (id) => connection.previewProjectRemoval(id),
     removeProject: (...args) => connection.removeProject(...args),
     getProjectIcon: (...args) => connection.getProjectIcon(...args),
+    patchWorkspaceMetadata: (...args) => connection.patchWorkspaceMetadata(...args),
     setWorkspacePinned: (...args) => connection.setWorkspacePinned(...args),
     markWorkspaceUnread: (...args) => connection.markWorkspaceUnread(...args),
     clearWorkspaceAttention: (...args) => connection.clearWorkspaceAttention(...args),
