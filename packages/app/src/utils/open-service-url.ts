@@ -29,6 +29,7 @@ export async function openServiceUrl(url: string, options?: OpenServiceUrlOption
   }
 
   const behavior = await resolveBehavior(url);
+  if (!behavior) return;
   if (behavior === "in-app") {
     openInApp(url);
     return;
@@ -36,7 +37,7 @@ export async function openServiceUrl(url: string, options?: OpenServiceUrlOption
   await openExternalUrl(url);
 }
 
-async function resolveBehavior(url: string): Promise<Exclude<ServiceUrlBehavior, "ask">> {
+async function resolveBehavior(url: string): Promise<Exclude<ServiceUrlBehavior, "ask"> | null> {
   const settings = await loadAppSettingsFromStorage();
   if (settings.serviceUrlBehavior === "in-app" || settings.serviceUrlBehavior === "external") {
     return settings.serviceUrlBehavior;
@@ -54,6 +55,7 @@ async function resolveBehavior(url: string): Promise<Exclude<ServiceUrlBehavior,
     checkboxLabel: i18n.t("serviceUrl.dontAskAgain"),
   });
 
+  if (result.dismissed) return null;
   const choice: Exclude<ServiceUrlBehavior, "ask"> = result.confirmed ? "in-app" : "external";
   if (result.dontAskAgain) {
     await persistAppSettings({ serviceUrlBehavior: choice });

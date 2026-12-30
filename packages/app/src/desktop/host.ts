@@ -45,6 +45,7 @@ export interface DesktopDialogAskWithCheckboxOptions extends DesktopDialogAskOpt
 export interface DesktopDialogAskWithCheckboxResult {
   confirmed: boolean;
   dontAskAgain: boolean;
+  dismissed?: boolean;
 }
 
 export interface DesktopDialogBridge {

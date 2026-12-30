@@ -266,6 +266,45 @@
     capturePage: async (id) => forBrowser(id).command("capture"),
     setWorkspaceActiveBrowser: (input) => sendGuest("active", input),
   };
+  function askWithCheckbox(message, options) {
+    return new Promise((resolve) => {
+      const dialog = document.createElement("dialog");
+      dialog.style.cssText =
+        "max-width:min(28rem,80vw);overflow-wrap:anywhere;color-scheme:light dark";
+      const heading = document.createElement("strong");
+      heading.textContent = options.title;
+      const text = document.createElement("p");
+      text.textContent = message;
+      const label = document.createElement("label");
+      const check = document.createElement("input");
+      check.type = "checkbox";
+      check.checked = Boolean(options.checkboxChecked);
+      label.append(check, options.checkboxLabel);
+      const actions = document.createElement("div");
+      actions.style.cssText = "display:flex;gap:8px;justify-content:flex-end;margin-top:1rem";
+      for (const [choice, caption] of [
+        ["internal", options.okLabel],
+        ["external", options.cancelLabel],
+      ]) {
+        const button = document.createElement("button");
+        button.textContent = caption;
+        button.onclick = () => dialog.close(choice);
+        actions.append(button);
+      }
+      dialog.append(heading, text, label, actions);
+      dialog.onclose = () => {
+        const dismissed = !dialog.returnValue;
+        dialog.remove();
+        resolve({
+          confirmed: dialog.returnValue === "internal",
+          dontAskAgain: !dismissed && check.checked,
+          dismissed,
+        });
+      };
+      document.body.append(dialog);
+      dialog.showModal();
+    });
+  }
   window.paseoDesktop = {
     browser,
     webUtils: { prepareDrop, getPathForFile: (file) => droppedPaths.get(file) ?? "" },
@@ -279,7 +318,7 @@
     dialog: {
       open: action("openDialog"),
       ask: (message, options) => invoke("ask", { ...options, message }),
-      askWithCheckbox: (message, options) => invoke("askWithCheckbox", { ...options, message }),
+      askWithCheckbox,
     },
     notification: {
       isSupported: async () => "Notification" in window,

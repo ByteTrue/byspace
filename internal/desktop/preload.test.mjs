@@ -243,3 +243,47 @@ test("a notification opens its original target once, in the sending window only"
   assert.equal(focusCount, 1);
   assert.equal(shown[0].silent, true);
 });
+
+test(
+  "service dialog remembers either explicit choice and treats Escape as dismissal",
+  {
+    skip: !process.env.CHROMIUM,
+  },
+  async () => {
+    const { chromium } = await import("playwright");
+    const browser = await chromium.launch({
+      executablePath: process.env.CHROMIUM,
+      args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"],
+    });
+    try {
+      const page = await browser.newPage();
+      await page.route("**/*", (route) =>
+        route.fulfill({ contentType: "text/html", body: "<body></body>" }),
+      );
+      await page.goto("http://wails.localhost");
+      await page.evaluate(() => {
+        window.chrome.webview = { postMessage() {} };
+      });
+      await page.addScriptTag({ content: script });
+      for (const choice of ["External", "Internal", "Escape"]) {
+        const result = page.evaluate(() =>
+          window.paseoDesktop.dialog.askWithCheckbox("Open <test>?", {
+            title: "Browser",
+            okLabel: "Internal",
+            cancelLabel: "External",
+            checkboxLabel: "Remember",
+          }),
+        );
+        await page.getByRole("checkbox", { name: "Remember" }).check({ timeout: 2000 });
+        if (choice === "Escape") await page.keyboard.press("Escape");
+        else await page.getByRole("button", { name: choice }).click();
+        const answer = await result;
+        assert.equal(answer.confirmed, choice === "Internal");
+        assert.equal(answer.dontAskAgain, choice !== "Escape");
+        assert.equal(Boolean(answer.dismissed), choice === "Escape");
+      }
+    } finally {
+      await browser.close();
+    }
+  },
+);

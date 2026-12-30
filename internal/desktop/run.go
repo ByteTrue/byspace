@@ -201,9 +201,9 @@ func (s *shell) handle(win application.Window, raw string, origin *application.O
 
 func (s *shell) invoke(win application.Window, v *view, origin *application.OriginInfo, cmd string, args json.RawMessage) (any, error) {
 	var a struct {
-		PendingOpenProjectPath, Title, DefaultPath, Message, OkLabel, CancelLabel, CheckboxLabel, URL, BackgroundColor string
-		Enabled, Directory, Multiple, CreateDirectory                                                                  bool
-		Filters                                                                                                        []struct {
+		PendingOpenProjectPath, Title, DefaultPath, Message, OkLabel, CancelLabel, URL, BackgroundColor string
+		Enabled, Directory, Multiple, CreateDirectory                                                   bool
+		Filters                                                                                         []struct {
 			Name       string
 			Extensions []string
 		}
@@ -278,18 +278,14 @@ func (s *shell) invoke(win application.Window, v *view, origin *application.Orig
 			return nil, err
 		}
 		return path, err
-	case "ask", "askWithCheckbox":
+	case "ask":
 		if a.OkLabel == "" {
 			a.OkLabel = "OK"
 		}
 		if a.CancelLabel == "" {
 			a.CancelLabel = "Cancel"
 		}
-		yes := s.confirm(win, a.Title, a.Message, a.OkLabel, a.CancelLabel)
-		if cmd == "askWithCheckbox" {
-			return fields{"confirmed": yes, "dontAskAgain": yes && s.confirm(win, a.Title, a.CheckboxLabel, "Yes", "No")}, nil
-		}
-		return yes, nil
+		return s.confirm(win, a.Title, a.Message, a.OkLabel, a.CancelLabel), nil
 	case "openUrl":
 		u, err := url.Parse(a.URL)
 		if err != nil || u.User != nil || u.Hostname() == "" || u.Scheme != "https" && u.Scheme != "http" {
