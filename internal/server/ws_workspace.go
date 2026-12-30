@@ -969,12 +969,17 @@ func (s *Server) handleSubscribeTerminal(ctx context.Context, sink frameSink, ra
 		return
 	}
 
-	_ = s.sendSessionMsg(ctx, sink, "terminal.subscribe.response", map[string]any{
+	// Subscribe and unsubscribe frames are dispatched inline on each connection.
+	// Join the old sender before reporting the new binding or reading its cursor.
+	s.releaseTerminalSubscriptions(sink, req.TerminalID)
+	if err := s.sendSessionMsg(ctx, sink, "terminal.subscribe.response", map[string]any{
 		"terminalId": req.TerminalID,
 		"slot":       slot,
 		"error":      nil,
 		"requestId":  req.RequestID,
-	})
+	}); err != nil {
+		return
+	}
 
 	// A subscribing client that reports its own size is claiming the terminal, exactly as Node does
 	// in handleSubscribeTerminalRequest. The subscribe frame is the first thing a remounting pane
@@ -985,107 +990,90 @@ func (s *Server) handleSubscribeTerminal(ctx context.Context, sink frameSink, ra
 		terminal.ApplySize(sess, sinkOwnerToken(sink), uint16(req.Restore.Size.Rows), uint16(req.Restore.Size.Cols), terminal.IntentClaim)
 	}
 
-	// Restore mode decides what the client receives; see restorePlan below.
+	// Install the listener before sampling history. Queued revisions already
+	// covered by the sampled watermark are discarded by the single writer.
 	plan := planTerminalRestore(req.Restore)
-
-	// A client that says it still holds the grid only wants the bytes it missed. Answering with a
-	// snapshot would reset the terminal it was trying to keep, which is what `resume` exists to
-	// avoid: the client prepends a reset when it renders a snapshot, so a resume that ships one
-	// looks identical to a fresh mount.
-	if restoreResumes(req.Restore) {
-		if delivered, ok := s.terminalDeliveredRevision(sink, req.TerminalID); ok {
-			if res := sess.ResumeSince(delivered); res != nil {
-				if res.Data != "" {
-					_ = sink.SendBinary(ctx, terminal.EncodeFrame(terminal.OpcodeOutput, slot, []byte(res.Data)))
-				}
-				s.markTerminalDelivered(sink, req.TerminalID, res.Revision)
-				plan = terminalRestorePlan{}
-			}
-		}
-	}
-
-	if plan.sendSnapshot && sess.VT() != nil {
-		if plan.scrollbackLines > 0 {
-			_, snapFrame := sess.VT().SnapshotWithScrollback(slot, plan.scrollbackLines)
-			_ = sink.SendBinary(ctx, snapFrame)
-		} else {
-			_, snapFrame := sess.VT().Snapshot(slot)
-			_ = sink.SendBinary(ctx, snapFrame)
-		}
-	}
-	if plan.sendReplay {
-		var replay strings.Builder
-		if sess.VT() != nil {
-			replay.WriteString(sess.VT().ReplayPreamble())
-		}
-		// A "live" restore resumes from the client's cursor when it has one; otherwise the
-		// whole backlog is replayed.
-		var res *terminal.Resumption
-		if plan.resumeFromRevision > 0 {
-			res = sess.ResumeSince(plan.resumeFromRevision)
-		} else {
-			res = sess.ResumeSince(0)
-		}
-		if res != nil {
-			replay.WriteString(res.Data)
-		}
-		if replay.Len() > 0 {
-			_ = sink.SendBinary(ctx, terminal.EncodeFrame(terminal.OpcodeOutput, slot, []byte(replay.String())))
-		}
-	}
-
-	// Subscribe returns an unsubscribe func; dropping it is why unsubscribe requests did
-	// nothing: every subscribe added another permanent callback, so reopening a terminal
-	// doubled its output and a closed one kept receiving frames forever.
-	//
-	// Output is buffered until the restore frames above have been written by the single sender
-	// below: the session's publishers run on their own goroutines, so writing straight from the
-	// callback lets a live chunk overtake the backlog it follows.
 	buffer := newTerminalOutputBuffer()
-	unsubscribe, currentRevision := sess.Subscribe(buffer.publish)
-	s.markTerminalDelivered(sink, req.TerminalID, currentRevision)
+	unsubscribe, _ := sess.Subscribe(buffer.publish)
+	cursor, retained := s.terminalDeliveredRevision(sink, req.TerminalID)
+	var gap *terminal.Resumption
+	if restoreResumes(req.Restore) && retained {
+		gap = sess.ResumeSince(cursor)
+	} else if plan.live {
+		gap = sess.ResumeSince(0)
+	}
+	deliver := func(sendCtx context.Context, frame []byte, revision int64) bool {
+		if sendCtx.Err() != nil {
+			return false
+		}
+		if checker := s.scopeCheckerForSink(sink); checker != nil && !checker.allowsTerminal(req.TerminalID) {
+			return false
+		}
+		if err := sink.SendBinary(sendCtx, frame); err != nil {
+			return false
+		}
+		cursor = revision
+		s.markTerminalDelivered(sink, req.TerminalID, cursor)
+		if terminal.Opcode(frame[0]) == terminal.OpcodeSnapshot {
+			s.metrics.recordBinary("terminal_snapshot")
+		} else {
+			s.metrics.recordBinary("terminal_output")
+		}
+		return true
+	}
+	snapshot := func(sendCtx context.Context) bool {
+		frame, revision := sess.SnapshotFrame(slot, plan.scrollbackLines)
+		return deliver(sendCtx, frame, revision)
+	}
+	var restored bool
+	if gap == nil {
+		restored = snapshot(ctx)
+	} else if gap.Data != "" || !retained {
+		restored = deliver(ctx, terminal.EncodeFrame(terminal.OpcodeOutput, slot, []byte(gap.Data)), gap.Revision)
+	} else {
+		cursor = gap.Revision
+		restored = true
+	}
+	if !restored {
+		unsubscribe()
+		buffer.close()
+		return
+	}
+
+	sendCtx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
 	go func() {
-		// Bytes this client has been sent since its last snapshot. Node's
-		// outputBytesSinceSnapshot: it only decides anything at the moment backpressure appears, so
-		// it accumulates harmlessly while the client keeps draining.
-		var outputSinceSnapshot int64
+		defer close(done)
+		defer unsubscribe()
+		defer buffer.close()
+		defer cancel()
+		var streamed int64
 		for range buffer.signals() {
-			for {
-				batch := buffer.take()
-				if len(batch) == 0 {
-					break
-				}
-				if checker := s.scopeCheckerForSink(sink); checker != nil && !checker.allowsTerminal(req.TerminalID) {
+			for _, ev := range buffer.take() {
+				if ev.Revision <= cursor {
 					continue
 				}
-				for _, ev := range batch {
-					outputSinceSnapshot += int64(len(ev.Data))
-					if terminalOutputOverflow(outputSinceSnapshot, sink) {
-						// The client is both far behind in produced output and backed up on the wire.
-						// Streaming more bytes to it only grows the queue, so replace it with the
-						// authoritative grid, exactly as Node does on output overflow.
-						if sess.VT() != nil {
-							_, snapFrame := sess.VT().SnapshotWithScrollback(slot, maxTerminalOverflowScrollbackLines)
-							_ = sink.SendBinary(context.Background(), snapFrame)
-							s.metrics.recordBinary("terminal_snapshot")
-						}
-						outputSinceSnapshot = 0
-						s.markTerminalDelivered(sink, req.TerminalID, ev.Revision)
-						continue
+				streamed += int64(len(ev.Data))
+				if ev.Data == nil || terminalOutputOverflow(streamed, sink) {
+					if !snapshot(sendCtx) {
+						return
 					}
-					_ = sink.SendBinary(context.Background(), terminal.EncodeFrame(terminal.OpcodeOutput, slot, ev.Data))
-					s.metrics.recordBinary("terminal_output")
-					s.markTerminalDelivered(sink, req.TerminalID, ev.Revision)
+					streamed = 0
+					continue
+				}
+				if !deliver(sendCtx, terminal.EncodeFrame(terminal.OpcodeOutput, slot, ev.Data), ev.Revision) {
+					return
 				}
 			}
 		}
 	}()
-	cleanupSubscription := func() {
-		unsubscribe()
+	stop := func() {
+		cancel()
 		buffer.close()
+		<-done
 	}
-	if !s.registerTerminalSubscription(sink, req.TerminalID, cleanupSubscription) {
-		cleanupSubscription()
+	if !s.registerTerminalSubscription(sink, req.TerminalID, stop) {
+		stop()
 	}
 }
 
@@ -1154,7 +1142,7 @@ func (s *Server) terminalDeliveredRevision(sink frameSink, terminalID string) (i
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	revision, ok := s.terminalDelivered[sink][terminalID]
-	return revision, ok && revision > 0
+	return revision, ok
 }
 
 // markTerminalDelivered records how far this socket has caught up on a terminal.
@@ -1216,23 +1204,12 @@ func terminalOutputOverflow(outputSinceSnapshot int64, sink frameSink) bool {
 
 // terminalRestorePlan is what a subscribe should deliver.
 type terminalRestorePlan struct {
-	sendSnapshot       bool
-	scrollbackLines    int
-	sendReplay         bool
-	resumeFromRevision int64
+	live            bool
+	scrollbackLines int
 }
 
-// planTerminalRestore applies the protocol's restore modes.
-//
-// Ported from terminal-restore.ts. The three modes exist because catching up is a trade:
-// replaying bytes is exact but unbounded, a snapshot is bounded but loses scrollback fidelity.
-//
-//	live             — replay bytes only (cheapest; the client already has the grid)
-//	visible-snapshot — snapshot bounded to scrollbackLines, plus preamble
-//	full-snapshot    — full snapshot plus preamble
-//
-// No restore field means the historical behaviour: snapshot then replay, which the app used
-// for a first mount.
+// Only live mode starts with raw bytes. If history expired, all modes
+// fall back to one screen with the requested bounded scrollback.
 func planTerminalRestore(restore *struct {
 	Mode            string `json:"mode"`
 	Resume          *bool  `json:"resume"`
@@ -1243,13 +1220,13 @@ func planTerminalRestore(restore *struct {
 	} `json:"size"`
 }) terminalRestorePlan {
 	if restore == nil {
-		return terminalRestorePlan{sendSnapshot: true, sendReplay: true}
+		return terminalRestorePlan{scrollbackLines: terminal.MaxScrollbackRows}
 	}
 	switch restore.Mode {
 	case "live":
 		// Replay only. `resume` is handled by the caller's cursor; without one the full
 		// backlog is replayed, which is still cheaper than snapshot + replay.
-		return terminalRestorePlan{sendReplay: true}
+		return terminalRestorePlan{live: true, scrollbackLines: maxTerminalOverflowScrollbackLines}
 	case "visible-snapshot":
 		lines := 200
 		if restore.ScrollbackLines != nil {
@@ -1257,13 +1234,13 @@ func planTerminalRestore(restore *struct {
 			if lines < 0 {
 				lines = 0
 			}
-			if lines > 1000 {
-				lines = 1000
+			if lines > maxTerminalOverflowScrollbackLines {
+				lines = maxTerminalOverflowScrollbackLines
 			}
 		}
-		return terminalRestorePlan{sendSnapshot: true, scrollbackLines: lines, sendReplay: true}
+		return terminalRestorePlan{scrollbackLines: lines}
 	default: // "full-snapshot" or an unknown mode
-		return terminalRestorePlan{sendSnapshot: true, sendReplay: true}
+		return terminalRestorePlan{scrollbackLines: terminal.MaxScrollbackRows}
 	}
 }
 

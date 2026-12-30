@@ -24,34 +24,34 @@ func TestPlanTerminalRestoreModes(t *testing.T) {
 		want terminalRestorePlan
 	}{
 		{
-			name: "no restore keeps the historical snapshot+replay",
+			name: "no restore sends one retained screen",
 			in:   nil,
-			want: terminalRestorePlan{sendSnapshot: true, sendReplay: true},
+			want: terminalRestorePlan{scrollbackLines: 1000},
 		},
 		{
 			name: "live replays only",
 			in:   &restoreIn{Mode: "live"},
-			want: terminalRestorePlan{sendReplay: true},
+			want: terminalRestorePlan{live: true, scrollbackLines: 1000},
 		},
 		{
 			name: "visible-snapshot bounds scrollback",
 			in:   &restoreIn{Mode: "visible-snapshot", ScrollbackLines: intPtr(50)},
-			want: terminalRestorePlan{sendSnapshot: true, scrollbackLines: 50, sendReplay: true},
+			want: terminalRestorePlan{scrollbackLines: 50},
 		},
 		{
 			name: "visible-snapshot defaults to 200 lines",
 			in:   &restoreIn{Mode: "visible-snapshot"},
-			want: terminalRestorePlan{sendSnapshot: true, scrollbackLines: 200, sendReplay: true},
+			want: terminalRestorePlan{scrollbackLines: 200},
 		},
 		{
 			name: "visible-snapshot clamps to 1000",
 			in:   &restoreIn{Mode: "visible-snapshot", ScrollbackLines: intPtr(99999)},
-			want: terminalRestorePlan{sendSnapshot: true, scrollbackLines: 1000, sendReplay: true},
+			want: terminalRestorePlan{scrollbackLines: 1000},
 		},
 		{
-			name: "full-snapshot is unbounded",
+			name: "full-snapshot includes all retained rows",
 			in:   &restoreIn{Mode: "full-snapshot"},
-			want: terminalRestorePlan{sendSnapshot: true, sendReplay: true},
+			want: terminalRestorePlan{scrollbackLines: 1000},
 		},
 	}
 	for _, tc := range cases {

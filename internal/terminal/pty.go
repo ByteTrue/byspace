@@ -44,6 +44,7 @@ type Session struct {
 	// terminal at all.
 	ptmx          pty.Pty
 	revision      int64
+	colorPrefix   []byte // read-loop owned
 	lastOutputAt  time.Time
 	activityState string // "idle" | "working"
 	// attentionReason marks why a terminal wants attention. "finished" is set when a working
@@ -247,10 +248,10 @@ func (s *Session) readLoop() {
 
 	flush := func() {
 		flushMu.Lock()
+		defer flushMu.Unlock()
 		chunk := pending
 		pending = nil
 		pendingTimer = nil
-		flushMu.Unlock()
 		if len(chunk) == 0 {
 			return
 		}
@@ -269,18 +270,18 @@ func (s *Session) readLoop() {
 				s.SetActivity("working")
 			}
 			s.answerOSCColorQueries(chunk)
-			s.vt.Write(chunk)
-
+			// Serialize leading and timer flushes through fan-out. A later read
+			// must never publish before an already detached timer batch.
 			flushMu.Lock()
-			leader := pendingTimer == nil
-			pending = append(pending, chunk...)
-			if leader {
-				// Leading edge: nothing pending, so send now and start a window during which
-				// further reads accumulate.
-				flushMu.Unlock()
-				flush()
-				flushMu.Lock()
+			if pendingTimer == nil {
+				s.publishOutput(chunk)
 				pendingTimer = time.AfterFunc(outputCoalesceWindow, flush)
+			} else {
+				pending = append(pending, chunk...)
+				if len(pending) >= 128*1024 {
+					s.publishOutput(pending)
+					pending = nil
+				}
 			}
 			flushMu.Unlock()
 		}
@@ -294,6 +295,7 @@ func (s *Session) readLoop() {
 // publishOutput records a chunk in the backlog and hands it to subscribers.
 func (s *Session) publishOutput(chunk []byte) {
 	s.mu.Lock()
+	s.vt.Write(chunk)
 	s.revision++
 	rev := s.revision
 	s.lastOutputAt = time.Now()
@@ -512,20 +514,31 @@ var terminalColorQueryResponses = map[string]string{
 
 // answerOSCColorQueries writes replies for any color query in this chunk.
 //
-// A query can be split across reads — "\x1b]1" then "1;?" — so a chunk that ends inside a possible sequence is
-// skipped rather than half-answered: a malformed reply is worse than a late one, because the program reads it
-// as garbage in its input.
+// Retain only a possible prefix. Replies are generated here once on PTY
+// arrival, never when reading history for a viewer.
 func (s *Session) answerOSCColorQueries(chunk []byte) {
-	if s.ptmx == nil || !bytes.Contains(chunk, []byte("\x1b]")) {
+	if s.ptmx == nil || len(s.colorPrefix) == 0 && !bytes.Contains(chunk, []byte("\x1b")) {
 		return
 	}
-	for _, state := range []string{"10", "11", "12"} {
-		query := []byte("\x1b]" + state + ";?")
-		if !bytes.Contains(chunk, query) {
-			continue
+	data := append(s.colorPrefix, chunk...)
+	s.colorPrefix = nil
+	for len(data) > 0 {
+		i := bytes.IndexByte(data, 27)
+		if i < 0 {
+			return
 		}
-		response := "\x1b]" + state + ";" + terminalColorQueryResponses[state] + "\x1b\\"
-		_, _ = s.ptmx.Write([]byte(response))
+		data = data[i:]
+		if len(data) < 6 {
+			s.colorPrefix = append([]byte(nil), data...)
+			return
+		}
+		if data[1] == ']' && data[4] == ';' && data[5] == '?' {
+			code := string(data[2:4])
+			if color, ok := terminalColorQueryResponses[code]; ok {
+				_, _ = s.ptmx.Write([]byte("\x1b]" + code + ";" + color + "\x1b\\"))
+			}
+		}
+		data = data[1:]
 	}
 }
 

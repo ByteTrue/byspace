@@ -2,6 +2,7 @@ package terminal
 
 import (
 	"context"
+	"io"
 	"os"
 	"testing"
 	"time"
@@ -121,4 +122,17 @@ func contains(haystack, needle string) bool {
 		}
 	}
 	return false
+}
+
+func TestSplitColorQueryRepliesExactlyOnce(t *testing.T) {
+	writer, reader := pipePair(t)
+	s := &Session{ptmx: writerOnly{writer}}
+	for _, b := range []byte("\x1b]11;?\x1b\\") {
+		s.answerOSCColorQueries([]byte{b})
+	}
+	writer.Close()
+	got, err := io.ReadAll(reader)
+	if err != nil || string(got) != "\x1b]11;rgb:0b0b/0b0b/0b0b\x1b\\" {
+		t.Fatalf("reply %q %v", got, err)
+	}
 }

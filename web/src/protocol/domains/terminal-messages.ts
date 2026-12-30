@@ -230,6 +230,15 @@ export const TerminalStateSchema = z.object({
   // at the snapshot width. Snapshots without this metadata use verbatim per-row replay.
   gridWrapped: z.array(z.boolean()).optional(),
   scrollbackWrapped: z.array(z.boolean()).optional(),
+  replayPreamble: z.string().optional(),
+  pendingBytes: z.string().optional(),
+  normalScreen: z
+    .object({
+      grid: z.array(z.array(TerminalCellSchema)),
+      wrapped: z.array(z.boolean()),
+      cursor: TerminalCursorSchema,
+    })
+    .optional(),
 });
 
 const TerminalListResponsePayloadSchema = z.object({

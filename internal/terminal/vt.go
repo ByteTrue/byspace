@@ -4,23 +4,18 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"fmt"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
-)
+	"unicode"
+	"unicode/utf8"
 
-var (
-	csiInputModeRe           = regexp.MustCompile(`\x1b\[(?:(?P<kittyPrefix>[<>=?]?)(?P<kittyParams>[0-9;]*)u|\?(?P<decParams>[0-9;]*)(?P<decFinal>[hl]))`)
-	incompleteCSIInputModeRe = regexp.MustCompile(`\x1b\[[<>=?]?[0-9;]*$`)
-	idxKittyPrefix           = csiInputModeRe.SubexpIndex("kittyPrefix")
-	idxKittyParams           = csiInputModeRe.SubexpIndex("kittyParams")
-	idxDecParams             = csiInputModeRe.SubexpIndex("decParams")
-	idxDecFinal              = csiInputModeRe.SubexpIndex("decFinal")
+	"golang.org/x/text/width"
 )
 
 // Cell represents a single character cell in the virtual terminal grid.
 type Cell struct {
+	sgr  string
 	Char string `json:"char"`
 	Fg   int    `json:"fg,omitempty"`
 	Bg   int    `json:"bg,omitempty"`
@@ -36,20 +31,25 @@ type Cursor struct {
 
 // StateSnapshot mirrors TerminalStateSchema in @bytetrue/protocol/messages sent via OpcodeSnapshot (0x04).
 type StateSnapshot struct {
-	Rows            int      `json:"rows"`
-	Cols            int      `json:"cols"`
-	Grid            [][]Cell `json:"grid"`
-	Scrollback      [][]Cell `json:"scrollback"`
-	Cursor          Cursor   `json:"cursor"`
-	AlternateScreen bool     `json:"-"`
-	BracketedPaste  bool     `json:"-"`
-	ApplicationKeys bool     `json:"-"`
-	MouseTracking   bool     `json:"-"`
-	ReplayPreamble  string   `json:"-"`
+	Rows              int          `json:"rows"`
+	Cols              int          `json:"cols"`
+	Grid              [][]Cell     `json:"grid"`
+	Scrollback        [][]Cell     `json:"scrollback"`
+	GridWrapped       []bool       `json:"gridWrapped"`
+	ScrollbackWrapped []bool       `json:"scrollbackWrapped"`
+	Cursor            Cursor       `json:"cursor"`
+	AlternateScreen   bool         `json:"-"`
+	BracketedPaste    bool         `json:"-"`
+	ApplicationKeys   bool         `json:"-"`
+	MouseTracking     bool         `json:"-"`
+	ReplayPreamble    string       `json:"replayPreamble,omitempty"`
+	PendingBytes      []byte       `json:"pendingBytes,omitempty"`
+	NormalScreen      *savedScreen `json:"normalScreen,omitempty"`
 }
 
 // VTGrid maintains a lightweight pure-Go virtual terminal screen buffer and input mode tracker.
 type VTGrid struct {
+	sgr                string
 	mu                 sync.Mutex
 	rows               int
 	cols               int
@@ -57,14 +57,18 @@ type VTGrid struct {
 	cursorY            int
 	cursorVisible      bool
 	alternateScreen    bool
+	normal             *savedScreen
 	bracketedPaste     bool
 	applicationKeys    bool
 	mouseTracking      bool
 	win32InputMode     bool
 	kittyKeyboardFlags int
 	kittyKeyboardStack []int
-	inputModePending   string
 	grid               [][]Cell
+	wrapped            []bool
+	history            []screenRow
+	historyCells       int
+	pending            []byte
 }
 
 // NewVTGrid creates a virtual terminal screen buffer of the given dimensions.
@@ -85,6 +89,7 @@ func NewVTGrid(rows, cols int) *VTGrid {
 }
 
 func (v *VTGrid) resetGridLocked() {
+	v.wrapped = make([]bool, v.rows)
 	v.grid = make([][]Cell, v.rows)
 	for r := 0; r < v.rows; r++ {
 		v.grid[r] = make([]Cell, v.cols)
@@ -96,7 +101,6 @@ func (v *VTGrid) resetGridLocked() {
 	v.cursorY = 0
 }
 
-// Resize adjusts the virtual screen dimensions.
 // Size reports the grid dimensions under the write lock.
 func (v *VTGrid) Size() (rows, cols int) {
 	v.mu.Lock()
@@ -110,6 +114,10 @@ func (v *VTGrid) Resize(rows, cols int) {
 	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	v.resizeLocked(rows, cols)
+}
+
+func (v *VTGrid) resizeLocked(rows, cols int) {
 	newGrid := make([][]Cell, rows)
 	for r := 0; r < rows; r++ {
 		newGrid[r] = make([]Cell, cols)
@@ -124,6 +132,9 @@ func (v *VTGrid) Resize(rows, cols int) {
 	v.rows = rows
 	v.cols = cols
 	v.grid = newGrid
+	flags := make([]bool, rows)
+	copy(flags, v.wrapped)
+	v.wrapped = flags
 	if v.cursorX >= cols {
 		v.cursorX = cols - 1
 	}
@@ -137,177 +148,232 @@ func (v *VTGrid) Write(data []byte) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 
-	s := string(data)
-	// Track DEC private modes (?1h/l, ?2004h/l, ?1000h/l, ?1006h/l, ?1049h/l, ?25h/l)
-	v.trackModesLocked(s)
-
-	i := 0
-	runes := []rune(s)
-	for i < len(runes) {
-		ch := runes[i]
-		if ch == '\x1b' {
-			// Skip CSI / OSC escape sequences when updating printable cells
-			i++
-			if i >= len(runes) {
-				break
+	for _, b := range data {
+		if len(v.pending) == 0 && b < utf8.RuneSelf && b != 27 {
+			v.putLocked(rune(b))
+			continue
+		}
+		v.pending = append(v.pending, b)
+		if v.pending[0] != 27 {
+			if !utf8.FullRune(v.pending) {
+				continue
 			}
-			switch runes[i] {
-			case '[':
-				i++
-				for i < len(runes) && (runes[i] < 0x40 || runes[i] > 0x7e) {
-					i++
-				}
-				if i < len(runes) {
-					if runes[i] == 'H' || runes[i] == 'J' {
-						v.cursorX = 0
-						v.cursorY = 0
-					}
-					i++
-				}
-			case ']':
-				i++
-				for i < len(runes) && runes[i] != '\x07' {
-					if runes[i] == '\x1b' && i+1 < len(runes) && runes[i+1] == '\\' {
-						i++
-						break
-					}
-					i++
-				}
-				if i < len(runes) {
-					i++
-				}
-			default:
-				i++
+			for len(v.pending) > 0 && utf8.FullRune(v.pending) {
+				r, n := utf8.DecodeRune(v.pending)
+				v.pending = v.pending[n:]
+				v.putLocked(r)
 			}
 			continue
 		}
-
-		switch ch {
-		case '\r':
-			v.cursorX = 0
-		case '\n':
-			v.lineFeedLocked()
-		case '\b':
-			if v.cursorX > 0 {
-				v.cursorX--
+		n := len(v.pending)
+		if n < 2 {
+			continue
+		}
+		switch v.pending[1] {
+		case '[':
+			if n >= 4096 {
+				v.pending = v.pending[:2]
+				continue
 			}
-		case '\t':
-			v.cursorX = (v.cursorX + 8) &^ 7
-			if v.cursorX >= v.cols {
-				v.cursorX = 0
-				v.lineFeedLocked()
+			if n == 2 || b < 0x40 || b > 0x7e {
+				continue
 			}
-		default:
-			if ch >= 0x20 {
-				if v.cursorX >= v.cols {
-					v.cursorX = 0
-					v.lineFeedLocked()
+			v.csiLocked(string(v.pending))
+		case ']', 'P', '^', '_', 'X':
+			if b != 7 && !(b == '\\' && v.pending[n-2] == 27) {
+				if n >= 4096 {
+					v.pending = v.pending[:2]
+					v.pending = append(v.pending, b)
 				}
-				if v.cursorY >= 0 && v.cursorY < v.rows && v.cursorX >= 0 && v.cursorX < v.cols {
-					v.grid[v.cursorY][v.cursorX] = Cell{Char: string(ch)}
-					v.cursorX++
-				}
+				continue
+			}
+		case '(', ')', '#', '%':
+			if n == 2 {
+				continue
 			}
 		}
-		i++
+		v.pending = v.pending[:0]
 	}
 }
+
+func (v *VTGrid) csiLocked(seq string) {
+	final := seq[len(seq)-1]
+	if final == 'h' || final == 'l' || final == 'u' {
+		v.trackModesLocked(seq)
+		return
+	}
+	args := strings.Split(seq[2:len(seq)-1], ";")
+	n, _ := strconv.Atoi(args[0])
+	step := min(max(n, 1), max(v.rows, v.cols))
+	switch final {
+	case 'm':
+		if seq == "\x1b[0m" || seq == "\x1b[m" {
+			v.sgr = ""
+		} else if len(seq) <= 64 {
+			v.sgr = seq
+		}
+	case 'H', 'f':
+		col := 1
+		if len(args) > 1 {
+			col, _ = strconv.Atoi(args[1])
+		}
+		v.cursorX = min(max(col, 1), v.cols) - 1
+		v.cursorY = min(step, v.rows) - 1
+	case 'G':
+		v.cursorX = min(step, v.cols) - 1
+	case 'd':
+		v.cursorY = min(step, v.rows) - 1
+	case 'A':
+		v.cursorY = max(0, v.cursorY-step)
+	case 'B':
+		v.cursorY = min(v.rows-1, v.cursorY+step)
+	case 'C':
+		v.cursorX = min(v.cols-1, v.cursorX+step)
+	case 'D':
+		v.cursorX = max(0, v.cursorX-step)
+	case 'J', 'K':
+		if final == 'J' && n == 3 {
+			v.history = nil
+			v.historyCells = 0
+			return
+		}
+		for y, row := range v.grid {
+			if final == 'K' && y != v.cursorY {
+				continue
+			}
+			for x := range row {
+				offset := (y-v.cursorY)*v.cols + x - v.cursorX
+				if n == 2 || n == 0 && offset >= 0 || n == 1 && offset <= 0 {
+					row[x] = Cell{Char: " "}
+				}
+			}
+			if n == 2 || n == 0 && y >= v.cursorY {
+				v.wrapped[y] = false
+			}
+		}
+	}
+}
+
+func (v *VTGrid) putLocked(ch rune) {
+	switch ch {
+	case '\r':
+		v.cursorX = 0
+	case '\n', '\v', '\f':
+		v.lineFeedLocked()
+	case '\b':
+		v.cursorX = max(0, v.cursorX-1)
+	case '\t':
+		v.cursorX = min(v.cols-1, (v.cursorX+8)&^7)
+	default:
+		if ch < 32 || ch == 127 {
+			return
+		}
+		w := 1
+		if ch >= 128 {
+			if unicode.Is(unicode.Mn, ch) || ch == 0x200d {
+				x := v.cursorX - 1
+				if x > 0 && v.grid[v.cursorY][x].Char == "" {
+					x--
+				}
+				if x >= 0 && len(v.grid[v.cursorY][x].Char) < 32 {
+					v.grid[v.cursorY][x].Char += string(ch)
+				}
+				return
+			}
+			kind := width.LookupRune(ch).Kind()
+			if v.cols > 1 && (kind == width.EastAsianWide || kind == width.EastAsianFullwidth) {
+				w = 2
+			}
+		}
+		if v.cursorX+w > v.cols {
+			v.wrapped[v.cursorY] = true
+			v.cursorX = 0
+			v.lineFeedLocked()
+		}
+		row := v.grid[v.cursorY]
+		row[v.cursorX] = Cell{Char: string(ch), sgr: v.sgr}
+		if w == 2 {
+			row[v.cursorX+1] = Cell{}
+		}
+		v.cursorX += w
+	}
+}
+
+type screenRow struct {
+	cells   []Cell
+	wrapped bool
+}
+
+const MaxScrollbackRows = 1000
+const maxHistoryCells = 128 * 1024
 
 func (v *VTGrid) lineFeedLocked() {
 	if v.cursorY+1 < v.rows {
 		v.cursorY++
 		return
 	}
-	copy(v.grid[0:], v.grid[1:])
-	last := make([]Cell, v.cols)
-	for c := 0; c < v.cols; c++ {
-		last[c] = Cell{Char: " "}
+	if !v.alternateScreen {
+		v.history = append(v.history, screenRow{v.grid[0], v.wrapped[0]})
+		v.historyCells += len(v.grid[0])
+		for len(v.history) > MaxScrollbackRows || v.historyCells > maxHistoryCells {
+			v.historyCells -= len(v.history[0].cells)
+			v.history[0] = screenRow{}
+			v.history = v.history[1:]
+		}
 	}
-	v.grid[v.rows-1] = last
+	copy(v.grid, v.grid[1:])
+	copy(v.wrapped, v.wrapped[1:])
+	v.wrapped[v.rows-1] = false
+	row := make([]Cell, v.cols)
+	for i := range row {
+		row[i].Char = " "
+	}
+	v.grid[v.rows-1] = row
 }
 
 func (v *VTGrid) trackModesLocked(s string) {
-	if strings.Contains(s, "\x1b[?2004h") {
-		v.bracketedPaste = true
-	}
-	if strings.Contains(s, "\x1b[?2004l") {
-		v.bracketedPaste = false
-	}
-	if strings.Contains(s, "\x1b[?1h") {
-		v.applicationKeys = true
-	}
-	if strings.Contains(s, "\x1b[?1l") {
-		v.applicationKeys = false
-	}
-	if strings.Contains(s, "\x1b[?1049h") {
-		v.alternateScreen = true
-		v.resetGridLocked()
-	}
-	if strings.Contains(s, "\x1b[?1049l") {
-		v.alternateScreen = false
-		v.resetGridLocked()
-	}
-	if strings.Contains(s, "\x1b[?1000h") || strings.Contains(s, "\x1b[?1002h") || strings.Contains(s, "\x1b[?1003h") || strings.Contains(s, "\x1b[?1006h") {
-		v.mouseTracking = true
-	}
-	if strings.Contains(s, "\x1b[?1000l") || strings.Contains(s, "\x1b[?1002l") || strings.Contains(s, "\x1b[?1003l") {
-		v.mouseTracking = false
-	}
-	if strings.Contains(s, "\x1b[?25l") {
-		v.cursorVisible = false
-	}
-	if strings.Contains(s, "\x1b[?25h") {
-		v.cursorVisible = true
-	}
-	v.trackInputModesLocked(s)
-}
-
-func captureGroup(text string, loc []int, group int) (string, bool) {
-	start, end := loc[group*2], loc[group*2+1]
-	if start < 0 || end < 0 {
-		return "", false
-	}
-	return text[start:end], true
-}
-
-// trackInputModesLocked tracks ConPTY win32-input-mode (?9001h/l) and Kitty keyboard protocol
-// sequences sequentially across chunk boundaries so snapshot restores keep keyboard encoding in
-// sync with the PTY.
-func (v *VTGrid) trackInputModesLocked(data string) {
-	if data == "" {
-		return
-	}
-	text := v.inputModePending + data
-	v.inputModePending = ""
-	consumedUntil := 0
-	for _, loc := range csiInputModeRe.FindAllStringSubmatchIndex(text, -1) {
-		consumedUntil = loc[1]
-		if final, ok := captureGroup(text, loc, idxDecFinal); ok {
-			params, _ := captureGroup(text, loc, idxDecParams)
-			v.applyWin32InputModeLocked(params, final)
-			continue
+	if strings.HasPrefix(s, "\x1b[?") && (strings.HasSuffix(s, "h") || strings.HasSuffix(s, "l")) {
+		enabled := strings.HasSuffix(s, "h")
+		for _, mode := range strings.Split(s[3:len(s)-1], ";") {
+			switch mode {
+			case "1":
+				v.applicationKeys = enabled
+			case "9001":
+				v.win32InputMode = enabled
+			case "2004":
+				v.bracketedPaste = enabled
+			case "25":
+				v.cursorVisible = !enabled
+			case "1000", "1002", "1003", "1006":
+				v.mouseTracking = enabled
+			case "1049", "1047", "47":
+				if enabled == v.alternateScreen {
+					continue
+				}
+				v.alternateScreen = enabled
+				if enabled {
+					v.normal = &savedScreen{v.grid, v.wrapped, Cursor{Col: v.cursorX, Row: v.cursorY}}
+					v.resetGridLocked()
+				} else {
+					v.grid, v.wrapped = v.normal.Grid, v.normal.Wrapped
+					v.cursorX, v.cursorY = v.normal.Cursor.Col, v.normal.Cursor.Row
+					v.normal = nil
+					if len(v.grid) != v.rows || len(v.grid[0]) != v.cols {
+						v.resizeLocked(v.rows, v.cols)
+					}
+				}
+			}
 		}
-		prefix, _ := captureGroup(text, loc, idxKittyPrefix)
-		params, _ := captureGroup(text, loc, idxKittyParams)
-		v.applyKittyKeyboardModeLocked(prefix, params)
 	}
-	tail := text[consumedUntil:]
-	if pendingStart := strings.LastIndex(tail, "\x1b["); pendingStart >= 0 {
-		pending := tail[pendingStart:]
-		if incompleteCSIInputModeRe.MatchString(pending) {
-			v.inputModePending = pending
-		}
-	} else if strings.HasSuffix(tail, "\x1b") {
-		v.inputModePending = "\x1b"
+	if len(s) >= 4 && strings.HasSuffix(s, "u") && strings.ContainsAny(s[2:3], "><=") {
+		v.applyKittyKeyboardModeLocked(s[2:3], s[3:len(s)-1])
 	}
 }
 
-func (v *VTGrid) applyWin32InputModeLocked(params, final string) {
-	for _, part := range strings.Split(params, ";") {
-		if part == "9001" {
-			v.win32InputMode = final == "h"
-		}
-	}
+type savedScreen struct {
+	Grid    [][]Cell `json:"grid"`
+	Wrapped []bool   `json:"wrapped"`
+	Cursor  Cursor   `json:"cursor"`
 }
 
 func (v *VTGrid) applyKittyKeyboardModeLocked(prefix, params string) {
@@ -324,6 +390,9 @@ func (v *VTGrid) applyKittyKeyboardModeLocked(prefix, params string) {
 	}
 	switch prefix {
 	case ">":
+		if len(v.kittyKeyboardStack) >= 64 {
+			v.kittyKeyboardStack = v.kittyKeyboardStack[1:]
+		}
 		v.kittyKeyboardStack = append(v.kittyKeyboardStack, v.kittyKeyboardFlags)
 		flags, ok := parseOptInt(0)
 		if !ok {
@@ -351,6 +420,7 @@ func (v *VTGrid) applyKittyKeyboardModeLocked(prefix, params string) {
 		if !ok || count < 1 {
 			count = 1
 		}
+		count = min(count, len(v.kittyKeyboardStack)+1)
 		for i := 0; i < count; i++ {
 			if n := len(v.kittyKeyboardStack); n > 0 {
 				v.kittyKeyboardFlags = v.kittyKeyboardStack[n-1]
@@ -366,10 +436,10 @@ func (v *VTGrid) applyKittyKeyboardModeLocked(prefix, params string) {
 func (v *VTGrid) ReplayPreamble() string {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	return v.replayPreambleLocked()
+	return v.replayPreambleLocked(false)
 }
 
-func (v *VTGrid) replayPreambleLocked() string {
+func (v *VTGrid) replayPreambleLocked(includeStack bool) string {
 	var sb strings.Builder
 	if v.alternateScreen {
 		sb.WriteString("\x1b[?1049h")
@@ -386,7 +456,14 @@ func (v *VTGrid) replayPreambleLocked() string {
 	if !v.cursorVisible {
 		sb.WriteString("\x1b[?25l")
 	}
-	if v.kittyKeyboardFlags > 0 {
+	if includeStack && len(v.kittyKeyboardStack) > 0 {
+		// Restore previous flags as well as the top, so a later pop is exact.
+		fmt.Fprintf(&sb, "\x1b[=%d;1u", v.kittyKeyboardStack[0])
+		for _, flags := range v.kittyKeyboardStack[1:] {
+			fmt.Fprintf(&sb, "\x1b[>%du", flags)
+		}
+		fmt.Fprintf(&sb, "\x1b[>%du", v.kittyKeyboardFlags)
+	} else if v.kittyKeyboardFlags > 0 {
 		fmt.Fprintf(&sb, "\x1b[=%d;1u", v.kittyKeyboardFlags)
 	}
 	if v.win32InputMode {
@@ -402,27 +479,28 @@ func (v *VTGrid) replayPreambleLocked() string {
 // Ported from extractScrollback: a reconnect only needs enough context to look continuous, not
 // the entire history, which is what makes "visible-snapshot" cheaper than a full one.
 func (v *VTGrid) SnapshotWithScrollback(slot uint8, scrollbackLines int) (StateSnapshot, []byte) {
-	if scrollbackLines <= 0 {
-		return v.Snapshot(slot)
-	}
-	v.mu.Lock()
-	defer v.mu.Unlock()
-
-	snap, frame := v.snapshotLocked(slot)
-	if len(snap.Scrollback) > scrollbackLines {
-		snap.Scrollback = snap.Scrollback[len(snap.Scrollback)-scrollbackLines:]
-	}
-	return snap, frame
+	snap := v.snapshot(scrollbackLines)
+	return snap, snap.frame(slot)
 }
 
 func (v *VTGrid) Snapshot(slot uint8) (StateSnapshot, []byte) {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	return v.snapshotLocked(slot)
+	return v.SnapshotWithScrollback(slot, MaxScrollbackRows)
 }
 
-// snapshotLocked builds the snapshot; callers hold v.mu.
-func (v *VTGrid) snapshotLocked(slot uint8) (StateSnapshot, []byte) {
+// SnapshotFrame pairs one screen with its publication watermark. Encoding and
+// transport happen outside both locks, so a slow viewer cannot hold up the PTY.
+func (s *Session) SnapshotFrame(slot uint8, lines int) ([]byte, int64) {
+	s.mu.Lock()
+	rev := s.revision
+	snap := s.vt.snapshot(lines)
+	s.mu.Unlock()
+	return snap.frame(slot), rev
+}
+
+func (v *VTGrid) snapshot(limit int) StateSnapshot {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	limit = max(limit, 0)
 	grid := make([][]Cell, v.rows)
 	for r := 0; r < v.rows; r++ {
 		cells := make([]Cell, v.cols)
@@ -430,10 +508,12 @@ func (v *VTGrid) snapshotLocked(slot uint8) (StateSnapshot, []byte) {
 		grid[r] = cells
 	}
 	snap := StateSnapshot{
-		Rows:       v.rows,
-		Cols:       v.cols,
-		Grid:       grid,
-		Scrollback: [][]Cell{},
+		Rows:              v.rows,
+		Cols:              v.cols,
+		Grid:              grid,
+		Scrollback:        [][]Cell{},
+		GridWrapped:       append([]bool(nil), v.wrapped...),
+		ScrollbackWrapped: []bool{},
 		Cursor: Cursor{
 			Row:    v.cursorY,
 			Col:    v.cursorX,
@@ -443,10 +523,28 @@ func (v *VTGrid) snapshotLocked(slot uint8) (StateSnapshot, []byte) {
 		BracketedPaste:  v.bracketedPaste,
 		ApplicationKeys: v.applicationKeys,
 		MouseTracking:   v.mouseTracking,
-		ReplayPreamble:  v.replayPreambleLocked(),
+		ReplayPreamble:  v.replayPreambleLocked(true),
 	}
+	for _, r := range v.history[max(0, len(v.history)-limit):] {
+		snap.Scrollback = append(snap.Scrollback, append([]Cell(nil), r.cells...))
+		snap.ScrollbackWrapped = append(snap.ScrollbackWrapped, r.wrapped)
+	}
+	snap.PendingBytes = append([]byte(nil), v.pending...)
+	if v.normal != nil {
+		normal := *v.normal
+		normal.Wrapped = append([]bool(nil), normal.Wrapped...)
+		normal.Grid = make([][]Cell, len(v.normal.Grid))
+		for i, row := range v.normal.Grid {
+			normal.Grid[i] = append([]Cell(nil), row...)
+		}
+		snap.NormalScreen = &normal
+	}
+	return snap
+}
+
+func (snap StateSnapshot) frame(slot uint8) []byte {
 	payload, _ := json.Marshal(snap)
-	return snap, EncodeFrame(OpcodeSnapshot, slot, payload)
+	return EncodeFrame(OpcodeSnapshot, slot, payload)
 }
 
 // ValidateActivityToken performs a constant-time comparison of a terminal activity token.

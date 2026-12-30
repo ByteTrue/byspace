@@ -13,10 +13,12 @@ import (
 // can run after the subscription was dropped: publish must therefore tolerate close having
 // happened, and close must tolerate a publish in flight.
 type terminalOutputBuffer struct {
-	mu     sync.Mutex
-	events []terminal.OutputEvent
-	signal chan struct{}
-	closed bool
+	mu       sync.Mutex
+	events   []terminal.OutputEvent
+	signal   chan struct{}
+	closed   bool
+	bytes    int
+	overflow bool
 }
 
 func newTerminalOutputBuffer() *terminalOutputBuffer {
@@ -34,7 +36,19 @@ func (b *terminalOutputBuffer) publish(ev terminal.OutputEvent) {
 	if b.closed {
 		return
 	}
-	b.events = append(b.events, ev)
+	// nil data is a catch-up marker. Once behind, retain only the high
+	// watermark until the subscriber can take a fresh snapshot.
+	if b.overflow || b.bytes+len(ev.Data) > maxTerminalOutputFrameBytes || len(b.events) >= 4096 {
+		if !b.overflow {
+			b.events = []terminal.OutputEvent{{}}
+		}
+		b.overflow = true
+		b.bytes = 0
+		b.events[0].Revision = ev.Revision
+	} else {
+		b.events = append(b.events, ev)
+		b.bytes += len(ev.Data)
+	}
 	select {
 	case b.signal <- struct{}{}:
 	default:
@@ -47,6 +61,8 @@ func (b *terminalOutputBuffer) take() []terminal.OutputEvent {
 	defer b.mu.Unlock()
 	batch := b.events
 	b.events = nil
+	b.bytes = 0
+	b.overflow = false
 	return batch
 }
 
@@ -62,5 +78,6 @@ func (b *terminalOutputBuffer) close() {
 		return
 	}
 	b.closed = true
+	b.events = nil
 	close(b.signal)
 }

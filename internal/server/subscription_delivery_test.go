@@ -857,3 +857,41 @@ func TestDirectorySubscribeObjectRejectsInvalidSubscriptions(t *testing.T) {
 		t.Fatalf("workspace update after subscribe object = %+v", workspaceUpdate)
 	}
 }
+
+func TestTerminalSnapshotThenExactResume(t *testing.T) {
+	_, ctx, url := openSubscriptionTestServer(t)
+	owner := dialOpenSession(t, ctx, url, "snapshot-owner")
+	viewer := dialOpenSession(t, ctx, url, "snapshot-viewer")
+	viewer.SetReadLimit(4 << 20)
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := createTerminalInScope(t, ctx, owner, "create-snapshot", t.TempDir(), "", node, []string{"-e", `process.stdin.setRawMode(true);process.stdout.write("first");process.stdin.on("data",b=>process.stdout.write(":"+b.toString("hex")))`})
+	waitForTerminalOutput(t, ctx, owner, id, "first")
+	attach := func(resume bool) [][]byte {
+		sendSessionFrame(t, ctx, viewer, map[string]any{"type": "terminal.subscribe.request", "requestId": "attach", "terminalId": id, "restore": map[string]any{"mode": "visible-snapshot", "resume": resume}})
+		_ = readUntilSessionType(t, ctx, viewer, "terminal.subscribe.response", "")
+		_, frames := readPongTrackingBinary(t, ctx, viewer, "barrier")
+		return frames
+	}
+	frames := attach(false)
+	if len(frames) != 1 || frames[0][0] != byte(terminal.OpcodeSnapshot) {
+		t.Fatalf("want one snapshot, got %d frames", len(frames))
+	}
+	sendSessionFrame(t, ctx, viewer, map[string]any{"type": "terminal.unsubscribe.request", "requestId": "hide", "terminalId": id})
+	_ = readUntilSessionType(t, ctx, viewer, "terminal.unsubscribe.response", "")
+	sendTerminalInput(t, ctx, owner, id, "中🙂")
+	waitForTerminalOutput(t, ctx, owner, id, ":e4b8adf09f9982")
+	frames = attach(true)
+	if len(frames) != 1 || frames[0][0] != byte(terminal.OpcodeOutput) || string(frames[0][2:]) != ":e4b8adf09f9982" {
+		t.Fatalf("resume frames %q", frames)
+	}
+	if frames = attach(true); len(frames) != 0 {
+		t.Fatalf("duplicate resume %q", frames)
+	}
+	sendTerminalInput(t, ctx, owner, id, "z")
+	if got := readTerminalOutputUntil(t, ctx, viewer, ":7a"); got != ":7a" {
+		t.Fatalf("live %q", got)
+	}
+}
