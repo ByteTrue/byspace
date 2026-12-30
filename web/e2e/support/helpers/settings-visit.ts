@@ -59,6 +59,7 @@ export async function checkSettingsVisit(page: Page, layout: "desktop" | "compac
       "Chief",
       "Projects",
       "Workspaces",
+      "Usage",
       "Terminals",
       "Devices",
       "MCP Server",

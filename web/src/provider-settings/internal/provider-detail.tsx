@@ -24,7 +24,6 @@ import { useProviderConfigActions, type ProviderEntry } from "./provider-config"
 import { ProviderControls, ProviderCredentialControl } from "./provider-controls";
 import { ProviderModels } from "./provider-models";
 import { ProviderInstallationSection } from "../installation/section";
-import { ProviderAccountUsage } from "../account-usage";
 import { ProviderNotice } from "./provider-notice";
 import { ProviderRefreshButton, useCheckedLabel, type ProviderRefresh } from "./provider-refresh";
 
@@ -249,7 +248,6 @@ function ProviderDetailContent({
         provider={entry.provider}
         enabled={canInspect}
       />
-      <ProviderAccountUsage serverId={serverId} provider={entry.provider} />
 
       {sections.models ? (
         <ProviderModels
