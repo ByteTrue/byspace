@@ -242,6 +242,11 @@ func (a *access) owner(r AccessRequest) result {
 	} else {
 		data, err = a.command(a.data.Accounts[0], r)
 	}
+	if err == nil && r.Type == "access.invitation.create.request" && a.relay.live != nil {
+		if offer, e := a.pairingOffer(data["token"].(string)); e == nil && offer["relayEnabled"] == true {
+			data["links"] = result{"app": offer["url"], "relay": offer["relay"]}
+		}
+	}
 	if a.revision != before {
 		a.changed()
 	}

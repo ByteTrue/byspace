@@ -285,7 +285,7 @@ func (a *access) dispatch(p *peer, r AccessRequest) {
 			err = denied
 			break
 		}
-		data, err = a.pairingOffer()
+		data, err = a.pairingOffer("")
 	case "daemon.relay.set.request", "set_daemon_config_request":
 		if !caller.can("daemon.manage") {
 			err = denied

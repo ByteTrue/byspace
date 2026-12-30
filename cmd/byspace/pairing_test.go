@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/base64"
 	"encoding/json"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -94,5 +95,25 @@ func TestRelayClientConfiguration(t *testing.T) {
 	cfg := rpc(t, owner, record{"type": "get_daemon_config_request"}, "get_daemon_config_response")["config"].(record)["relay"].(record)
 	if cfg["endpoint"] != "127.0.0.1:8888" || cfg["publicEndpoint"] != "localhost:9443" || cfg["requireProtectedSecurity"] != true {
 		t.Fatal(cfg)
+	}
+}
+
+func TestRelayOwnerInviteLinks(t *testing.T) {
+	f, addr := startPrivate(t)
+	owner, info := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	rpc(t, owner, record{"type": "daemon.relay.set.request", "endpoint": "127.0.0.1:1", "publicEndpoint": "https://localhost:9443", "enabled": true}, "daemon.relay.set.response")
+	invitation := f.ok("access", "invite", "--account", "Visitor")
+	links := invitation["links"].(record)
+	app, _ := links["app"].(string)
+	_, fragment, _ := strings.Cut(app, "#offer=")
+	raw, err := base64.RawURLEncoding.DecodeString(fragment)
+	var offer record
+	if err != nil || json.Unmarshal(raw, &offer) != nil || offer["invite"] != invitation["token"] || offer["serverId"] != info["serverId"] {
+		t.Fatal("expected invited pairing URL")
+	}
+	relay, _ := links["relay"].(string)
+	u, err := url.Parse(relay)
+	if err != nil || u.Scheme != "relay" || u.Host != "localhost:9443" || u.Query().Get("ssl") != "true" || u.Query().Get("security") != "protected" || u.Query().Get("invite") != invitation["token"] || u.Query().Get("key") != offer["daemonPublicKeyB64"] {
+		t.Fatal("expected matching SDK URI")
 	}
 }

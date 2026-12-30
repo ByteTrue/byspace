@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/url"
 	"strings"
 
 	"github.com/ByteTrue/byspace/internal/config"
@@ -110,7 +111,7 @@ func (a *access) relayStatus(p *peer) result {
 	return out
 }
 
-func (a *access) pairingOffer() (result, error) {
+func (a *access) pairingOffer(invite string) (result, error) {
 	s, err := relaySettingsFor(a.relay.live)
 	if err != nil {
 		return nil, err
@@ -122,6 +123,9 @@ func (a *access) pairingOffer() (result, error) {
 		return nil, errors.New("invalid_input: Configure a BySpace relay first")
 	}
 	offer := result{"v": 2, "serverId": a.serverID, "daemonPublicKeyB64": a.publicKey, "relay": result{"endpoint": s.public, "useTls": s.publicTLS}, "minimumSecurityMode": "protected"}
+	if invite != "" {
+		offer["invite"] = invite
+	}
 	raw, err := json.Marshal(offer)
 	if err != nil {
 		return nil, err
@@ -130,7 +134,16 @@ func (a *access) pairingOffer() (result, error) {
 	if base == "" {
 		base = "byspace://pair"
 	}
-	return result{"relayEnabled": true, "url": base + "/#offer=" + base64.RawURLEncoding.EncodeToString(raw), "qr": nil}, nil
+	out := result{"relayEnabled": true, "url": base + "/#offer=" + base64.RawURLEncoding.EncodeToString(raw), "qr": nil}
+	if invite != "" {
+		q := url.Values{"key": {a.publicKey}, "security": {"protected"}, "invite": {invite}}
+		if s.publicTLS {
+			q.Set("ssl", "true")
+		}
+		uri := url.URL{Scheme: "relay", Host: s.public, Path: "/" + a.serverID, RawQuery: q.Encode()}
+		out["relay"] = uri.String()
+	}
+	return out, nil
 }
 
 type relayChange struct {
