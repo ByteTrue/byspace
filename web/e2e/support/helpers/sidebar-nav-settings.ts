@@ -12,7 +12,7 @@ const APP_SETTINGS_KEY = "@byspace:app-settings";
  */
 const SHELL_ROW_TEST_IDS = {
   "new-workspace": "sidebar-global-new-workspace",
-  history: "sidebar-sessions",
+  history: "sidebar-archived",
   "add-project": "sidebar-add-project",
   search: "sidebar-search",
   schedules: "sidebar-schedules",
@@ -150,62 +150,39 @@ export async function expectSidebarOrder(page: Page, keys: SidebarNavKey[]): Pro
     .toEqual(keys);
 }
 
-/**
- * The Workspaces header's icon buttons: always on screen, in a fixed left-to-right order.
- *
- * Horizontal, unlike every other order assertion here — these are one row of controls, so reading
- * them top-to-bottom would compare a number they all share.
- */
+/** Fixed actions sit above and below the list. */
 export async function expectHeaderNavOrder(
   page: Page,
   keys: readonly SidebarNavKey[],
 ): Promise<void> {
-  await expect
-    .poll(
-      async () => {
-        const measured = await Promise.all(
-          keys.map(async (key) => {
-            const box = await shellRow(page, key).boundingBox();
-            return { key, left: box?.x ?? null };
-          }),
-        );
-        if (
-          !measured.every(
-            (entry): entry is { key: SidebarNavKey; left: number } => entry.left !== null,
-          )
-        ) {
-          return null;
-        }
-        return measured.sort((a, b) => a.left - b.left).map((entry) => entry.key);
-      },
-      { message: "Expected the Workspaces header buttons in order", timeout: 15_000 },
-    )
-    .toEqual(keys);
+  await expectSidebarOrder(page, [...keys]);
 }
 
 export async function expectSidebarItemHidden(page: Page, key: SidebarNavKey): Promise<void> {
   await expect(topLevelNavItem(page, SHELL_ROW_TEST_IDS[key])).toHaveCount(0);
 }
 
-/** The two the Workspaces header owns, in the order the header draws them. */
+/** Fixed actions, top to bottom. */
 export const HEADER_NAV_KEYS: readonly SidebarNavKey[] = ["new-workspace", "history"];
 
 /** The eight items in the top sidebar region, in default order. */
 export const DEFAULT_TOP_NAV_KEYS: SidebarNavKey[] = [
   "add-project",
   "search",
-  "schedules",
   "hosts",
+  "schedules",
   "import-session",
   "help",
   "settings",
 ];
 
-/** The four items shown directly in the top icon bar by default. */
+/** Direct actions in reading order, excluding the two fixed actions. */
 export const DEFAULT_ICON_BAR_KEYS: SidebarNavKey[] = [
-  "add-project",
   "search",
+  "add-project",
   "hosts",
+  "schedules",
+  "help",
   "settings",
 ];
 

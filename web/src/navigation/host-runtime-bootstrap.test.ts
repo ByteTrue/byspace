@@ -216,6 +216,7 @@ describe("resolveHostIndexRoute", () => {
       resolveHostIndexRoute({
         serverId: "server-saved",
         workspaceSelection: { serverId: "server-saved", workspaceId: "workspace-a" },
+        projectStatus: "available",
         workspaceSelectionStatus: "exists",
       }),
     ).toEqual("/h/server-saved/workspace/workspace-a");
@@ -226,39 +227,57 @@ describe("resolveHostIndexRoute", () => {
       resolveHostIndexRoute({
         serverId: "server-saved",
         workspaceSelection: { serverId: "server-saved", workspaceId: "workspace-a" },
+        projectStatus: "available",
         workspaceSelectionStatus: "unknown",
       }),
     ).toEqual("/h/server-saved/workspace/workspace-a");
   });
 
-  it("opens this host’s project selection when the remembered workspace is proven missing", () => {
+  it("opens this host’s composer when the remembered workspace is proven missing", () => {
     expect(
       resolveHostIndexRoute({
         serverId: "server-saved",
         workspaceSelection: { serverId: "server-saved", workspaceId: "workspace-a" },
+        projectStatus: "available",
         workspaceSelectionStatus: "missing",
       }),
-    ).toEqual("/open-project?serverId=server-saved");
+    ).toEqual("/new?serverId=server-saved");
   });
 
-  it("opens this host’s project selection when the remembered workspace belongs to another host", () => {
+  it("opens this host’s composer when the remembered workspace belongs to another host", () => {
     expect(
       resolveHostIndexRoute({
         serverId: "server-saved",
         workspaceSelection: { serverId: "server-other", workspaceId: "workspace-a" },
+        projectStatus: "available",
         workspaceSelectionStatus: "exists",
       }),
-    ).toEqual("/open-project?serverId=server-saved");
+    ).toEqual("/new?serverId=server-saved");
   });
 
-  it("opens this host’s project selection when no workspace is remembered", () => {
+  it("opens this host’s composer when no workspace is remembered", () => {
     expect(
       resolveHostIndexRoute({
         serverId: "server-saved",
         workspaceSelection: null,
+        projectStatus: "available",
         workspaceSelectionStatus: "unknown",
       }),
-    ).toEqual("/open-project?serverId=server-saved");
+    ).toEqual("/new?serverId=server-saved");
+  });
+  it.each([
+    ["loading", null],
+    ["empty", "/open-project?serverId=local"],
+    ["unavailable", "/open-project?serverId=local"],
+  ] as const)("keeps host affinity while projects are %s", (projectStatus, expected) => {
+    expect(
+      resolveHostIndexRoute({
+        serverId: "local",
+        workspaceSelection: null,
+        workspaceSelectionStatus: "unknown",
+        projectStatus,
+      }),
+    ).toBe(expected);
   });
 });
 

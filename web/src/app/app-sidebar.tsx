@@ -9,8 +9,8 @@ import { useSidebarViewStore } from "@/sidebar/view-store";
 import { SidebarContent } from "@/ui/sidebar";
 import { SidebarListSkeleton } from "@/sidebar/list-parts";
 import {
-  SidebarBrandHeader,
-  SidebarNavRows,
+  DesktopSidebarHeader,
+  DesktopSidebarFooter,
   CompactSidebarHeader,
   CompactSidebarFooter,
 } from "@/sidebar/nav-menu";
@@ -67,16 +67,7 @@ export function AppSidebar({
 
   return (
     <>
-      {isCompact ? (
-        <CompactSidebarHeader onClose={showMobileAgent} />
-      ) : (
-        <>
-          <SidebarBrandHeader onBeforeNavigate={closeOnNavigate} onImportSession={importSession} />
-          <div className="shrink-0 empty:hidden">
-            <SidebarNavRows onBeforeNavigate={closeOnNavigate} onImportSession={importSession} />
-          </div>
-        </>
-      )}
+      {isCompact ? <CompactSidebarHeader onClose={showMobileAgent} /> : <DesktopSidebarHeader />}
       {/* overflow-x hidden as the Expo app's list: it scrolls up and down only. */}
       <SidebarContent
         ref={listRef}
@@ -112,7 +103,9 @@ export function AppSidebar({
           onAddProject={addProject}
           onImportSession={importSession}
         />
-      ) : null}
+      ) : (
+        <DesktopSidebarFooter onAddProject={addProject} onImportSession={importSession} />
+      )}
       <SidebarSelectionHost workspaceEntriesByKey={workspaceEntriesByKey} />
       {/* As the Expo app's MobileSidebar, the phone panel has no callouts and no build label. */}
       {isCompact ? null : (

@@ -2,6 +2,7 @@ import type { ActiveWorkspaceSelection } from "@/stores/navigation-active-worksp
 import type { Href } from "@/platform/navigation";
 import {
   buildHostRootRoute,
+  buildNewWorkspaceRoute,
   buildHostWorkspaceRoute,
   buildOpenProjectRoute,
 } from "@/utils/host-routes";
@@ -102,14 +103,18 @@ export function resolveHostIndexRoute(input: {
   serverId: string;
   workspaceSelection: ActiveWorkspaceSelection | null;
   workspaceSelectionStatus: WorkspaceSelectionStatus;
-}): Href {
+  projectStatus: "available" | "empty" | "loading" | "unavailable";
+}): Href | null {
   if (
     input.workspaceSelection?.serverId === input.serverId &&
     shouldRestoreWorkspaceSelection(input)
   ) {
     return buildHostWorkspaceRoute(input.serverId, input.workspaceSelection.workspaceId);
   }
-  return buildOpenProjectRoute(input.serverId);
+  if (input.projectStatus === "loading") return null;
+  return input.projectStatus === "available"
+    ? buildNewWorkspaceRoute({ serverId: input.serverId })
+    : buildOpenProjectRoute(input.serverId);
 }
 
 function isIndexPathname(pathname: string) {

@@ -79,14 +79,19 @@ const contributions = [
 function listed(
   tab: CommandCenterTab,
   query: string,
-  options: { archivedMatchedByHost?: boolean; showBackground?: boolean } = {},
+  options: {
+    archivedOnly?: boolean;
+    archivedMatchedByHost?: boolean;
+    showBackground?: boolean;
+  } = {},
 ) {
   const sections = buildCommandCenterSections({
     tab,
     query,
     rankWorkspaces: createWorkspaceRanker(),
     workspaces,
-    archivedWorkspaces: query ? archived : [],
+    archivedOnly: options.archivedOnly,
+    archivedWorkspaces: query || options.archivedOnly ? archived : [],
     archivedMatchedByHost: options.archivedMatchedByHost ?? true,
     showBackground: options.showBackground ?? false,
     currentWorkspaceId: "workspace:server:current",
@@ -136,6 +141,15 @@ describe("command center tabs", () => {
     const workspaceRows = rows.filter((row) => row.startsWith("workspace:"));
     expect(workspaceRows.at(-1)).toBe("workspace:server:billing");
     expect(rows).not.toContain("# Recent workspaces");
+  });
+
+  it("Archive lists only archived matches even before typing", () => {
+    for (const query of ["", "billing"]) {
+      expect(listed("workspaces", query, { archivedOnly: true })).toEqual([
+        "# Workspaces",
+        "workspace:server:billing",
+      ]);
+    }
   });
 
   it("Workspaces lists every workspace, current included, most recent first", () => {

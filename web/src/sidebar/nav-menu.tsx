@@ -1,6 +1,9 @@
+import { useSettings } from "@/hooks/use-settings";
 import { useCallback, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { cn } from "cn";
-import { Ellipsis, Server, X } from "lucide-react";
+import { setCommandCenterFocusRestoreElement } from "@/command-center/command-center-focus-restore";
+import { useKeyboardShortcutsStore } from "@/keyboard/shortcuts-store";
+import { Archive, Ellipsis, Server, X } from "lucide-react";
 import { Button } from "@/ui/button";
 import { SidebarDisplayPreferencesMenu } from "@/sidebar/display-preferences-menu";
 import { useTranslation } from "react-i18next";
@@ -19,9 +22,6 @@ import { RecentProjectsMenu } from "@/sidebar/recent-projects-menu";
 import { SidebarIconButton } from "@/sidebar/sidebar-icon-button";
 import { useCompactCloseRequest } from "@/app/use-compact-close-request";
 import { SidebarHeaderToggle } from "@/app/sidebar-toggle";
-import { withTheme } from "@/app/theme-object";
-import { BySpaceLogo } from "@/app/byspace-logo";
-import { extraMutedIconColorMapping } from "@/widgets/icon-color";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -30,8 +30,6 @@ import {
 } from "@/ui/dropdown-menu";
 import { buildSettingsAddHostRoute } from "@/utils/host-routes";
 import { Shortcut } from "@/widgets/shortcut";
-
-const ThemedEllipsis = withTheme(Ellipsis);
 
 function sidebarHostOptionTestID(serverId: string): string {
   return `sidebar-host-row-${serverId}`;
@@ -122,10 +120,15 @@ function NavCompactIcon({
   entry: SidebarNavEntry;
   onBeforeNavigate?: () => void;
 }) {
-  const handleClick = useCallback(() => {
-    onBeforeNavigate?.();
-    entry.onSelect?.();
-  }, [entry, onBeforeNavigate]);
+  const handleClick = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      if (entry.id === "search" && !onBeforeNavigate)
+        setCommandCenterFocusRestoreElement(event.currentTarget);
+      onBeforeNavigate?.();
+      entry.onSelect?.();
+    },
+    [entry, onBeforeNavigate],
+  );
   if (entry.id === "hosts") {
     return <SidebarHostsIconButton label={entry.label} onBeforeNavigate={onBeforeNavigate} />;
   }
@@ -192,17 +195,17 @@ function MoreMenuRow({
 function SidebarNavMoreMenu({
   entries,
   onBeforeNavigate,
-  headerChrome = false,
+  desktop = false,
 }: {
   entries: SidebarNavEntry[];
   onBeforeNavigate?: () => void;
-  headerChrome?: boolean;
+  desktop?: boolean;
 }) {
   const { t } = useTranslation();
   const moreButtonRef = useRef<HTMLButtonElement | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const [hostsPickerOpen, setHostsPickerOpen] = useState(false);
-  useCompactCloseRequest(!headerChrome && moreOpen, () => setMoreOpen(false));
+  useCompactCloseRequest(!desktop && moreOpen, () => setMoreOpen(false));
   const hasHostsInMore = entries.some((entry) => entry.id === "hosts");
   const hasActiveOverflow = entries.some((entry) => entry.isActive);
 
@@ -210,12 +213,6 @@ function SidebarNavMoreMenu({
     setMoreOpen(false);
     setHostsPickerOpen(true);
   }, []);
-
-  const icon = headerChrome ? (
-    <ThemedEllipsis size={16} strokeWidth={1.5} themeProps={extraMutedIconColorMapping} />
-  ) : (
-    <Ellipsis />
-  );
 
   const dropdown = (
     <DropdownMenu open={moreOpen} onOpenChange={setMoreOpen}>
@@ -227,16 +224,16 @@ function SidebarNavMoreMenu({
           data-active={hasActiveOverflow || moreOpen ? "true" : undefined}
           className={cn(
             "shrink-0",
-            !headerChrome && "ml-auto",
+
             hasActiveOverflow && "bg-sidebar-accent text-sidebar-accent-foreground",
           )}
           data-testid="sidebar-nav-more"
         >
-          {icon}
+          <Ellipsis />
         </SidebarIconButton>
       </DropdownMenuTrigger>
       <DropdownMenuContent
-        side="bottom"
+        side="top"
         align="end"
         sideOffset={8}
         className="w-56"
@@ -334,9 +331,17 @@ export function CompactSidebarFooter({
 }) {
   const entries = useSidebarNavMenuEntries({ onAddProject, onImportSession });
   const header = useSidebarHeaderNavEntries();
+  const preferences = useSettings((settings) => settings.sidebarNavItems);
   const { primary, more } = useMemo(() => {
     const directEntries = entries
-      .filter((entry) => entry.compact && entry.id !== "hosts" && entry.id !== "add-project")
+      .filter(
+        (entry) =>
+          entry.compact &&
+          entry.id !== "hosts" &&
+          entry.id !== "add-project" &&
+          ((entry.id !== "help" && entry.id !== "schedules") ||
+            preferences.some((item) => item.key === entry.id && item.compact === true)),
+      )
       .slice(0, 3);
     const primaryIds = new Set(directEntries.map((entry) => entry.id));
     const overflowEntries = entries.filter(
@@ -345,7 +350,7 @@ export function CompactSidebarFooter({
     const history = header.find((entry) => entry.id === "history");
     if (history) overflowEntries.unshift(history);
     return { primary: directEntries, more: overflowEntries };
-  }, [entries, header]);
+  }, [entries, header, preferences]);
   const create = header.find((entry) => entry.id === "new-workspace");
   return (
     <div
@@ -367,72 +372,78 @@ export function CompactSidebarFooter({
   );
 }
 
-/**
- * The desktop sidebar's 36px top chrome bar: the collapse toggle sits on the left rail, the
- * BySpace mark and title stay centered across the full sidebar width, and overflow nav items open
- * from the right-rail ellipsis button.
- */
-export function SidebarBrandHeader({
-  onBeforeNavigate,
-  onImportSession,
-}: {
-  onBeforeNavigate?: () => void;
-  onImportSession?: () => void;
-}) {
-  const entries = useSidebarNavMenuEntries({ onImportSession });
-  const moreEntries = useMemo(() => entries.filter((entry) => !entry.compact), [entries]);
+export function DesktopSidebarHeader() {
+  const search = useSidebarNavMenuEntries().find((entry) => entry.id === "search" && entry.compact);
+  const create = useSidebarHeaderNavEntries().find((entry) => entry.id === "new-workspace");
   return (
     <div
-      className="relative flex h-9 shrink-0 items-center border-b border-sidebar-border px-1 select-none"
+      className="flex h-9 shrink-0 items-center px-2 text-muted-foreground"
       data-testid="sidebar-brand-bar"
     >
-      <div className="relative z-10 flex shrink-0 items-center">
-        <SidebarHeaderToggle />
+      <SidebarHeaderToggle />
+      <div className="ml-auto flex items-center">
+        {search ? <NavCompactIcon entry={search} /> : null}
+        {create ? <NavCompactIcon entry={create} /> : null}
       </div>
-      <div className="pointer-events-none absolute inset-0 flex items-center justify-center px-9">
-        <span className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-foreground">
-          <span className="flex shrink-0">
-            <BySpaceLogo size={16} />
-          </span>
-          <span className="truncate">BySpace</span>
-        </span>
-      </div>
-      {moreEntries.length > 0 ? (
-        <div className="relative z-10 ml-auto flex shrink-0 items-center">
-          <SidebarNavMoreMenu
-            entries={moreEntries}
-            onBeforeNavigate={onBeforeNavigate}
-            headerChrome
-          />
-        </div>
-      ) : null}
     </div>
   );
 }
 
-/**
- * The desktop icon toolbar below the brand bar, flush with the workspace tab rail (36px min height
- * and full-bleed hairline). Up to five icons sit on one row; extra icons wrap cleanly.
- */
-export function SidebarNavRows({
-  onBeforeNavigate,
+export function DesktopSidebarFooter({
+  onAddProject,
   onImportSession,
 }: {
-  onBeforeNavigate?: () => void;
-  onImportSession?: () => void;
+  onAddProject: () => void;
+  onImportSession: () => void;
 }) {
-  const entries = useSidebarNavMenuEntries({ onImportSession });
-  const compactEntries = useMemo(() => entries.filter((entry) => entry.compact), [entries]);
-  if (compactEntries.length === 0) return null;
+  const entries = useSidebarNavMenuEntries({ onAddProject, onImportSession });
+  const history = useSidebarHeaderNavEntries().find((entry) => entry.id === "history");
+  const direct = entries.filter((entry) => entry.compact && entry.id !== "search");
+  const { t } = useTranslation();
+  const setOpen = useKeyboardShortcutsStore((state) => state.setCommandCenterOpen);
+  const openArchive = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      setCommandCenterFocusRestoreElement(event.currentTarget);
+      setOpen(true, "archived");
+    },
+    [setOpen],
+  );
+  const more = useMemo(() => {
+    const items = entries.filter((entry) => !entry.compact);
+    if (history) items.unshift(history);
+    return items;
+  }, [entries, history]);
+  if (!history && !direct.length && !more.length) return null;
+  // Keep the fixed archive action before Help and Settings in the default layout.
+  const trailing = direct.findIndex((entry) => entry.id === "help" || entry.id === "settings");
+  const split = trailing < 0 ? direct.length : trailing;
+  const leading = direct.slice(0, split);
+  const trailingEntries = direct.slice(split);
+  const settings = trailingEntries.at(-1)?.id === "settings" ? trailingEntries.pop() : null;
   return (
     <div
-      className="flex min-h-9 shrink-0 flex-col justify-center border-b border-sidebar-border px-2 py-0.5"
+      className="flex shrink-0 flex-wrap items-center px-2 py-1 text-muted-foreground [&_button]:size-7"
       data-testid="sidebar-nav-rows"
     >
-      <div className="flex items-center justify-start gap-0" data-testid="sidebar-nav-compact-row">
-        {compactEntries.map((entry) => (
-          <NavCompactIcon key={entry.id} entry={entry} onBeforeNavigate={onBeforeNavigate} />
+      {leading.map((entry) => (
+        <NavCompactIcon key={entry.id} entry={entry} />
+      ))}
+      {history ? (
+        <SidebarIconButton
+          label={t("sidebar.sections.archive")}
+          tooltipSide="top"
+          data-testid="sidebar-archived"
+          onClick={openArchive}
+        >
+          <Archive />
+        </SidebarIconButton>
+      ) : null}
+      <div className="ml-auto flex flex-wrap items-center">
+        {trailingEntries.map((entry) => (
+          <NavCompactIcon key={entry.id} entry={entry} />
         ))}
+        {more.length ? <SidebarNavMoreMenu desktop entries={more} /> : null}
+        {settings ? <NavCompactIcon entry={settings} /> : null}
       </div>
     </div>
   );

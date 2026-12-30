@@ -1,7 +1,9 @@
 import { Button } from "@/ui/button";
-import { Field, FieldLabel } from "@/ui/field";
+import {
+  CompactWorkspaceValue,
+  COMPACT_WORKSPACE_FIELD,
+} from "@/new-workspace-launch/field-trigger";
 import { useIsCompactFormFactor } from "@/constants/layout";
-import { SELECT_FIELD_BUTTON_CLASS } from "@/widgets/select-field";
 import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronDown, MessageCircle, SquareTerminal } from "lucide-react";
@@ -41,32 +43,35 @@ export function LaunchControl({
   const selectChat = useCallback(() => onChange({ kind: "chat" }), [onChange]);
   const selectTerminal = useCallback(() => onChange({ kind: "terminal" }), [onChange]);
 
+  const value = (
+    <>
+      {isChat ? chatIcon : terminalIcon}
+      <span className="min-w-0 flex-1 truncate text-left">{triggerLabel}</span>
+    </>
+  );
+  const triggerContent = isCompact ? (
+    <CompactWorkspaceValue label={t("newWorkspace.launch.title")}>{value}</CompactWorkspaceValue>
+  ) : (
+    value
+  );
   return (
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <Tooltip open={tooltipOpen && !open} onOpenChange={setTooltipOpen}>
         <TooltipTrigger asChild>
-          <Field className={isCompact ? undefined : "w-auto"}>
-            {isCompact ? (
-              <FieldLabel htmlFor="new-workspace-launch">
-                {t("newWorkspace.launch.title")}
-              </FieldLabel>
-            ) : null}
-            <DropdownMenuTrigger asChild>
-              <Button
-                id="new-workspace-launch"
-                variant={isCompact ? "outline" : "ghost"}
-                size={isCompact ? "lg" : "sm"}
-                data-testid="new-workspace-launch-trigger"
-                disabled={disabled}
-                aria-label={t("newWorkspace.tooltips.launch")}
-                className={isCompact ? SELECT_FIELD_BUTTON_CLASS : badgeClassName}
-              >
-                {isChat ? chatIcon : terminalIcon}
-                <span className="min-w-0 flex-1 truncate text-left">{triggerLabel}</span>
-                <ChevronDown data-icon="inline-end" />
-              </Button>
-            </DropdownMenuTrigger>
-          </Field>
+          <DropdownMenuTrigger asChild>
+            <Button
+              id="new-workspace-launch"
+              variant="ghost"
+              size={isCompact ? "lg" : "sm"}
+              data-testid="new-workspace-launch-trigger"
+              disabled={disabled}
+              aria-label={t("newWorkspace.tooltips.launch")}
+              className={isCompact ? COMPACT_WORKSPACE_FIELD : badgeClassName}
+            >
+              {triggerContent}
+              <ChevronDown data-icon="inline-end" />
+            </Button>
+          </DropdownMenuTrigger>
         </TooltipTrigger>
         <TooltipContent side="top" align="center">
           {t("newWorkspace.tooltips.launch")}

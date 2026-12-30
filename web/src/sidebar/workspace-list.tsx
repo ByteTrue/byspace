@@ -1,3 +1,4 @@
+import { useProjectPickerHost } from "@/navigation/use-project-picker-host";
 import { useCallback, useMemo, useRef, type ReactNode } from "react";
 import { CircleAlert, CircleCheck, CircleDot, CircleX } from "lucide-react";
 import { useLocation } from "react-router";
@@ -396,10 +397,11 @@ export function SidebarWorkspaceList({
   );
   const { onProjectReorder, onPinnedReorder } = useSidebarOrdering();
   const selectionEnabled = parseHostWorkspaceRouteFromPathname(pathname) !== null;
+  const pickerHostId = useProjectPickerHost()?.serverId;
   const handleNewWorkspace = useCallback(() => {
     onWorkspacePress?.();
-    router.push(buildNewWorkspaceRoute());
-  }, [onWorkspacePress]);
+    router.push(buildNewWorkspaceRoute({ serverId: pickerHostId }));
+  }, [onWorkspacePress, pickerHostId]);
 
   const context = useMemo<ListContext>(
     () => ({
@@ -495,7 +497,7 @@ export function SidebarWorkspaceList({
         <ChiefSection workspaces={chiefEntries} context={context} />
         <PinnedSection workspaces={pinnedEntries} context={context} onReorder={onPinnedReorder} />
       </div>
-      <WorkspacesSectionHeader onBeforeNavigate={onWorkspacePress} />
+      <WorkspacesSectionHeader />
       {body}
     </>
   );

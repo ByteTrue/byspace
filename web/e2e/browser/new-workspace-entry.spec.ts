@@ -100,7 +100,7 @@ test.describe("New workspace entry points", () => {
     }
   });
 
-  test("the New Workspace screen hides the host selector when there is only one host", async ({
+  test("the New Workspace screen offers Add host even with a single host and a selected project", async ({
     page,
   }) => {
     const seeded: SeededWorkspace = await seedWorkspace({ repoPrefix: "entry-single-host-" });
@@ -125,7 +125,8 @@ test.describe("New workspace entry points", () => {
       await expect(page.getByTestId("new-workspace-project-picker-trigger")).toBeVisible({
         timeout: 30_000,
       });
-      await expect(page.getByTestId("host-picker-trigger")).toHaveCount(0);
+      await page.getByTestId("host-picker-trigger").click();
+      await expect(page.getByTestId("new-workspace-host-picker-add-host")).toBeVisible();
     } finally {
       await seeded.cleanup();
     }
@@ -257,9 +258,11 @@ test.describe("New workspace entry points", () => {
     const gitProject: SeededWorkspace = await seedWorkspace({ repoPrefix: "entry-iso-git-" });
     const nonGitDir = await createTempDirectory("entry-iso-nongit-");
     const nonGitConnection = await connectNewWorkspaceDaemonConnection();
+    let nonGitId: string | undefined;
 
     try {
       const nonGitProject = await addProjectViaDaemon(nonGitConnection, nonGitDir.path);
+      nonGitId = nonGitProject.projectId;
 
       await gotoAppShell(page);
       await waitForSidebarHydration(page);
@@ -297,6 +300,7 @@ test.describe("New workspace entry points", () => {
       });
     } finally {
       await gitProject.cleanup();
+      if (nonGitId) await nonGitConnection.workspaceGit.removeProject(nonGitId);
       await nonGitConnection.close();
       await nonGitDir.cleanup();
     }

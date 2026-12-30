@@ -39,8 +39,6 @@ test.describe("Sidebar items in Sidebar settings", () => {
     await gotoAppShell(page);
 
     await test.step("the sidebar starts in the default shape", async () => {
-      // New workspace and History sit on the Workspaces header; 4 compact icons sit in the top
-      // icon bar and the other 3 sit in the More (⋯) menu.
       await expectHeaderNavOrder(page, HEADER_NAV_KEYS);
       await expectSidebarOrder(page, DEFAULT_ICON_BAR_KEYS);
       await expect(page.getByTestId("sidebar-nav-more")).toBeVisible();
@@ -93,8 +91,8 @@ test.describe("Sidebar items in Sidebar settings", () => {
         "history",
         "search",
         "add-project",
-        "schedules",
         "hosts",
+        "schedules",
         "import-session",
         "help",
         "settings",
@@ -102,11 +100,11 @@ test.describe("Sidebar items in Sidebar settings", () => {
 
       await leaveSettings(page);
       await expectHeaderNavOrder(page, HEADER_NAV_KEYS);
-      // Schedules switched from More (⋯) to the icon bar (compact: true).
-      await expectSidebarOrder(page, ["search", "add-project", "schedules", "hosts", "settings"]);
+      // Schedules moved into More.
+      await expectSidebarOrder(page, ["search", "add-project", "hosts", "help", "settings"]);
     });
 
-    await test.step("turning History off removes it from the header", async () => {
+    await test.step("turning History off removes it from the footer", async () => {
       await openSidebarNavSettings(page);
       await setSidebarNavItemVisible(page, "history", false);
       await expectStoredSidebarNav(page, [
@@ -114,24 +112,24 @@ test.describe("Sidebar items in Sidebar settings", () => {
         { key: "history", visible: false },
         { key: "search", visible: true },
         { key: "add-project", visible: true },
-        { key: "schedules", visible: true, compact: true },
         { key: "hosts", visible: true },
+        { key: "schedules", visible: true, compact: false },
         { key: "import-session", visible: true },
         { key: "help", visible: true },
         { key: "settings", visible: true },
       ]);
 
       await leaveSettings(page);
-      await expect(page.getByTestId("sidebar-sessions")).toHaveCount(0);
+      await expect(page.getByTestId("sidebar-archived")).toHaveCount(0);
       await expectHeaderNavOrder(page, ["new-workspace"]);
-      await expectSidebarOrder(page, ["search", "add-project", "schedules", "hosts", "settings"]);
+      await expectSidebarOrder(page, ["search", "add-project", "hosts", "help", "settings"]);
     });
 
     await test.step("the sidebar keeps that shape across a reload", async () => {
       await page.reload();
-      await expect(page.getByTestId("sidebar-sessions")).toHaveCount(0);
+      await expect(page.getByTestId("sidebar-archived")).toHaveCount(0);
       await expectHeaderNavOrder(page, ["new-workspace"]);
-      await expectSidebarOrder(page, ["search", "add-project", "schedules", "hosts", "settings"]);
+      await expectSidebarOrder(page, ["search", "add-project", "hosts", "help", "settings"]);
     });
   });
 

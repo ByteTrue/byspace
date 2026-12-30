@@ -71,7 +71,7 @@ export const SIDEBAR_NAV_TEST_IDS: Record<BuiltinSidebarNavId, string> = {
 export type MenuSidebarNavId = Exclude<BuiltinSidebarNavId, "new-workspace" | "history">;
 
 /**
- * The entries the top sidebar region holds: the stored order, minus the Workspaces header buttons.
+ * Configurable menu entries in stored order, excluding the fixed actions.
  */
 export function useSidebarNavMenuEntries(options?: {
   onImportSession?: () => void;
@@ -217,13 +217,6 @@ export function useSidebarNavMenuEntries(options?: {
   );
 }
 
-/**
- * The Workspaces header's two icon buttons, in a fixed order rather than the stored one.
- *
- * The header is a row of controls over one list, so the two entries appear where the layout puts
- * them; a user-set order between two icons nobody sees side by side would be an order nobody
- * could observe. Visibility still applies — see the Appearance section.
- */
 export function useSidebarHeaderNavEntries(): SidebarNavEntry[] {
   const { items } = useSidebarNavItems();
   const { t } = useTranslation();

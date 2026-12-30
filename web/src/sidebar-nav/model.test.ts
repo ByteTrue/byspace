@@ -22,8 +22,8 @@ describe("resolveSidebarNavItems", () => {
       "history",
       "add-project",
       "search",
-      "schedules",
       "hosts",
+      "schedules",
       "import-session",
       "help",
       "settings",
@@ -32,9 +32,9 @@ describe("resolveSidebarNavItems", () => {
     expect(items.find((item) => item.key === "search")?.compact).toBe(true);
     expect(items.find((item) => item.key === "hosts")?.compact).toBe(true);
     expect(items.find((item) => item.key === "settings")?.compact).toBe(true);
-    expect(items.find((item) => item.key === "schedules")?.compact).toBe(false);
+    expect(items.find((item) => item.key === "schedules")?.compact).toBe(true);
     expect(items.find((item) => item.key === "import-session")?.compact).toBe(false);
-    expect(items.find((item) => item.key === "help")?.compact).toBe(false);
+    expect(items.find((item) => item.key === "help")?.compact).toBe(true);
   });
 
   it("keeps the stored order and appends newly available items as visible", () => {
@@ -118,7 +118,7 @@ describe("setSidebarNavItemCompact", () => {
 describe("moveSidebarNavItem", () => {
   it("moves a menu item up within the menu", () => {
     const all = resolveSidebarNavItems({ preferences: [] });
-    // Schedules starts below Search; moving it up swaps the two.
+    // Schedules starts below Hosts; moving it up swaps the two.
     const preferences = moveSidebarNavItem({
       items: all,
       key: "schedules",
@@ -126,7 +126,7 @@ describe("moveSidebarNavItem", () => {
       previous: [],
     });
     const keys = preferences.map((preference) => preference.key);
-    expect(keys.indexOf("schedules")).toBeLessThan(keys.indexOf("search"));
+    expect(keys.indexOf("schedules")).toBeLessThan(keys.indexOf("hosts"));
   });
 
   it("steps over the fixed items rather than past them", () => {

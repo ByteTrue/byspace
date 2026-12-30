@@ -35,10 +35,13 @@ layout (`HostLayout` in `web/src/app/routes.tsx`) redirects an unknown host and 
 and that decision has to come before any leaf mounts.
 
 The host index restores the last remembered workspace for that host once the remembered selection
-has hydrated and the workspace is not known to be missing. With nothing to restore it goes to
-`/open-project?serverId=…`. The picker replaces this URL when the user switches Hosts. Its sidebar creation actions use the same saved Host. Restore follows the last workspace the user navigated to, not connection status:
-do not send the user to another online host because the remembered one is still connecting or
-offline. The workspace screen owns that offline and loading state.
+has hydrated and the workspace is not known to be missing. With nothing to restore,
+wait for that Host’s directory. A Host with Projects opens the composer at
+`/new?serverId=…`. An empty Host keeps onboarding at `/open-project?serverId=…`. If the
+directory stays unavailable, offer that same picker so the user can switch Hosts or reach Settings.
+The explicit picker still offers recent folders and replaces its URL when the user switches Hosts.
+
+Restore the last workspace the user visited even when its Host is connecting or offline. The workspace screen owns that offline and loading state.
 
 ## Going to a workspace
 
@@ -82,7 +85,7 @@ The policy tests keep the boundary split:
 
 - root startup with a saved workspace returns `/h/[serverId]`;
 - the host index with the same saved workspace returns `/h/[serverId]/workspace/[workspaceId]`;
-- the host index with nothing to restore returns the Project picker scoped to that Host.
+- without a restore target, the composer or onboarding stays scoped to the chosen Host.
 
 ## Checklist
 

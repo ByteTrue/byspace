@@ -473,27 +473,54 @@ test.describe("Half-screen desktop layout", () => {
     await expect(page.getByTestId("agent-list-backdrop")).not.toBeVisible();
   });
 
-  test("reaches History from the Workspaces header in one click", async ({ page }) => {
+  test("reaches History through footer overflow", async ({ page }) => {
     await gotoAppShell(page);
     await expect(pinnedSidebar(page)).toBeVisible();
 
+    await page.getByTestId("sidebar-nav-more").click();
     await page.getByTestId("sidebar-sessions").click();
     await expect(page).toHaveURL(/\/sessions(?:$|\?)/, { timeout: 30_000 });
   });
 
-  test("lists top toolbar icons and More menu above the workspace list", async ({ page }) => {
+  test("keeps creation above and navigation below a short workspace list", async ({ page }) => {
     await gotoAppShell(page);
     await expect(pinnedSidebar(page)).toBeVisible();
+    await page.setViewportSize({ width: 1000, height: 360 });
     const list = page.getByTestId("sidebar-workspace-list-scroll");
-    const listTop = (await list.boundingBox())?.y ?? 0;
-    for (const testID of ["sidebar-add-project", "sidebar-search", "sidebar-nav-more"]) {
+    await expect(list).toBeInViewport();
+    const box = (await list.boundingBox())!;
+    for (const testID of ["sidebar-search", "sidebar-global-new-workspace"]) {
       const row = topLevelNavItem(page, testID);
-      await expect(row).toBeVisible();
-      // Outside the scroller, so scrolling the workspaces never moves them.
-      expect(await list.locator(`[data-testid="${testID}"]`).count()).toBe(0);
-      expect((await row.boundingBox())!.y).toBeLessThan(listTop);
+      await expect(row).toBeInViewport();
+      expect((await row.boundingBox())!.y).toBeLessThan(box.y);
     }
-    await topLevelNavItem(page, "sidebar-nav-more").click();
+    for (const testID of [
+      "sidebar-add-project",
+      "sidebar-hosts-trigger",
+      "sidebar-archived",
+      "sidebar-schedules",
+      "sidebar-help",
+      "sidebar-nav-more",
+      "sidebar-settings",
+    ]) {
+      const row = topLevelNavItem(page, testID);
+      await expect(row).toBeInViewport();
+      expect((await row.boundingBox())!.y).toBeGreaterThanOrEqual(box.y + box.height);
+    }
+    for (const id of ["sidebar-search", "sidebar-archived"]) {
+      const action = topLevelNavItem(page, id);
+      await action.click();
+      await expect(page.getByTestId("command-center-input")).toBeFocused();
+      await expect(page.getByTestId("command-center-archived-scope")).toHaveCount(
+        id === "sidebar-archived" ? 1 : 0,
+      );
+      await page.keyboard.press("Escape");
+      await expect(action).toBeFocused();
+    }
+    const more = topLevelNavItem(page, "sidebar-nav-more");
+    await more.click();
+    await page.keyboard.press("Escape");
+    await expect(more).toBeFocused();
     await topLevelNavItem(page, "sidebar-schedules").click();
     await expect(page).toHaveURL(/\/schedules(?:$|\?)/, { timeout: 30_000 });
   });

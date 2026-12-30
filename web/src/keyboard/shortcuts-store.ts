@@ -4,7 +4,7 @@ import type { SidebarShortcutWorkspaceTarget } from "@/sidebar/shortcuts";
 
 const SHORTCUT_BADGE_DELAY_MS = 150;
 
-export type CommandCenterScope = "files" | null;
+export type CommandCenterScope = "files" | "archived" | null;
 
 interface KeyboardShortcutsState {
   commandCenterOpen: boolean;
