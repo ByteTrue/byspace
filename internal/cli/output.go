@@ -18,6 +18,8 @@ const usage = `BySpace
   byspace daemon config set <path> <value> [--string]
   byspace daemon config unset <path>
   byspace daemon set-password [--stdin | --remove]
+  byspace workspace ls                      List active workspaces
+  byspace project ls                        List registered projects
   byspace access status | ls                 Show access, accounts and devices
   byspace access invite --add-device owner   Authorize your first browser or device
   byspace access invite --account <name> [--role collaborator|owner] [--expires 24h]

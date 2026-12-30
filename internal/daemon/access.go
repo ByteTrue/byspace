@@ -3,12 +3,11 @@ package daemon
 import (
 	"crypto/rand"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -106,6 +105,7 @@ type accessData struct {
 // worker, access changes and observations are serialized; never publish a
 // change, including consuming an invite, before its durable replacement.
 type access struct {
+	db                  *sql.DB
 	relay               relayControl
 	clientSettings      result
 	password            string
@@ -117,52 +117,6 @@ type access struct {
 	data                accessData
 	serverID, publicKey string
 	peers               map[*peer]bool
-}
-
-func openAccess(home string) (*access, error) {
-	a := &access{home: home}
-	name := filepath.Join(home, "access.json")
-	info, err := os.Lstat(name)
-	if errors.Is(err, os.ErrNotExist) {
-		initial := accessData{Version: 1, Accounts: []account{{ID: "owner", Label: "Owner", Permissions: Preset("owner"), CreatedAt: time.Now().UTC()}}}
-		return a, a.save(initial)
-	}
-	if err != nil || !info.Mode().IsRegular() {
-		return nil, errors.New("invalid access file")
-	}
-	b, err := os.ReadFile(name)
-	if err != nil {
-		return nil, err
-	}
-	if json.Unmarshal(b, &a.data) != nil || a.data.Version != 1 || len(a.data.Accounts) == 0 || a.data.Accounts[0].ID != "owner" {
-		return nil, errors.New("invalid access data; refusing to reset authorizations")
-	}
-	return a, nil
-}
-
-func (a *access) save(next accessData) error {
-	f, err := os.CreateTemp(a.home, ".access-")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	err = json.NewEncoder(f).Encode(next)
-	if err == nil {
-		err = f.Sync()
-	}
-	closeErr := f.Close()
-	if err != nil {
-		return err
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	if err = os.Rename(f.Name(), filepath.Join(a.home, "access.json")); err != nil {
-		return err
-	}
-	a.data = next
-	a.revision++
-	return nil
 }
 
 func (d accessData) account(id string) *account {
@@ -239,6 +193,8 @@ func (a *access) owner(r AccessRequest) result {
 	var err error
 	if r.Type == "local.password" {
 		data, err = a.persistPassword(r.LocalHash, nil)
+	} else if r.Type == "project.list.request" || r.Type == "fetch_workspaces_request" {
+		data, err = a.directory(nil, directoryRequest{Type: r.Type})
 	} else {
 		data, err = a.command(a.data.Accounts[0], r)
 	}
