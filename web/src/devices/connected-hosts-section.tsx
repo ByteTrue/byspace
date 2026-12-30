@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useContext, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import {
@@ -10,8 +10,7 @@ import {
 import type { HostDirectory, HostSummary, DaemonSessionSummary } from "@/protocol/messages";
 import type { DaemonPermission } from "@/protocol/daemon-permissions";
 import { useHostRuntimeConnection, useHostRuntimeSnapshot } from "@/runtime/host-runtime";
-import { useSessionStore } from "@/stores/session-store";
-import { useConnectedClientsState } from "./connected-clients-section";
+import { ConnectedClientsContext } from "./connected-clients-section";
 import {
   formatDurationLabel,
   formatSessionTitle,
@@ -158,9 +157,8 @@ export function ConnectedHostsSection({ serverId }: { serverId: string }) {
   const { t } = useTranslation();
   const connection = useHostRuntimeConnection(serverId)?.host ?? null;
   const snapshot = useHostRuntimeSnapshot(serverId);
-  const serverInfo = useSessionStore((state) => state.sessions[serverId]?.serverInfo ?? null);
   const isOnline = snapshot?.connectionStatus === "online";
-  const clientsState = useConnectedClientsState(serverId, serverInfo, isOnline);
+  const clientsState = useContext(ConnectedClientsContext);
   const [directory, setDirectory] = useState<HostDirectory | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 

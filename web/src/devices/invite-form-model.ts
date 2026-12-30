@@ -1,4 +1,4 @@
-import type { AccessAccountsPayload, DaemonConnection } from "@/daemon/daemon-connection";
+import type { AccessAccountEntry, DaemonConnection } from "@/daemon/daemon-connection";
 import type {
   AccessInvitationSummary,
   AccessInvitationCreateRequest,
@@ -79,7 +79,10 @@ export interface InviteFormDeps {
   now?(): number;
 }
 
-export type InviteSubmitError = { kind: "failed"; message: string } | { kind: "noLink" };
+export type InviteSubmitError =
+  | { kind: "failed"; message: string }
+  | { kind: "noLink" }
+  | { kind: "interrupted" };
 
 interface InviteFormFields {
   loading: boolean;
@@ -99,7 +102,10 @@ interface InviteFormFields {
   canSubmit: boolean;
 }
 
-type InviteDirectory = Pick<AccessAccountsPayload, "accounts" | "invitations">;
+interface InviteDirectory {
+  accounts: readonly AccessAccountEntry[];
+  invitations?: readonly AccessInvitationSummary[];
+}
 interface InvitationChange {
   invite: AccessInvitationSummary;
   before: InviteDirectory;
@@ -117,7 +123,7 @@ function canStillGrant(invite: AccessInvitationSummary, directory: InviteDirecto
   return grants.every((grant) => permissions.includes(grant));
 }
 
-type Outcome = "checking" | "pending" | "joined" | "inactive" | "expired";
+type Outcome = "unavailable" | "checking" | "pending" | "joined" | "inactive" | "expired";
 
 function isWaiting(outcome: Outcome) {
   return outcome === "pending" || outcome === "checking";
@@ -223,6 +229,7 @@ type Phase =
       step: "share";
       submitted: Submitted;
       link: ShareableLink;
+      route: string;
       expiresAtMs: number;
       invitation: AccessInvitationSummary;
       pending: InviteDirectory | null;
@@ -507,11 +514,12 @@ export function openInviteForm(seed: InviteFormSeed, deps: InviteFormDeps): Invi
     const { phase } = current;
     if (phase.step !== "share") return { ...fields, step: phase.step };
     const timeLeftMs = phase.expiresAtMs - now();
-    const showLink = phase.outcome === "pending" && timeLeftMs > 0;
+    const outcome = phase.outcome === "pending" && !current.endpoints ? "checking" : phase.outcome;
+    const showLink = outcome === "pending" && timeLeftMs > 0;
     return {
       ...fields,
       step: "share",
-      outcome: phase.outcome,
+      outcome,
       deviceLabel: phase.deviceLabel,
       link: showLink ? phase.link.url : "",
       linkKind: phase.link.kind,
@@ -542,6 +550,15 @@ export function openInviteForm(seed: InviteFormSeed, deps: InviteFormDeps): Invi
           link: { ...phase.link, url: "" },
         },
       };
+    } else if (
+      phase.step === "share" &&
+      phase.outcome === "pending" &&
+      inputs.endpoints &&
+      linkForChoice("probe", inputs.endpoints, phase.submitted.connection)?.url !== phase.route
+    ) {
+      // A pending invitation says nothing about whether its original address
+      // still works. Compare the route without retaining another copy of the token.
+      inputs = { ...inputs, phase: retire({ phase, outcome: "unavailable", deviceLabel: null }) };
     }
     state = derive(inputs);
     rememberShownConnection();
@@ -604,7 +621,10 @@ export function openInviteForm(seed: InviteFormSeed, deps: InviteFormDeps): Invi
       const link = inputs.endpoints
         ? linkForChoice(created.token, inputs.endpoints, connection)
         : undefined;
-      if (link === undefined) {
+      const route = inputs.endpoints
+        ? linkForChoice("probe", inputs.endpoints, connection)?.url
+        : undefined;
+      if (link === undefined || route === undefined) {
         publish({ phase: { step: "form" }, submitError: { kind: "noLink" } });
         return;
       }
@@ -614,6 +634,7 @@ export function openInviteForm(seed: InviteFormSeed, deps: InviteFormDeps): Invi
         step: "share",
         submitted,
         link,
+        route,
         invitation: created.invitation,
         pending: null,
         outcome: "checking",
@@ -644,7 +665,12 @@ export function openInviteForm(seed: InviteFormSeed, deps: InviteFormDeps): Invi
   }
 
   function reconcile(phase: Sharing, directory: InviteDirectory | null): Sharing {
-    if (phase.outcome === "joined" || phase.outcome === "inactive") return phase;
+    if (
+      phase.outcome === "joined" ||
+      phase.outcome === "inactive" ||
+      phase.outcome === "unavailable"
+    )
+      return phase;
     const expired = phase.outcome === "expired" || now() >= phase.expiresAtMs;
     if (!directory) {
       if (expired) return phase;
@@ -706,8 +732,17 @@ export function openInviteForm(seed: InviteFormSeed, deps: InviteFormDeps): Invi
         return;
       }
       const phase = inputs.phase;
+      if (!directory && phase.step === "creating") {
+        // The host may have committed it. Ignore a late reply and require a deliberate retry.
+        publish({ phase: { step: "form" }, endpoints: null, submitError: { kind: "interrupted" } });
+        return;
+      }
       if (phase.step === "creating") phase.early.push(directory);
-      if (phase.step === "share") publish({ phase: reconcile(phase, directory) });
+      if (phase.step === "share")
+        publish({
+          phase: reconcile(phase, directory),
+          endpoints: directory ? inputs.endpoints : null,
+        });
     },
     applyCurrentAccount(currentAccountId) {
       if (inputs.currentAccountId === currentAccountId) return;

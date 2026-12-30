@@ -294,7 +294,20 @@ interface SendingSectionProps {
 
 function SendingSection({ settings, handleSendBehaviorChange }: SendingSectionProps) {
   const { t } = useTranslation();
+  const sendTrigger = useRef<HTMLButtonElement>(null);
   const sendBehaviorOptions = useMemo(() => getSendBehaviorOptions(t), [t]);
+  const shortcut = useRef<HTMLParagraphElement>(null);
+  const [menuPadding, setMenuPadding] = useState({ top: 0, bottom: 8 });
+  const handleSendMenuOpenChange = useCallback((open: boolean) => {
+    const trigger = sendTrigger.current;
+    if (!open || !trigger) return;
+    // Reserve the shortcut above the trigger. Radix measures the actual menu
+    // and scrolls its viewport when the remaining space is too short.
+    if (trigger.getBoundingClientRect().bottom > window.innerHeight / 2) {
+      shortcut.current?.scrollIntoView({ block: "start" });
+    }
+    setMenuPadding({ top: trigger.getBoundingClientRect().top, bottom: 8 });
+  }, []);
   const handleSendBehaviorValue = useCallback(
     (value: string) => {
       const option = sendBehaviorOptions.find((candidate) => candidate.value === value);
@@ -310,18 +323,25 @@ function SendingSection({ settings, handleSendBehaviorChange }: SendingSectionPr
   return (
     <SettingsSection title={t("settings.general.sending")}>
       <ItemGroup>
-        <Item variant="outline">
-          <ItemContent>
+        <Item variant="outline" className="items-end">
+          <ItemContent className="basis-lg">
             <ItemTitle>{t("settings.general.defaultSend.label")}</ItemTitle>
-            <ItemDescription>{t(sendBehaviorDescriptionKey)}</ItemDescription>
+            <ItemDescription ref={shortcut} className="line-clamp-none">
+              {t(sendBehaviorDescriptionKey)}
+            </ItemDescription>
           </ItemContent>
-          <Select value={settings.sendBehavior} onValueChange={handleSendBehaviorValue}>
+          <Select
+            value={settings.sendBehavior}
+            onValueChange={handleSendBehaviorValue}
+            onOpenChange={handleSendMenuOpenChange}
+          >
             <SelectTrigger
+              ref={sendTrigger}
               aria-label={`${t("settings.general.defaultSend.label")}: ${selectedSendBehaviorLabel}`}
             >
               <SelectValue />
             </SelectTrigger>
-            <SelectContent align="end">
+            <SelectContent position="popper" align="start" collisionPadding={menuPadding}>
               {sendBehaviorOptions.map((option) => (
                 <SelectItem key={option.value} value={option.value}>
                   {option.label}
@@ -993,7 +1013,10 @@ function renderDetailPane(view: SettingsView, content: ReactNode) {
     isWideDetail ? "max-w-[1040px]" : "max-w-[720px]",
   );
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto pb-[env(safe-area-inset-bottom)]">
+    <div
+      key={view.kind === "host" && view.section === "devices" ? view.serverId : undefined}
+      className="min-h-0 flex-1 overflow-y-auto pb-[env(safe-area-inset-bottom)]"
+    >
       <div className={detailContainerClass}>{content}</div>
     </div>
   );

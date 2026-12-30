@@ -1,4 +1,7 @@
+import { DevicesSheetBack } from "./devices-sheet-back";
 import {
+  createContext,
+  useContext,
   useCallback,
   useEffect,
   useMemo,
@@ -17,6 +20,7 @@ import { Badge } from "@/ui/badge";
 import { Button } from "@/ui/button";
 import { Input } from "@/ui/input";
 import {
+  SettingsAddRow,
   SettingsCard,
   SettingsCollapsibleRow,
   SettingsDetailRow,
@@ -26,10 +30,9 @@ import {
 } from "@/components/settings";
 import { useToast } from "@/contexts/toast-context";
 import type { AccessAccountEntry, DaemonConnection } from "@/daemon/daemon-connection";
-import type { DaemonPermission } from "@/protocol/daemon-permissions";
+import { DAEMON_PERMISSIONS, type DaemonPermission } from "@/protocol/daemon-permissions";
 import type { DaemonSessionSummary } from "@/protocol/messages";
-import { useHostRuntimeConnection } from "@/runtime/host-runtime";
-import { getErrorMessage } from "@/protocol/error-utils";
+import { useHostRuntimeConnection, useHostRuntimeSnapshot } from "@/runtime/host-runtime";
 import {
   buildDevicesScreenModel,
   canManageAccess,
@@ -40,7 +43,6 @@ import {
   type DevicePresence,
   type DeviceView,
   type InvitationView,
-  type LiveClients,
 } from "./access-model";
 import {
   CHANGE_PASSWORD,
@@ -55,14 +57,20 @@ import {
   formatTransportLabel,
 } from "./device-display";
 import { openEditProfileForm, type ProfileFormError } from "./edit-profile-form";
+import { usePairDeviceAction } from "./pair-device-header-action";
 import { PairOrInviteModal } from "./pair-or-invite-modal";
 import { RelayLatchWarning } from "./relay-latch-warning";
 import { useAccessActions, type AccessActions } from "./use-access-actions";
 import { useDaemonAccess, type DaemonAccess, type AccessLoadState } from "./use-daemon-access";
-import { ConnectedClientsSection } from "./connected-clients-section";
+import {
+  ConnectedClientsSection,
+  ConnectedClientsContext,
+  useConnectedClientsState,
+} from "./connected-clients-section";
 import type { InviteTargetAccount } from "./invite-form-model";
 
 export type AccessServerInfo = DaemonPasswordServerInfo & {
+  currentAccount?: { id: string };
   permissions?: readonly DaemonPermission[];
 };
 
@@ -152,66 +160,6 @@ function AccountAvatar({
       {account.label.trim().slice(0, 1).toUpperCase() || "?"}
     </span>
   );
-}
-
-function useAccessLiveClients(
-  connection: DaemonConnection | null,
-  serverInfo: AccessServerInfo | null,
-  isOnline: boolean,
-): LiveClients {
-  const canView =
-    serverInfo?.permissions === undefined || serverInfo.permissions.includes("access.manage");
-  const enabled = isOnline && serverInfo !== null && canView;
-  const [remote, setRemote] = useState<LiveClients>({ status: "loading" });
-
-  useEffect(() => {
-    if (!enabled || !connection) {
-      setRemote({ status: "loading" });
-      return undefined;
-    }
-    let active = true;
-    let subscriptionId: string | null = null;
-    let changedSeen = false;
-    const unsubscribe =
-      typeof connection.on === "function"
-        ? connection.on("daemon.clients.changed", (message) => {
-            if (!active) return;
-            if (subscriptionId !== null && message.payload.subscriptionId !== subscriptionId) {
-              return;
-            }
-            if (!Array.isArray(message.payload.sessions)) return;
-            changedSeen = true;
-            setRemote({ status: "ready", sessions: message.payload.sessions });
-          })
-        : () => undefined;
-    const load = async () => {
-      try {
-        const payload = await connection.listConnectedClients({ observe: true });
-        if (!active || !payload) return;
-        subscriptionId = payload.subscriptionId ?? null;
-        if (!changedSeen && Array.isArray(payload.sessions)) {
-          setRemote({ status: "ready", sessions: payload.sessions });
-        }
-      } catch (error: unknown) {
-        if (active) setRemote({ status: "error", message: getErrorMessage(error) });
-      }
-    };
-    void load();
-    return () => {
-      active = false;
-      if (typeof unsubscribe === "function") unsubscribe();
-      if (typeof connection.listConnectedClients === "function") {
-        void Promise.resolve()
-          .then(() => connection.listConnectedClients({ observe: false }))
-          .catch(() => undefined);
-      }
-    };
-  }, [connection, enabled]);
-
-  if (serverInfo === null) return { status: "loading" };
-  if (!canView) return { status: "unavailable", reason: "forbidden" };
-  if (!isOnline) return { status: "loading" };
-  return remote;
 }
 
 function dotClass(presence: DevicePresence): string {
@@ -336,6 +284,8 @@ function InvitationRow({
   );
 }
 
+const InvitationTarget = createContext<string | undefined>(undefined);
+
 function AccountRow({
   connection,
   account,
@@ -378,6 +328,7 @@ function AccountRow({
       )),
     [account.devices, nowMs, onRevokeDevice],
   );
+  const invitationTarget = useContext(InvitationTarget);
   const showAddDevice = onAddDevice !== undefined && account.canAddDevice;
   const showRevokeAccount = account.canRevokeAccount;
   return (
@@ -386,7 +337,7 @@ function AccountRow({
       labelAccessory={roleBadge}
       leading={avatar}
       summary={accountSummary(account, t)}
-      defaultExpanded={own}
+      defaultExpanded={own || (showAddDevice && invitationTarget === account.id)}
       testID={`devices-account-${account.id}`}
     >
       {deviceRows}
@@ -408,6 +359,7 @@ function AccountRow({
           <Button
             variant="outline"
             size="sm"
+            id={`devices-add-device-${account.id}`}
             data-testid={`devices-add-device-${account.id}`}
             onClick={handleAddDevice}
           >
@@ -437,6 +389,7 @@ function AccountRow({
 
 function YourAccountSection({
   connection,
+  pairingRow,
   account,
   nowMs,
   onEditProfile,
@@ -444,6 +397,7 @@ function YourAccountSection({
   onRevokeAccount,
 }: {
   connection: DaemonConnection;
+  pairingRow?: ReactNode;
   account: AccountView;
   nowMs: number;
   onEditProfile: () => void;
@@ -463,6 +417,7 @@ function YourAccountSection({
           onRevokeDevice={onRevokeDevice}
           onRevokeAccount={onRevokeAccount}
         />
+        {pairingRow}
       </SettingsCard>
     </SettingsSection>
   );
@@ -470,6 +425,7 @@ function YourAccountSection({
 
 function SharedAccessSection({
   connection,
+  onInvite,
   accounts,
   invitations,
   nowMs,
@@ -479,6 +435,7 @@ function SharedAccessSection({
   onRevokeInvitation,
 }: {
   connection: DaemonConnection;
+  onInvite: () => void;
   accounts: readonly AccountView[];
   invitations: readonly InvitationView[];
   nowMs: number;
@@ -488,7 +445,7 @@ function SharedAccessSection({
   onRevokeInvitation: (invitation: InvitationView, name: string) => void;
 }) {
   const { t } = useTranslation();
-  if (accounts.length === 0 && invitations.length === 0) return null;
+
   return (
     <SettingsSection title={t("devices.access.sharedTitle")}>
       <SettingsCard testID="devices-shared-access-card">
@@ -511,6 +468,16 @@ function SharedAccessSection({
             onRevoke={onRevokeInvitation}
           />
         ))}
+        <Button
+          variant="ghost"
+          id="devices-pair-or-invite"
+          data-testid="devices-pair-button"
+          className="h-auto w-full justify-start px-4 py-3 font-normal"
+          onClick={onInvite}
+        >
+          <Plus data-icon="inline-start" />
+          {t("devices.invite.title")}
+        </Button>
       </SettingsCard>
     </SettingsSection>
   );
@@ -727,6 +694,7 @@ function AccessImpactSheetOpen({
       testID={`${copy.testID}-sheet`}
       desktopMaxWidth={440}
     >
+      <DevicesSheetBack onClose={handleClose} />
       <span className="text-sm text-muted-foreground">{t(copy.intro)}</span>
       {warning}
       {clientsContent}
@@ -976,7 +944,15 @@ function EditProfileSheet({
   );
 }
 
-function AccessLoadRow({ state }: { state: AccessLoadState }) {
+function AccessLoadRow({
+  state,
+  reload,
+  offline,
+}: {
+  state: AccessLoadState;
+  reload: () => void;
+  offline: boolean;
+}) {
   const { t } = useTranslation();
   return (
     <SettingsSection title={t("devices.access.title")}>
@@ -985,10 +961,15 @@ function AccessLoadRow({ state }: { state: AccessLoadState }) {
           <SettingsRow
             label={t("devices.access.loadError")}
             error={state.message}
+            onPress={reload}
+            hint={t("common.actions.retry")}
             testID="devices-access-error"
           />
         ) : (
-          <SettingsRow label={t("devices.access.loading")} testID="devices-access-loading" />
+          <SettingsRow
+            label={offline ? t("workspace.terminal.hostDisconnected") : t("devices.access.loading")}
+            testID="devices-access-loading"
+          />
         )}
       </SettingsCard>
     </SettingsSection>
@@ -1088,6 +1069,7 @@ function passwordOperationFor(
 }
 
 function OwnerAccessView({
+  pairingRow,
   serverId,
   serverInfo,
   connection,
@@ -1101,8 +1083,7 @@ function OwnerAccessView({
   onRevokeAccount,
   onRevokeInvitation,
   onAddDevice,
-  onCloseInvite,
-  inviteTarget,
+  onInvite,
   sheet,
   onToggle,
   onOpenRelay,
@@ -1113,6 +1094,7 @@ function OwnerAccessView({
   relayWarning,
   onClosePasswordSheet,
 }: {
+  pairingRow: ReactNode;
   serverId: string;
   serverInfo: AccessServerInfo | null;
   connection: DaemonConnection;
@@ -1126,8 +1108,7 @@ function OwnerAccessView({
   onRevokeAccount: (account: AccountView) => void;
   onRevokeInvitation: (invitation: InvitationView, name: string) => void;
   onAddDevice: (account: AccountView) => void;
-  onCloseInvite: () => void;
-  inviteTarget: InviteTargetAccount | null;
+  onInvite: () => void;
   sheet: keyof typeof IMPACT_CHANGES | null;
   onToggle: (next: boolean) => void;
   onOpenRelay: () => void;
@@ -1165,6 +1146,7 @@ function OwnerAccessView({
 
       {model.yourAccount ? (
         <YourAccountSection
+          pairingRow={pairingRow}
           connection={connection}
           account={model.yourAccount}
           nowMs={nowMs}
@@ -1175,6 +1157,7 @@ function OwnerAccessView({
       ) : null}
 
       <SharedAccessSection
+        onInvite={onInvite}
         connection={connection}
         accounts={model.sharedAccounts}
         invitations={model.pendingInvitations}
@@ -1188,19 +1171,14 @@ function OwnerAccessView({
       {model.otherConnections !== null ? (
         <OtherConnectionsSection sessions={model.otherConnections} />
       ) : (
-        <ConnectedClientsSection serverId={serverId} />
+        <ConnectedClientsSection />
       )}
+
+      {!model.yourAccount && <SettingsCard>{pairingRow}</SettingsCard>}
 
       {editingAccount ? (
         <EditProfileSheet connection={connection} account={editingAccount} onClose={onCloseEdit} />
       ) : null}
-
-      <PairOrInviteModal
-        serverId={serverId}
-        visible={inviteTarget !== null}
-        onClose={onCloseInvite}
-        targetAccount={inviteTarget}
-      />
 
       {model.mode === "owner_open" ? (
         <AccessImpactSheet
@@ -1280,6 +1258,8 @@ function CollaboratorAccessView({
 }
 
 function DevicesAccessContent({
+  onInvite,
+  pairingRow,
   serverId,
   serverInfo,
   connection,
@@ -1288,6 +1268,8 @@ function DevicesAccessContent({
   model,
   nowMs,
 }: {
+  onInvite: (target: InviteTargetAccount | null) => void;
+  pairingRow: ReactNode;
   serverId: string;
   serverInfo: AccessServerInfo | null;
   connection: DaemonConnection;
@@ -1300,7 +1282,7 @@ function DevicesAccessContent({
   const [passwordSheetMode, setPasswordSheetMode] = useState<
     DaemonPasswordOperation["mode"] | null
   >(null);
-  const [inviteTarget, setInviteTarget] = useState<InviteTargetAccount | null>(null);
+
   const [editingAccountId, setEditingAccountId] = useState<string | null>(null);
   const passwordConfigured = serverInfo?.passwordConfigured === true;
   const disableWithPassword = useMemo<DaemonPasswordOperation>(
@@ -1355,13 +1337,12 @@ function DevicesAccessContent({
     },
     [actions],
   );
-  const handleAddDevice = useCallback((account: AccountView) => {
-    setInviteTarget({ id: account.id, label: account.label, role: account.role });
-  }, []);
-  const handleCloseInvite = useCallback(() => {
-    setInviteTarget(null);
-    access.reload();
-  }, [access]);
+  const handleAddDevice = useCallback(
+    (account: AccountView) =>
+      onInvite({ id: account.id, label: account.label, role: account.role }),
+    [onInvite],
+  );
+  const handleInvite = useCallback(() => onInvite(null), [onInvite]);
   const handleEditOwn = useCallback(() => {
     const id =
       model.mode === "collaborator" ? model.yourAccount.id : (model.yourAccount?.id ?? null);
@@ -1385,6 +1366,7 @@ function DevicesAccessContent({
 
   return (
     <OwnerAccessView
+      pairingRow={pairingRow}
       serverId={serverId}
       serverInfo={serverInfo}
       connection={connection}
@@ -1398,8 +1380,7 @@ function DevicesAccessContent({
       onRevokeAccount={handleRevokeAccount}
       onRevokeInvitation={handleRevokeInvitation}
       onAddDevice={handleAddDevice}
-      onCloseInvite={handleCloseInvite}
-      inviteTarget={inviteTarget}
+      onInvite={handleInvite}
       sheet={sheet}
       onToggle={handleToggle}
       onOpenRelay={openRelaySheet}
@@ -1413,20 +1394,76 @@ function DevicesAccessContent({
   );
 }
 
-export function DevicesAccessControlSection({
-  serverId,
-  serverInfo,
-  isOnline,
-}: {
-  serverId: string;
-  serverInfo: AccessServerInfo | null;
-  isOnline: boolean;
-}) {
+function useInvitation(model: LoadedModel | null, state: AccessLoadState) {
+  // undefined closes the sheet, null opens the audience picker, an account targets Add device.
+  const [invite, setInvite] = useState<InviteTargetAccount | null | undefined>(undefined);
+  const opener = useRef("devices-pair-or-invite");
+  const openInvite = useCallback((target: InviteTargetAccount | null) => {
+    opener.current = target ? `devices-add-device-${target.id}` : "devices-pair-or-invite";
+    setInvite(target);
+  }, []);
+  const restoreFocus = useRef(false);
+  const closeInvite = useCallback(() => {
+    restoreFocus.current = true;
+    setInvite(undefined);
+  }, []);
+  useEffect(() => {
+    if (!restoreFocus.current || invite !== undefined || !model) return;
+    // Wait until the drawer releases its focus trap. Reconnect can replace the original opener.
+    const button =
+      document.getElementById(opener.current) ?? document.getElementById("devices-pair-or-invite");
+    const timer = window.setTimeout(() => {
+      restoreFocus.current = false;
+      button?.focus();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [model, invite]);
+  const owner = model && model.mode !== "collaborator" ? model : null;
+  const invalid =
+    state.status === "error" ||
+    (model &&
+      (!owner ||
+        (invite &&
+          !owner.sharedAccounts.some(
+            (account) =>
+              account.id === invite.id &&
+              account.canAddDevice &&
+              account.role === invite.role &&
+              account.label === invite.label,
+          ))));
+  if (invalid && invite !== undefined) setInvite(undefined);
+
+  // Retain section headings only. Account rows, credential data and privileged sheets
+  // are rebuilt from the live observation, never from the previous transport.
+  const [layout, setLayout] = useState<{ own: boolean; shared: boolean } | null>(null);
+  const own = Boolean(model?.yourAccount);
+  if (model && (layout?.own !== own || layout.shared !== Boolean(owner)))
+    setLayout({ own, shared: Boolean(owner) });
+  if (state.status === "error" && layout) setLayout(null);
+
+  return { invite, setInvite: openInvite, closeInvite, layout };
+}
+
+function useDevicesModel(serverId: string, serverInfo: AccessServerInfo | null, isOnline: boolean) {
   const connection = useHostRuntimeConnection(serverId);
+  const runtime = useHostRuntimeSnapshot(serverId);
+  const epoch = runtime?.connectionEpoch ?? 0;
   const accountsSupported = serverInfo?.features?.daemonAccounts === true;
   const enabled = Boolean(isOnline && accountsSupported && connection);
-  const access = useDaemonAccess(connection, enabled);
-  const clients = useAccessLiveClients(connection, serverInfo, Boolean(enabled));
+  const accountId = serverInfo?.currentAccount?.id;
+  // Each server_info parses a fresh array, including during password changes.
+  const grants = serverInfo?.permissions?.slice().sort().join(",");
+  const handshake = useMemo(() => {
+    if (!accountId || grants === undefined) return undefined;
+    const granted = new Set(grants.split(","));
+    return { accountId, permissions: DAEMON_PERMISSIONS.filter((grant) => granted.has(grant)) };
+  }, [accountId, grants]);
+  const access = useDaemonAccess(connection, enabled, epoch, handshake);
+  const clients = useConnectedClientsState(
+    serverId,
+    serverInfo,
+    enabled && access.state.status === "ready",
+  );
   const [minuteTick, setMinuteTick] = useState(() => Date.now());
 
   useEffect(() => {
@@ -1462,18 +1499,89 @@ export function DevicesAccessControlSection({
     passwordConfigured: serverInfo?.passwordConfigured === true,
   });
 
-  if (!accountsSupported || !connection || !isOnline) return null;
-  if (model === null) return <AccessLoadRow state={access.state} />;
-  if (model.mode === "legacy") return null;
+  return { connection, access, actions, model, nowMs, clients };
+}
+
+export function DevicesAccessControlSection({
+  serverId,
+  serverInfo,
+  isOnline,
+  children,
+}: {
+  serverId: string;
+  serverInfo: AccessServerInfo | null;
+  isOnline: boolean;
+  children?: ReactNode;
+}) {
+  const { t } = useTranslation();
+  const { connection, access, actions, model, nowMs, clients } = useDevicesModel(
+    serverId,
+    serverInfo,
+    isOnline,
+  );
+  const ready = access.state.status === "ready" ? access.state : null;
+  const loaded = model && model.mode !== "legacy" ? model : null;
+  // Saving a password reconnects the host. Retain only the intent to pair until
+  // the same owner is verified again, never the old offer or password form.
+  const pairing = usePairDeviceAction(serverId, true);
+  const invalidPairing = access.state.status === "error" || loaded?.mode === "collaborator";
+  const { close } = pairing;
+  useEffect(() => {
+    if (invalidPairing) close();
+  }, [close, invalidPairing]);
+  const { invite, setInvite, closeInvite, layout } = useInvitation(loaded, access.state);
   return (
-    <DevicesAccessContent
-      serverId={serverId}
-      serverInfo={serverInfo}
-      connection={connection}
-      access={access}
-      actions={actions}
-      model={model}
-      nowMs={nowMs}
-    />
+    <>
+      {connection && loaded && ready ? (
+        <ConnectedClientsContext.Provider value={clients}>
+          <InvitationTarget.Provider value={invite?.id}>
+            <DevicesAccessContent
+              pairingRow={pairing.trigger}
+              serverId={serverId}
+              serverInfo={serverInfo}
+              connection={connection}
+              access={access}
+              actions={actions}
+              model={loaded}
+              nowMs={nowMs}
+              onInvite={setInvite}
+            />
+          </InvitationTarget.Provider>
+          {!invalidPairing && pairing.modal}
+          {children}
+        </ConnectedClientsContext.Provider>
+      ) : (
+        <>
+          <AccessLoadRow state={access.state} reload={access.reload} offline={!isOnline} />
+          {layout?.own && (
+            <SettingsSection title={t("devices.access.yourAccountTitle")}>
+              <SettingsCard>
+                <SettingsRow label={t("devices.access.loading")} />
+              </SettingsCard>
+            </SettingsSection>
+          )}
+          {layout?.shared && (
+            <SettingsSection title={t("devices.access.sharedTitle")}>
+              <SettingsCard>
+                <SettingsAddRow
+                  disabled
+                  testID="devices-pair-button"
+                  label={t("devices.invite.title")}
+                  onPress={closeInvite}
+                />
+              </SettingsCard>
+            </SettingsSection>
+          )}
+        </>
+      )}
+      {invite !== undefined && (
+        <PairOrInviteModal
+          serverId={serverId}
+          targetAccount={invite}
+          onClose={closeInvite}
+          access={ready}
+        />
+      )}
+    </>
   );
 }

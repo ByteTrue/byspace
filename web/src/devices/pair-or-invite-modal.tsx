@@ -1,3 +1,4 @@
+import { DevicesSheetBack } from "./devices-sheet-back";
 import {
   useCallback,
   useEffect,
@@ -20,7 +21,8 @@ import { useHostRuntimeConnection, useHostRuntimeSnapshot } from "@/runtime/host
 import { useDaemonPairingOffers, useEnableOfficialRelay } from "@/hosts/use-daemon-pairing-offers";
 import { PairingLinkField } from "@/hosts/pairing-link-field";
 import { PairingQrTile, usePairingQr } from "@/hosts/pairing-qr";
-import { canManageAccess, canManageDaemon } from "@/devices/access-model";
+import type { AccessLoadState } from "./use-daemon-access";
+import { canManageDaemon } from "@/devices/access-model";
 import { useSessionStore } from "@/stores/session-store";
 import type { DirectEndpoint } from "@/protocol/invite-links";
 import {
@@ -49,30 +51,7 @@ interface EnableRelayControl {
   error: Error | null;
 }
 
-export interface PairOrInviteModalProps {
-  serverId: string;
-  visible: boolean;
-  onClose: () => void;
-  targetAccount?: InviteTargetAccount | null;
-}
-
-export function PairOrInviteModal({
-  serverId,
-  visible,
-  onClose,
-  targetAccount = null,
-}: PairOrInviteModalProps) {
-  const runtime = useHostRuntimeSnapshot(serverId);
-  if (!visible || runtime?.connectionStatus !== "online") return null;
-  return (
-    <PairOrInviteSheet
-      key={JSON.stringify([serverId, runtime.connectionEpoch, targetAccount?.id])}
-      serverId={serverId}
-      targetAccount={targetAccount}
-      onClose={onClose}
-    />
-  );
-}
+type LiveAccess = Extract<AccessLoadState, { status: "ready" }> | null;
 
 function directEndpointsOf(
   status:
@@ -95,18 +74,19 @@ function directEndpointsOf(
   return [...new Set(addresses)].map((hostPort) => ({ hostPort, useTls: false }));
 }
 
-function useInviteEndpoints(serverId: string) {
+function useInviteEndpoints(serverId: string, access: LiveAccess) {
   const { t } = useTranslation();
   const connection = useHostRuntimeConnection(serverId);
   const runtime = useHostRuntimeSnapshot(serverId);
-  const isConnected = runtime?.connectionStatus === "online";
+  const isConnected = Boolean(access) && runtime?.connectionStatus === "online";
   const epoch = runtime?.connectionEpoch ?? 0;
   const serverInfo = useSessionStore((state) => state.sessions[serverId]?.serverInfo ?? null);
   const passwordConfigured = serverInfo?.passwordConfigured === true;
-  const canConfigureRelay = canManageDaemon(serverInfo?.permissions);
+  const canConfigureRelay = Boolean(serverInfo && canManageDaemon(serverInfo.permissions));
 
   const pairingQuery = useDaemonPairingOffers({
     serverId,
+    connectionEpoch: epoch,
     enabled: Boolean(connection && isConnected),
     staleTimeMs: 0,
     retry: 1,
@@ -122,28 +102,17 @@ function useInviteEndpoints(serverId: string) {
     staleTimeMs: 0,
     retry: 1,
   });
-  const accessQuery = useFetchQuery({
-    queryKey: ["invite-access-status", serverId, epoch],
-    queryFn: async () => {
-      if (!connection) throw new Error(t("workspace.terminal.hostDisconnected"));
-      return connection.getAccessStatus();
-    },
-    enabled: Boolean(connection && isConnected && serverInfo?.features?.daemonAccounts),
-    dataShape: "value",
-    staleTimeMs: 0,
-    retry: 1,
-  });
   const enableRelayMutation = useEnableOfficialRelay({
     serverId,
     onEnabled: () => Promise.all([pairingQuery.refetch(), statusQuery.refetch()]),
   });
 
   const endpoints = useMemo(() => {
-    if (pairingQuery.isFetching || statusQuery.isFetching || accessQuery.isFetching) return null;
+    if (!access || pairingQuery.isFetching || statusQuery.isFetching) return null;
     const offer = pairingQuery.isError ? undefined : pairingQuery.data;
     const offers = offer?.offers ?? [];
     const status = statusQuery.isError ? undefined : statusQuery.data;
-    const policy = accessQuery.isError ? undefined : accessQuery.data?.policy;
+    const policy = access.policy;
     const tailscale = status?.tailscale;
     const tailscaleAddress = tailscale?.state === "on" ? (tailscale.address ?? null) : null;
     return {
@@ -164,9 +133,7 @@ function useInviteEndpoints(serverId: string) {
       tailscaleEndpoint: tailscaleAddress ? { hostPort: tailscaleAddress, useTls: false } : null,
     };
   }, [
-    accessQuery.data,
-    accessQuery.isError,
-    accessQuery.isFetching,
+    access,
     canConfigureRelay,
     pairingQuery.data,
     pairingQuery.isError,
@@ -177,17 +144,9 @@ function useInviteEndpoints(serverId: string) {
     statusQuery.isFetching,
   ]);
 
-  const account = accessQuery.data?.currentAccount;
-  const authorized =
-    isConnected &&
-    !accessQuery.isError &&
-    canManageAccess(serverInfo?.permissions) &&
-    account !== undefined &&
-    account.permissions.includes("access.manage");
-  const currentAccountId = authorized ? account.id : null;
   return {
     endpoints,
-    currentAccountId,
+
     enableRelay: {
       enable: () => {
         enableRelayMutation.mutate();
@@ -198,24 +157,26 @@ function useInviteEndpoints(serverId: string) {
   };
 }
 
-function PairOrInviteSheet({
+export function PairOrInviteModal({
+  access,
   serverId,
   onClose,
   targetAccount,
 }: {
   serverId: string;
   onClose: () => void;
+  access: LiveAccess;
   targetAccount: InviteTargetAccount | null;
 }) {
   const { t } = useTranslation();
   const connection = useHostRuntimeConnection(serverId);
-  const { endpoints, currentAccountId, enableRelay } = useInviteEndpoints(serverId);
+  const { endpoints, enableRelay } = useInviteEndpoints(serverId, access);
   const latestConnection = useRef(connection);
   const latestDisconnectedMessage = useRef(t("workspace.terminal.hostDisconnected"));
-  useEffect(() => {
-    latestConnection.current = connection;
+  useLayoutEffect(() => {
+    latestConnection.current = access ? connection : null;
     latestDisconnectedMessage.current = t("workspace.terminal.hostDisconnected");
-  }, [connection, t]);
+  }, [access, connection, t]);
   const [model] = useState<InviteFormModel>(() =>
     openInviteForm(
       { currentAccountId: null, targetAccount, endpoints: null },
@@ -228,17 +189,12 @@ function PairOrInviteSheet({
     ),
   );
   useLayoutEffect(() => {
-    model.applyCurrentAccount(currentAccountId);
-    if (!connection || !currentAccountId) return;
-    // Devices owns the Host's single subscription. Only consume its ordered
-    // pushes here. A concurrent list request would replace or release it.
-    const unsubscribe = connection.on("access.accounts.changed", ({ payload }) => {
-      model.applyDirectory(payload);
-      if (payload.invitations === undefined) onClose();
-    });
-    return unsubscribe;
-  }, [model, currentAccountId, connection, onClose]);
-  useEffect(() => {
+    // Only the directory owned by Devices can reopen the sheet. A second list
+    // subscription would replace it and a cached status cannot authorize a retry.
+    if (access) model.applyCurrentAccount(access.currentAccount.id);
+    model.applyDirectory(access);
+  }, [model, access]);
+  useLayoutEffect(() => {
     model.applyEndpoints(endpoints);
   }, [model, endpoints]);
   const state = useSyncExternalStore(model.subscribe, model.getState, model.getState);
@@ -249,7 +205,9 @@ function PairOrInviteSheet({
     return () => window.clearInterval(timer);
   }, [model, sharing]);
 
-  const handleClose = useCallback(() => onClose(), [onClose]);
+  const handleClose = useCallback(() => {
+    if (model.getState().step !== "creating") onClose();
+  }, [model, onClose]);
   const handleCreate = useCallback(() => {
     void model.submit();
   }, [model]);
@@ -277,6 +235,7 @@ function PairOrInviteSheet({
       <FormStep
         model={model}
         state={state}
+        paused={!access}
         enableRelay={enableRelay}
         onSubmit={handleCreate}
         onClose={handleClose}
@@ -293,6 +252,12 @@ function PairOrInviteSheet({
       desktopMaxWidth={480}
       testID="pair-or-invite-sheet"
     >
+      <DevicesSheetBack onClose={handleClose} />
+      {!access && !sharing && (
+        <Alert role="status">
+          <AlertDescription>{t("devices.access.loading")}</AlertDescription>
+        </Alert>
+      )}
       {content}
     </AdaptiveModalSheet>
   );
@@ -302,12 +267,14 @@ function FormStep({
   model,
   state,
   enableRelay,
+  paused,
   onSubmit,
   onClose,
 }: {
   model: InviteFormModel;
   state: InviteFormState;
   enableRelay: EnableRelayControl;
+  paused: boolean;
   onSubmit: () => void;
   onClose: () => void;
 }) {
@@ -315,39 +282,41 @@ function FormStep({
   const busy = state.step === "creating";
   return (
     <div className="flex flex-col gap-4">
-      {state.showAudience ? (
-        <AudienceOptions value={state.audience} disabled={busy} onChange={model.setAudience} />
-      ) : null}
-      {state.showNameAndRole ? <NameAndRoleFields model={model} state={state} /> : null}
-      <ConnectionField model={model} state={state} />
-      {state.openRouteWarning ? (
-        <Alert data-testid="pair-or-invite-open-route">
-          <AlertDescription>{t("devices.invite.openRouteWarning")}</AlertDescription>
-        </Alert>
-      ) : null}
-      {state.submitError ? (
-        <Alert data-testid="pair-or-invite-error">
-          <AlertDescription>{submitErrorMessage(state.submitError, t)}</AlertDescription>
-        </Alert>
-      ) : null}
-      {state.relayIsOff ? (
-        <Alert data-testid="pair-or-invite-relay-off">
-          <AlertDescription>
-            {enableRelay.error?.message ?? t("devices.invite.relayOff")}
-          </AlertDescription>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={enableRelay.isPending}
-            data-testid="pair-or-invite-enable-relay"
-            onClick={enableRelay.enable}
-          >
-            {enableRelay.isPending
-              ? t("pairing.device.enablingRelay")
-              : t("pairing.device.enableRelay")}
-          </Button>
-        </Alert>
-      ) : null}
+      <fieldset disabled={paused} className="flex min-w-0 flex-col gap-4">
+        {state.showAudience ? (
+          <AudienceOptions value={state.audience} disabled={busy} onChange={model.setAudience} />
+        ) : null}
+        {state.showNameAndRole ? <NameAndRoleFields model={model} state={state} /> : null}
+        <ConnectionField model={model} state={state} />
+        {state.openRouteWarning ? (
+          <Alert data-testid="pair-or-invite-open-route">
+            <AlertDescription>{t("devices.invite.openRouteWarning")}</AlertDescription>
+          </Alert>
+        ) : null}
+        {state.submitError ? (
+          <Alert data-testid="pair-or-invite-error">
+            <AlertDescription>{submitErrorMessage(state.submitError, t)}</AlertDescription>
+          </Alert>
+        ) : null}
+        {state.relayIsOff ? (
+          <Alert data-testid="pair-or-invite-relay-off">
+            <AlertDescription>
+              {enableRelay.error?.message ?? t("devices.invite.relayOff")}
+            </AlertDescription>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={enableRelay.isPending}
+              data-testid="pair-or-invite-enable-relay"
+              onClick={enableRelay.enable}
+            >
+              {enableRelay.isPending
+                ? t("pairing.device.enablingRelay")
+                : t("pairing.device.enableRelay")}
+            </Button>
+          </Alert>
+        ) : null}
+      </fieldset>
       <div className="flex justify-end gap-2">
         <Button
           variant="secondary"
@@ -358,7 +327,7 @@ function FormStep({
           {t("common.actions.cancel")}
         </Button>
         <Button
-          disabled={busy || !state.canSubmit}
+          disabled={paused || busy || !state.canSubmit}
           data-testid="pair-or-invite-create"
           onClick={onSubmit}
         >
@@ -370,6 +339,8 @@ function FormStep({
 }
 
 function submitErrorMessage(error: InviteSubmitError, t: TFunction): string {
+  if (error.kind === "interrupted")
+    return t(["devices.invite.interrupted", "workspace.terminal.hostDisconnected"]);
   if (error.kind === "noLink") return t("devices.invite.noLink");
   return error.message || t("devices.invite.createFailed");
 }
@@ -605,6 +576,7 @@ function ShareStep({
       inactive: t(["devices.invite.inactive", "hostRefusal.invalidInvite.title"]),
       expired: t("devices.invite.expired"),
       checking: t("devices.access.loading"),
+      unavailable: t("devices.invite.routeUnavailable"),
     }[outcome];
     return (
       <div className="flex flex-col gap-3" data-testid={`pair-or-invite-${outcome}`}>
@@ -614,10 +586,11 @@ function ShareStep({
             {deviceLabel && <bdi className="block font-medium">{deviceLabel}</bdi>}
           </AlertDescription>
         </Alert>
-        {outcome === "expired" || outcome === "inactive" ? (
+        {outcome === "expired" || outcome === "inactive" || outcome === "unavailable" ? (
           <Button
             size="sm"
             variant="outline"
+            disabled={state.loading}
             data-testid="pair-or-invite-create-new"
             onClick={handleStartOver}
           >
@@ -663,26 +636,6 @@ function ShareStep({
           {t("devices.invite.done")}
         </Button>
       </div>
-    </div>
-  );
-}
-
-export function DevicesPairAction({ serverId }: { serverId: string }) {
-  const { t } = useTranslation();
-  const serverInfo = useSessionStore((state) => state.sessions[serverId]?.serverInfo ?? null);
-  const online = useHostRuntimeSnapshot(serverId)?.connectionStatus === "online";
-  const [visible, setVisible] = useState(false);
-  const openModal = useCallback(() => setVisible(true), []);
-  const closeModal = useCallback(() => setVisible(false), []);
-  if (!online || serverInfo?.features?.daemonAccounts !== true) return null;
-  const permissions = serverInfo.permissions;
-  if (permissions !== undefined && !permissions.includes("access.manage")) return null;
-  return (
-    <div className="mb-4 flex justify-end">
-      <Button variant="secondary" data-testid="devices-pair-button" onClick={openModal}>
-        {t("devices.invite.title")}
-      </Button>
-      <PairOrInviteModal serverId={serverId} visible={visible} onClose={closeModal} />
     </div>
   );
 }

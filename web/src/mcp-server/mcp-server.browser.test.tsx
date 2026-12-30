@@ -1,8 +1,10 @@
+import "@/index.css";
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nextProvider } from "react-i18next";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { page, userEvent } from "vitest/browser";
 import type { DaemonPermission } from "@/protocol/daemon-permissions";
 import type { McpServerStatus } from "@/protocol/messages";
 import type { TunnelProviderInfo } from "@/protocol/tunnels";
@@ -13,7 +15,7 @@ import { AccessSection } from "./access-section";
 import { ConnectAppSteps } from "./connect-app-sheet";
 import { CONNECT_APPS } from "./connect-apps";
 import { ApprovalSheet } from "./approval-prompt";
-import { ApprovalCodeSheet, TokenCreator } from "./grant-sheets";
+import { ApprovalCodeSheet, TokenCreator, TokenSheet } from "./grant-sheets";
 import { useMcpServer } from "./host";
 import {
   createMcpServerModel,
@@ -40,7 +42,17 @@ function unmount() {
   container = null;
 }
 
-afterEach(unmount);
+afterEach(() => {
+  unmount();
+  vi.restoreAllMocks();
+});
+
+// Exercise the real adapter, including its temporary textarea. Only the
+// browser's two clipboard methods are controlled.
+function denyClipboard() {
+  vi.spyOn(document, "execCommand").mockReturnValue(false);
+  return vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("denied"));
+}
 
 interface RecordingModel {
   model: McpServerModel;
@@ -108,15 +120,19 @@ function mount(node: React.ReactNode) {
   document.body.appendChild(container);
   root = createRoot(container);
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  act(() => {
-    root?.render(
-      <QueryClientProvider client={queryClient}>
-        <I18nextProvider i18n={i18n}>
-          <ToastProvider>{node}</ToastProvider>
-        </I18nextProvider>
-      </QueryClientProvider>,
-    );
-  });
+  function rerender(content: React.ReactNode) {
+    act(() => {
+      root?.render(
+        <QueryClientProvider client={queryClient}>
+          <I18nextProvider i18n={i18n}>
+            <ToastProvider>{content}</ToastProvider>
+          </I18nextProvider>
+        </QueryClientProvider>,
+      );
+    });
+  }
+  rerender(node);
+  return rerender;
 }
 
 function byTestId(testID: string): HTMLElement {
@@ -358,6 +374,46 @@ describe("tokens", () => {
     expect(document.querySelector('[data-testid="mcp-server-token-create"]')).toBeNull();
   });
 
+  it("keeps the same one-time token available for manual copy and retry after both writes fail", async () => {
+    const { model, calls } = recordingModel();
+    const sheet = (visible: boolean) => (
+      <TokenSheet visible={visible} model={model} onClose={noop} />
+    );
+    const rerender = mount(sheet(true));
+    await press("mcp-server-token-create");
+    const token = byTestId("mcp-server-token-value");
+    // Keep the synthetic grant out of automatic failure screenshots.
+    token.style.color = "transparent";
+    const button = page.getByTestId("mcp-server-token-value-copy");
+    const write = denyClipboard();
+
+    await act(async () => button.click());
+
+    await expect.element(page.getByText("Unable to copy")).toBeVisible();
+    await expect.element(button).toHaveTextContent("Retry");
+    expect(document.body.textContent).not.toContain("Copied");
+    expect(getComputedStyle(token).userSelect).toBe("all");
+    const secret = token.innerText;
+    expect(document.body.innerText.split(secret).length).toBe(2);
+
+    let matched = false;
+    write.mockImplementation(async (value) => {
+      matched = value === secret;
+    });
+    byTestId("mcp-server-token-value-copy").focus();
+    await act(async () => userEvent.keyboard("{Enter}"));
+    await expect.element(button).toHaveTextContent("Copied");
+    expect(matched).toBe(true);
+    expect(calls).toHaveLength(1);
+    expect(document.body.textContent).not.toContain("Unable to copy");
+    rerender(sheet(false));
+    rerender(sheet(true));
+    expect(document.body.textContent?.includes(secret)).toBe(false);
+    const create = page.getByTestId("mcp-server-token-create");
+    await expect.element(create).toBeVisible();
+    await expect.element(create).toBeEnabled();
+  });
+
   it("creates a read-only approval code and shows it", async () => {
     const { model, calls } = recordingModel();
     mount(<ApprovalCodeSheet model={model} visible onClose={noop} />);
@@ -545,6 +601,34 @@ describe("server settings", () => {
     expect(byTestId("mcp-server-loading")).toBeTruthy();
   });
 
+  it("clears URL feedback on failure and ignores an old Host's pending copy", async () => {
+    await page.viewport(1440, 900);
+    const { model } = recordingModel();
+    const section = (serverId: string) => <McpServerSettings serverId={serverId} model={model} />;
+    const rerender = mount(section("srv-1"));
+    const row = page.getByTestId("mcp-server-url");
+    const write = denyClipboard().mockResolvedValue(undefined);
+
+    await press("mcp-server-url");
+    expect(write).toHaveBeenCalledWith("http://127.0.0.1:6777/mcp");
+    await expect.element(row).toHaveTextContent("Copied");
+    write.mockRejectedValueOnce(new Error("denied"));
+    await press("mcp-server-url");
+    await expect.element(row).toHaveTextContent("Unable to copy");
+    await act(async () => page.getByText("http://127.0.0.1:6777/mcp", { exact: true }).click());
+    expect(window.getSelection()?.toString()).toBe("http://127.0.0.1:6777/mcp");
+    expect(document.body.textContent).not.toContain("Copied");
+    const pending = Promise.withResolvers<void>();
+    write.mockReturnValueOnce(pending.promise);
+    await press("mcp-server-url-copy");
+    await expect.element(row).toBeDisabled();
+    await expect.element(row).toHaveTextContent("Copy...");
+    rerender(section("srv-2"));
+    await act(async () => pending.resolve());
+    await expect.element(row).toHaveTextContent("Copy");
+    expect(row.element().textContent).not.toContain("Copied");
+  });
+
   it("shows the live status, then every URL in one section: this computer, a tunnel to add, and a custom URL to add", () => {
     const { model } = recordingModel();
     mount(
@@ -683,6 +767,68 @@ describe("server settings", () => {
     expect(tunnelRowText()).toContain("Connecting...");
   });
 
+  it("offers the complete selectable URL beside a failed tunnel or custom copy", async () => {
+    const { model } = recordingModel();
+    const tunnel = "https://tunnel.example.org";
+    const custom = "https://custom.example.org";
+    mount(
+      <UrlsSection
+        serverId="srv-1"
+        model={model}
+        status={tunnelStatus(
+          { state: "ready", url: tunnel, stability: "stable" },
+          { publicUrl: custom, mcpUrls: [`${tunnel}/mcp`, `${custom}/mcp`] },
+        )}
+      />,
+    );
+    denyClipboard();
+
+    for (const [id, url] of [
+      ["mcp-server-tunnel", tunnel],
+      ["mcp-server-public-url", custom],
+    ] as const) {
+      await press(`${id}-copy`);
+      const row = byTestId(id);
+      expect(row.textContent).toContain("Unable to copy");
+      expect(
+        getComputedStyle(page.getByText(`${url}/mcp`, { exact: true }).element()).userSelect,
+      ).toBe("all");
+      expect(row.textContent).not.toContain("Copied");
+    }
+  });
+
+  it.each([
+    ["mcp-server-tunnel", "stop"],
+    ["mcp-server-public-url", "remove"],
+  ])("keeps both errors visible when copy and %s %s fail", async (id, action) => {
+    const { model } = recordingModel({
+      configureMcpServer: async () => {
+        throw new Error("Configuration refused");
+      },
+    });
+    const tunnel = "https://tunnel.example.org";
+    const custom = "https://custom.example.org";
+    mount(
+      <UrlsSection
+        serverId="srv-1"
+        model={model}
+        status={tunnelStatus(
+          { state: "ready", url: tunnel, stability: "stable" },
+          { publicUrl: custom, mcpUrls: [`${tunnel}/mcp`, `${custom}/mcp`] },
+        )}
+      />,
+    );
+    denyClipboard();
+    await press(`${id}-copy`);
+    const row = page.getByTestId(id);
+    await expect.element(row.getByText("Unable to copy")).toBeVisible();
+    await press(`${id}-menu`);
+    await press(`${id}-${action}`);
+    await expect.element(row.getByText("Configuration refused")).toBeVisible();
+    await expect.element(row.getByText("Unable to copy")).toBeVisible();
+    await expect.element(page.getByTestId(`${id}-copy`)).toBeEnabled();
+  });
+
   it("shows a ready tunnel whose URL is also the custom URL", () => {
     const { model } = recordingModel();
     const shared = "https://mcp.example.com";
@@ -755,6 +901,25 @@ describe("setup guides", () => {
     expect(byTestId("mcp-server-connect-snippet").textContent).toBe(
       "claude mcp add --transport http byspace http://127.0.0.1:6777/mcp --header 'Authorization: Bearer pmcp_0123456789abcdef_secret'",
     );
+  });
+
+  it("copies the full setup command and clears its feedback when the guide changes", async () => {
+    const { model } = recordingModel();
+    const guide = (status: McpServerStatus) => (
+      <ConnectAppSteps model={model} status={status} app={connectApp("codex")} />
+    );
+    const rerender = mount(guide(SIGN_IN_ONLY));
+    const write = denyClipboard();
+    await press("mcp-server-connect-snippet-copy");
+    expect(byTestId("mcp-server-connect-snippet-copy").textContent).toBe("Retry");
+    write.mockResolvedValue(undefined);
+    await press("mcp-server-connect-snippet-copy");
+    expect(write).toHaveBeenLastCalledWith(
+      "codex mcp add byspace --url http://127.0.0.1:6777/mcp\ncodex mcp login byspace",
+    );
+    expect(byTestId("mcp-server-connect-snippet-copy").textContent).toBe("Copied");
+    rerender(guide(ALL_OFF));
+    expect(byTestId("mcp-server-connect-snippet-copy").textContent).toBe("Copy");
   });
 
   it("with tokens and sign-in off, warns and offers no token", () => {

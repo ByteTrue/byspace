@@ -66,7 +66,7 @@ export function IdleRuntimeCleanupSection({ serverId }: { serverId: string }): R
         <Item variant="outline">
           <ItemContent>
             <ItemTitle>{t("settings.host.tools.idleRuntimeCleanup.title")}</ItemTitle>
-            <ItemDescription>
+            <ItemDescription className="line-clamp-none">
               {t("settings.host.tools.idleRuntimeCleanup.description")}
             </ItemDescription>
           </ItemContent>
