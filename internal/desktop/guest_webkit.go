@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 	"runtime/cgo"
 	"strings"
 	"unsafe"
@@ -65,6 +66,13 @@ func (b *webkitBrowser) Open(ctx context.Context, dir string, id int) error {
 	return application.InvokeSyncWithError(func() error {
 		if b.win.NativeWindow() == nil || ctx.Err() != nil || b.tabs[id] != nil {
 			return unavailable
+		}
+		if runtime.GOOS == "darwin" {
+			id, err := webKitStoreID(dir)
+			if err != nil {
+				return err
+			}
+			dir = id
 		}
 		path := C.CString(dir)
 		defer C.free(unsafe.Pointer(path))

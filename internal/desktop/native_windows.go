@@ -52,3 +52,5 @@ func editors() []editor {
 }
 
 const appOrigin = "http://wails.localhost"
+
+func bindOutput(*Host) {}

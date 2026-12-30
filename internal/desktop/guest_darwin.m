@@ -81,13 +81,20 @@ int bs_idle(void) {
 void *bs_open(void *parent, const char *directory, uintptr_t tab) {
     NSView *content = [(NSWindow *)parent contentView];
     if (!content) return NULL;
-    static NSMapTable *stores;
-    if (!stores) stores = [[NSMapTable strongToWeakObjectsMapTable] retain];
     NSString *key = [NSString stringWithUTF8String:directory];
-    WKWebsiteDataStore *store = [stores objectForKey:key];
-    if (!store) {
-        store = [WKWebsiteDataStore nonPersistentDataStore];
-        [stores setObject:store forKey:key];
+    WKWebsiteDataStore *store;
+    if (@available(macOS 14.0, *)) {
+        NSUUID *uuid = [[[NSUUID alloc] initWithUUIDString:key] autorelease];
+        if (!uuid) return NULL;
+        store = [WKWebsiteDataStore dataStoreForIdentifier:uuid];
+    } else {
+        static NSMapTable *stores;
+        if (!stores) stores = [[NSMapTable strongToWeakObjectsMapTable] retain];
+        store = [stores objectForKey:key];
+        if (!store) {
+            store = [WKWebsiteDataStore nonPersistentDataStore];
+            [stores setObject:store forKey:key];
+        }
     }
     WKWebViewConfiguration *config = [[WKWebViewConfiguration alloc] init];
     config.websiteDataStore = store;
@@ -160,4 +167,24 @@ void bs_capture(void *p, uintptr_t request) {
         NSData *png = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
         bsResult(request, (char *)[png base64EncodedStringWithOptions:0].UTF8String);
     }];
+}
+
+void bs_set_badge(long long count) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSApp.dockTile.badgeLabel = count > 0 ? [NSString stringWithFormat:@"%lld", count] : nil;
+    });
+}
+
+extern void bsStoreCleared(uintptr_t request, int success);
+void bs_clear_store(const char *identifier, uintptr_t request) {
+    if (@available(macOS 14.0, *)) {
+        NSUUID *uuid = [[[NSUUID alloc] initWithUUIDString:[NSString stringWithUTF8String:identifier]] autorelease];
+        if (!uuid) { bsStoreCleared(request, 0); return; }
+        [WKWebsiteDataStore fetchAllDataStoreIdentifiers:^(NSArray<NSUUID *> *identifiers) {
+            if (![identifiers containsObject:uuid]) { bsStoreCleared(request, 1); return; }
+            [WKWebsiteDataStore removeDataStoreForIdentifier:uuid completionHandler:^(NSError *error) {
+                bsStoreCleared(request, error == nil);
+            }];
+        }];
+    } else bsStoreCleared(request, 1);
 }

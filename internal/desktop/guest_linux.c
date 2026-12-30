@@ -97,16 +97,39 @@ static GtkOverlay *overlay(GtkWindow *window) {
     return GTK_OVERLAY(layer);
 }
 
+// WebKitGTK otherwise keeps even persistent cookies in memory. Share
+// a single session per profile/workspace while its views are alive. The
+// native views own the references; the lookup table is weak.
+static GHashTable *sessions;
+static void forget_session(gpointer key, GObject *session) {
+    g_hash_table_remove(sessions, key);
+}
+
+static WebKitNetworkSession *partition(const char *directory) {
+    if (!sessions) sessions = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+    WebKitNetworkSession *session = g_hash_table_lookup(sessions, directory);
+    if (session) return g_object_ref(session);
+    char *cache = g_build_filename(directory, "cache", NULL);
+    session = webkit_network_session_new(directory, cache);
+    g_free(cache);
+    char *cookies = g_build_filename(directory, "cookies.sqlite", NULL);
+    webkit_cookie_manager_set_persistent_storage(webkit_network_session_get_cookie_manager(session),
+        cookies, WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE);
+    g_free(cookies);
+    g_signal_connect(session, "download-started", G_CALLBACK(cancel_download), NULL);
+    char *key = g_strdup(directory);
+    g_hash_table_insert(sessions, key, session);
+    g_object_weak_ref(G_OBJECT(session), forget_session, key);
+    return session;
+}
+
 void *bs_open(void *parent, const char *directory, uintptr_t tab) {
     GtkOverlay *layer = overlay(GTK_WINDOW(parent));
     if (!layer) return NULL;
     // No default WebKit context, scheme handler, content manager or Wails
     // script handler is shared with the application renderer.
     WebKitWebContext *context = webkit_web_context_new();
-    char *cache = g_build_filename(directory, "cache", NULL);
-    WebKitNetworkSession *session = webkit_network_session_new(directory, cache);
-    g_free(cache);
-    g_signal_connect(session, "download-started", G_CALLBACK(cancel_download), NULL);
+    WebKitNetworkSession *session = partition(directory);
     GtkWidget *view = g_object_new(WEBKIT_TYPE_WEB_VIEW,
         "web-context", context, "network-session", session,
         "default-content-security-policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; frame-src 'none'; object-src 'none'; form-action 'self'; base-uri 'none'",

@@ -190,3 +190,18 @@ test("WebKit uses the app scheme and native platform only in the main frame", as
     }
   }
 });
+
+test("dictation release cannot overtake a pending output mute", async () => {
+  const { window, messages } = render("http://wails.localhost", true);
+  const mute = (muted) => window.paseoDesktop.invoke("set_output_mute_desired", { muted });
+  const started = mute(true);
+  const stopped = mute(false);
+  assert.equal(messages.length, 1);
+  assert.equal(messages[0].args.muted, true);
+  window.__byspaceReply({ id: messages[0].id });
+  await started;
+  await Promise.resolve();
+  assert.equal(messages[1].args.muted, false);
+  window.__byspaceReply({ id: messages[1].id });
+  await stopped;
+});

@@ -50,6 +50,7 @@ func Run(ctx context.Context, home string, target fields) error {
 		return err
 	}
 	defer log.Close()
+	bindOutput(h)
 	logger := slog.New(slog.NewTextHandler(log, nil))
 	s := &shell{host: h}
 	s.app = application.New(application.Options{
@@ -68,6 +69,7 @@ func Run(ctx context.Context, home string, target fields) error {
 		},
 		RawMessageHandler: s.handle,
 		OnShutdown: func() {
+			h.stopOutput()
 			stop, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 			defer cancel()
 			h.mu.Lock()
@@ -138,6 +140,14 @@ func (s *shell) open(project string, target fields) {
 		post(win, fields{"event": "drop", "value": fields{"token": token, "paths": paths}})
 	})
 	win.OnWindowEvent(events.Common.WindowDidResize, func(*application.WindowEvent) { post(win, fields{"event": "resized"}) })
+	endDocument := func(*application.WindowEvent) { v.session.endOutput(false) }
+	if runtime.GOOS == "linux" {
+		win.OnWindowEvent(events.Linux.WindowLoadStarted, endDocument)
+	}
+	if runtime.GOOS == "darwin" {
+		win.OnWindowEvent(events.Mac.WebViewDidStartProvisionalNavigation, endDocument)
+		win.OnWindowEvent(events.Mac.WebViewWebContentProcessDidTerminate, endDocument)
+	}
 	win.RegisterHook(events.Common.WindowClosing, func(*application.WindowEvent) {
 		s.windows.Delete(win.ID())
 		go v.session.Close()

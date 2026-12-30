@@ -13,10 +13,11 @@
   function invoke(command, args = {}) {
     // Wails dispatches raw messages concurrently. Preserve FIFO within
     // each session without making other windows wait for this one.
-    if (!args?.sessionId || !command.includes("local_daemon_transport")) {
+    const output = command === "set_output_mute_desired" || command === "setBadgeCount";
+    if (!output && (!args?.sessionId || !command.includes("local_daemon_transport"))) {
       return post(command, args);
     }
-    const key = args.sessionId;
+    const key = output ? command : "session:" + args.sessionId;
     const dispatch = () => post(command, args);
     const previous = sessions.get(key);
     const request = previous ? previous.then(dispatch, dispatch) : dispatch();

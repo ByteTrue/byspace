@@ -3,10 +3,13 @@
 package desktop
 
 import (
+	"context"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 )
 
 const appOrigin = "wails://localhost"
@@ -30,4 +33,18 @@ func editors() []editor {
 		}
 	}
 	return list
+}
+
+func bindOutput(h *Host) {
+	bindNativeServices(h)
+	h.MuteIfUnmuted = func() (func() error, error) {
+		return muteOutput(runtime.GOOS, func(bin string, args ...string) (string, error) {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, filepath.Join("/usr/bin", bin), args...)
+			cmd.Env = append(os.Environ(), "LC_ALL=C")
+			out, err := cmd.Output()
+			return string(out), err
+		})
+	}
 }
