@@ -205,3 +205,41 @@ test("dictation release cannot overtake a pending output mute", async () => {
   window.__byspaceReply({ id: messages[1].id });
   await stopped;
 });
+
+test("a notification opens its original target once, in the sending window only", async () => {
+  const { window, messages } = render("http://wails.localhost", true);
+  const other = render("http://wails.localhost", true).window;
+  const taps = [];
+  let focusCount = 0;
+  window.focus = () => focusCount++;
+  const shown = [];
+  window.Notification = class extends EventTarget {
+    static permission = "denied";
+    constructor(title, options) {
+      super();
+      this.title = title;
+      Object.assign(this, structuredClone(options));
+      shown.push(this);
+    }
+  };
+  const { notification, events } = window.paseoDesktop;
+  events.on("notification-click", ({ data }) => taps.push(data));
+  other.paseoDesktop.events.on("notification-click", () => assert.fail("wrong window"));
+  assert.equal(await notification.sendNotification("Denied"), false);
+  assert.equal(shown.length, 0);
+
+  window.Notification.permission = "granted";
+  const data = { serverId: "local", agentId: "a" };
+  const send = notification.sendNotification({ title: "Done", data });
+  if (messages.length) {
+    assert.equal(messages[0].command, "get_desktop_settings");
+    window.__byspaceReply({ id: messages[0].id, value: { notifications: { playSound: false } } });
+  }
+  assert.equal(await send, true);
+  data.agentId = "b";
+  shown[0].dispatchEvent(new Event("click"));
+  shown[0].dispatchEvent(new Event("click"));
+  assert.deepEqual(taps, [{ serverId: "local", agentId: "a" }]);
+  assert.equal(focusCount, 1);
+  assert.equal(shown[0].silent, true);
+});

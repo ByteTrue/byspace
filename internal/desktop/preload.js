@@ -288,8 +288,23 @@
         if (Notification.permission === "default") await Notification.requestPermission();
         if (Notification.permission !== "granted") return false;
         const { title, body, data } = typeof payload === "string" ? { title: payload } : payload;
-        const notification = new Notification(title, { body, data });
-        notification.addEventListener("click", () => window.focus());
+        const settings = await invoke("get_desktop_settings");
+        const notification = new Notification(title, {
+          body,
+          data,
+          silent: !settings.notifications.playSound,
+        });
+        notification.addEventListener(
+          "click",
+          () => {
+            window.focus();
+            const target = notification.data;
+            if (target && typeof target === "object" && Object.keys(target).length) {
+              window.__byspaceReply({ event: "notification-click", value: { data: target } });
+            }
+          },
+          { once: true },
+        );
         return true;
       },
     },
