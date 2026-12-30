@@ -30,7 +30,13 @@ type queueContent struct {
 	Attachments *[]protocoldto.AgentAttachment `json:"attachments,omitempty"`
 }
 
+// Background dispatch requires a usable session. A fenced queue remains
+// visible to its owners, including delivery checks and idempotent retries.
 func queueTarget(rec *store.AgentRecord) bool {
+	return queueVisible(rec) && rec.Rewind == nil
+}
+
+func queueVisible(rec *store.AgentRecord) bool {
 	return rec != nil && !rec.Internal && !isClientHiddenAgent(*rec) && rec.ArchivedAt == nil
 }
 
@@ -46,7 +52,7 @@ func (s *Server) queueRequestTarget(ctx context.Context, sink frameSink, kind st
 		return nil
 	}
 	rec, err := s.store.GetAgent(id)
-	if err != nil || !queueTarget(rec) || !s.accessCurrent(s.requestSessionContext(ctx, sink)) || ctx.Err() != nil {
+	if err != nil || !queueVisible(rec) || !s.accessCurrent(s.requestSessionContext(ctx, sink)) || ctx.Err() != nil {
 		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{"requestType": kind, "requestId": base.RequestID, "code": "access_denied", "error": "Agent unavailable"})
 		return nil
 	}

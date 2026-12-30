@@ -298,6 +298,8 @@ type MutableDaemonConfig struct {
 	MetadataGeneration    *MutableMetadataGenerationConfig                        `json:"metadataGeneration,omitempty"`
 	AutoArchiveAfterMerge *bool                                                   `json:"autoArchiveAfterMerge,omitempty"`
 	IdleRuntimeCleanup    bool                                                    `json:"idleRuntimeCleanup"`
+	ResumeOnStartup       bool                                                    `json:"resumeOnStartup"`
+	ResumePrompt          string                                                  `json:"resumePrompt"`
 	TerminalAgentHooks    *map[string]bool                                        `json:"terminalAgentHooks,omitempty"`
 	AppendSystemPrompt    *string                                                 `json:"appendSystemPrompt,omitempty"`
 	TerminalDefaultShell  Nullable[string]                                        `json:"terminalDefaultShell,omitzero"`
@@ -640,6 +642,8 @@ type MutableDaemonConfigPatch struct {
 	MetadataGeneration    *MutableMetadataGenerationConfigPatch              `json:"metadataGeneration,omitempty"`
 	AutoArchiveAfterMerge *bool                                              `json:"autoArchiveAfterMerge,omitempty"`
 	IdleRuntimeCleanup    *bool                                              `json:"idleRuntimeCleanup,omitempty"`
+	ResumeOnStartup       *bool                                              `json:"resumeOnStartup,omitempty"`
+	ResumePrompt          *string                                            `json:"resumePrompt,omitempty"`
 	TerminalAgentHooks    *map[string]bool                                   `json:"terminalAgentHooks,omitempty"`
 	AppendSystemPrompt    *string                                            `json:"appendSystemPrompt,omitempty"`
 	TerminalDefaultShell  Nullable[string]                                   `json:"terminalDefaultShell,omitzero"`

@@ -113,6 +113,16 @@ func validateDaemonConfigMap(cfg map[string]any, served map[string]bool) error {
 			return fmt.Errorf("autoArchiveAfterMerge: must be a boolean")
 		}
 	}
+	if raw, ok := cfg["resumeOnStartup"]; ok {
+		if _, ok := raw.(bool); !ok {
+			return fmt.Errorf("resumeOnStartup: must be a boolean")
+		}
+	}
+	if raw, ok := cfg["resumePrompt"]; ok {
+		if prompt, ok := raw.(string); !ok || strings.TrimSpace(prompt) == "" {
+			return fmt.Errorf("resumePrompt: must be nonempty text")
+		}
+	}
 	if raw, ok := cfg["idleRuntimeCleanup"]; ok && raw != nil {
 		if _, isBool := raw.(bool); !isBool {
 			return fmt.Errorf("idleRuntimeCleanup: must be a boolean")

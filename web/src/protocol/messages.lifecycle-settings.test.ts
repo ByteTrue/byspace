@@ -6,6 +6,8 @@ const baseConfig = {
   providers: {},
   metadataGeneration: { providers: [] },
   idleRuntimeCleanup: true,
+  resumeOnStartup: false,
+  resumePrompt: "Resume working.",
 };
 
 describe("daemon lifecycle settings", () => {

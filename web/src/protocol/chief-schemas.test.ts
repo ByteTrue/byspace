@@ -61,6 +61,8 @@ describe("chief protocol schemas & labels", () => {
     const config = MutableDaemonConfigSchema.parse({
       relayEndpoints: [],
       idleRuntimeCleanup: true,
+      resumeOnStartup: false,
+      resumePrompt: "Resume working.",
       update: {
         autoCheck: true,
         autoDownload: true,
@@ -138,6 +140,8 @@ describe("chief protocol schemas & labels", () => {
         config: {
           relayEndpoints: [],
           idleRuntimeCleanup: true,
+          resumeOnStartup: false,
+          resumePrompt: "Resume working.",
           update: {
             autoCheck: true,
             autoDownload: true,

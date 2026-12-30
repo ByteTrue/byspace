@@ -171,6 +171,8 @@ function defaultResponses(): RequestHandler {
             config: {
               relayEndpoints: [],
               idleRuntimeCleanup: true,
+              resumeOnStartup: false,
+              resumePrompt: "Resume working.",
               update: {
                 autoCheck: true,
                 autoDownload: true,

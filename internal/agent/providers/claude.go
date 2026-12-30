@@ -1917,7 +1917,7 @@ func (s *ClaudeSession) RewindCapabilities() RewindCapabilities {
 func (s *ClaudeSession) RewindConversation(ctx context.Context, messageID string) error {
 	prepared, err := s.prepareClaudeConversationRewind(ctx, messageID)
 	if err != nil {
-		return err
+		return sdk.RewindRefused{Err: err}
 	}
 	committed := false
 	defer func() {
@@ -2023,7 +2023,7 @@ func (s *ClaudeSession) commitClaudeConversationRewind(prepared *claudePreparedC
 func (s *ClaudeSession) RewindConversationAndFiles(ctx context.Context, messageID string) error {
 	prepared, err := s.prepareClaudeConversationRewind(ctx, messageID)
 	if err != nil {
-		return err
+		return sdk.RewindRefused{Err: err}
 	}
 	committed := false
 	defer func() {

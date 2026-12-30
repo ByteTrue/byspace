@@ -3,6 +3,7 @@ import type {
   AgentCapabilityFlags,
   AgentFeature,
   AgentHandoffRecovery,
+  AgentRewindRecovery,
   AgentProvider,
 } from "@/protocol/agent-types";
 import type { ViewedTimelineStatus } from "@/timeline/viewed-timeline-sync";
@@ -26,6 +27,7 @@ export interface AgentScreenAgent {
   features?: readonly AgentFeature[];
   lastError?: string | null;
   handoffRecovery?: AgentHandoffRecovery | null;
+  rewindRecovery?: AgentRewindRecovery | null;
   projectPlacement?: {
     projectKey?: string;
     projectName?: string;

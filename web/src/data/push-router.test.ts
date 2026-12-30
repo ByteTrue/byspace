@@ -40,6 +40,8 @@ const daemonConfig: MutableDaemonConfig = {
   metadataGeneration: { providers: [] },
   autoArchiveAfterMerge: false,
   idleRuntimeCleanup: true,
+  resumeOnStartup: false,
+  resumePrompt: "Resume working.",
   appendSystemPrompt: "",
   update: { autoCheck: true, autoDownload: true, idleAutoRestart: true, checkIntervalMinutes: 360 },
   keepAwake: "system",
