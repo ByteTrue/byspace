@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/agent/pi"
+	"github.com/ByteTrue/byspace/internal/agent/sdk"
 )
 
 // Timeline projection: folding the raw per-delta timeline into the rows the client renders.
@@ -66,7 +67,7 @@ func makeCanonicalEntries(rows []pi.TimelineEntry) []projectedEntry {
 		start := timelineSeqStartOf(row)
 		end := timelineSeqEndOf(row)
 		out = append(out, projectedEntry{
-			Item:            row.Item,
+			Item:            sdk.LimitTimelineItemContent(row.Item),
 			TurnID:          row.TurnID,
 			Timestamp:       row.Timestamp,
 			SeqStart:        start,

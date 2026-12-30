@@ -2,7 +2,9 @@ package sdk
 
 import (
 	"fmt"
+	"maps"
 	"strings"
+	"unicode/utf8"
 )
 
 // QuestionResponseHeader is the answers-map key the client uses for extension questions.
@@ -152,4 +154,56 @@ func ExtractResultText(result any) string {
 	default:
 		return fmt.Sprintf("%v", v)
 	}
+}
+
+// ToolCallContentMaxLength is the byte budget for a tool's projected text.
+const ToolCallContentMaxLength = 64 * 1024
+
+// LimitTimelineItemContent keeps the longest UTF-8 prefix within the budget of each
+// bounded output field. Copy only maps that change so a projection cannot alter an
+// earlier snapshot of the same call.
+func LimitTimelineItemContent(item TimelineItem) TimelineItem {
+	if item.Type != "tool_call" {
+		return item
+	}
+	detail, ok := item.Detail.(map[string]any)
+	if !ok {
+		return item
+	}
+	switch detail["type"] {
+	case "shell":
+		item.Detail = limitToolTextField(detail, "output")
+		if item.Status == "failed" {
+			switch failure := item.Error.(type) {
+			case string:
+				item.Error = limitToolText(failure)
+			case map[string]any:
+				item.Error = limitToolTextField(failure, "content")
+			}
+		}
+	case "plain_text":
+		item.Detail = limitToolTextField(detail, "text")
+	}
+	return item
+}
+
+func limitToolTextField(record map[string]any, key string) map[string]any {
+	text, _ := record[key].(string)
+	if len(text) <= ToolCallContentMaxLength {
+		return record
+	}
+	bounded := maps.Clone(record)
+	bounded[key] = limitToolText(text)
+	return bounded
+}
+
+func limitToolText(text string) string {
+	if len(text) <= ToolCallContentMaxLength {
+		return text
+	}
+	cut := ToolCallContentMaxLength
+	for cut > 0 && !utf8.RuneStart(text[cut]) {
+		cut--
+	}
+	return text[:cut]
 }

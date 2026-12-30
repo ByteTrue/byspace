@@ -506,8 +506,11 @@ func (s *Session) handleRawEvent(ev map[string]any) {
 		if idx, ok := s.toolIndexByID[callID]; ok && idx >= 0 && idx < len(s.timeline) {
 			args := s.toolArgsByID[callID]
 			visible := s.sentItemLocked(idx)
-			s.timeline[idx].Item.Detail = BuildToolCallDetail(toolName, args, ev["partialResult"])
-			if s.frames.AddToolCall(idx, s.timeline[idx].Item, s.activeTurnID, visible) {
+			item := s.timeline[idx].Item
+			item.Detail = BuildToolCallDetail(toolName, args, ev["partialResult"])
+			item = sdk.LimitTimelineItemContent(item)
+			s.timeline[idx].Item = item
+			if s.frames.AddToolCall(idx, item, s.activeTurnID, visible) {
 				extraEvents = append(extraEvents, s.flushFramesLocked()...)
 			}
 		}
