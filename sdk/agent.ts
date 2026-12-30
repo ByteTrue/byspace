@@ -1,3 +1,4 @@
+import { ToolPolicySchema } from "../web/src/protocol/domains/agent-payloads.js";
 import { DeliveryUnconfirmedError } from "../web/src/daemon/delivery-error.js";
 import { UnconfirmedDelivery } from "./agent-types.js";
 import type { DaemonConnection } from "../web/src/daemon/daemon-connection.js";
@@ -195,8 +196,9 @@ export function createAgentClient(
       return result;
     },
     async create(input) {
-      if ("toolPolicy" in input || "config" in input)
-        throw new Error("Nested config and tool policy are unsupported for SDK Agent creation");
+      if ("config" in input) throw new Error("Nested config is unsupported for SDK Agent creation");
+      if ("toolPolicy" in input && !ToolPolicySchema.safeParse(input.toolPolicy).success)
+        throw new Error("Invalid or unsupported tool policy");
       if (input.outputSchema && !input.initialPrompt?.trim())
         throw new Error("Structured output requires an initial prompt");
       requireId(input.workspaceId);

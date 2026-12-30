@@ -30,6 +30,11 @@ func (s *Server) nativeArchiveLaunch(rec store.AgentRecord, handle string, selec
 	if handle == "" || !ok || !driver.SupportsNativeArchive() {
 		return providers.LaunchConfig{}, nil
 	}
+	// A restricted Pi session has no native archive operation. Never hand
+	// its persisted identity to a newly configured native archive driver.
+	if toolExecution(rec) != "" {
+		return providers.LaunchConfig{}, errors.New("cannot change providers under an Agent tool policy")
+	}
 	if err := selection.CheckSelection(); err != nil {
 		return providers.LaunchConfig{}, err
 	}

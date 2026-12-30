@@ -21,6 +21,9 @@ type customMessageRequest struct {
 }
 
 func (s *Session) appendCustomMessage(ctx context.Context, msg customMessageRequest) error {
+	if err := s.checkToolGuard(ctx); err != nil {
+		return err
+	}
 	id := fmt.Sprintf("notify_%d", time.Now().UnixNano())
 	payload, err := json.Marshal(map[string]any{
 		"text": msg.Text, "requestId": id, "customType": msg.CustomType, "display": msg.Display,

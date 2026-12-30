@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -2876,6 +2877,10 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 	checker := s.scopeCheckerForRequest(ctx, sink)
 	if checker != nil && !checker.bindCreate(&req) {
 		s.denyAgentTarget(ctx, sink, "agent.create.request", req.RequestID)
+		return
+	}
+	if !jsontext.Value(raw).IsValid() {
+		_ = s.sendSessionMsg(ctx, sink, "agent.create.response", map[string]any{"status": "agent_create_failed", "requestId": req.RequestID, "error": "invalid Agent request or duplicate tool policy field"})
 		return
 	}
 	result, err := s.commands().createAgent(ctx, req)

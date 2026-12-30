@@ -40,6 +40,7 @@ type AgentPersistenceHandle struct {
 
 // AgentConfig mirrors SerializableAgentConfig in StoredAgentRecord.
 type AgentConfig struct {
+	ToolExecution    string                         `json:"toolExecution,omitempty"`
 	ModeID           *string                        `json:"modeId,omitempty"`
 	Model            *string                        `json:"model,omitempty"`
 	ThinkingOptionID *string                        `json:"thinkingOptionId,omitempty"`

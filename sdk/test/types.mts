@@ -11,6 +11,13 @@ await client.getDaemonStatus({ timeout: "5000" });
 const invalid: string = status.pid;
 void invalid;
 const agent = await client.agent.create({ provider: "pi", cwd: "/tmp/example", workspaceId: "ws" });
+const scoped = { provider: "pi", cwd: "/tmp/example", workspaceId: "ws" };
+await client.agent.create({ ...scoped, toolPolicy: { execution: "none" } });
+await client.agent.create({ ...scoped, toolPolicy: { execution: "read-only" } });
+// @ts-expect-error No provider supports both constraints together.
+await client.agent.create({ ...scoped, toolPolicy: { execution: "none" }, outputSchema: {} });
+// @ts-expect-error Permission preapproval is not an execution restriction.
+await client.agent.create({ ...scoped, toolPolicy: { preapproved: [] } });
 const same = await client.agent.get(agent.id);
 const workspace: string | undefined = same?.workspaceId;
 void workspace;

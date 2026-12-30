@@ -60,7 +60,7 @@ copyFileSync(join(root, "LICENSE"), join(licenseDir, "BySpace.txt"));
 // The public declarations use the same generated protocol types as the daemon client.
 const generated = join(root, "web/src/protocol/generated/domains");
 const protocol = ts.createProgram(
-  ["workspace-messages", "terminal-messages", "schedule-rpc"].map((domain) =>
+  ["agent-messages", "workspace-messages", "terminal-messages", "schedule-rpc"].map((domain) =>
     join(generated, `${domain}.gen.ts`),
   ),
   {

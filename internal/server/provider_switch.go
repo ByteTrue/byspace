@@ -59,6 +59,9 @@ func (s *Server) switchProviderForTurn(ctx context.Context, id string, choice pr
 		s.mu.Unlock()
 		return old, release, nil
 	}
+	if toolExecution(old.recordSnapshot()) != "" {
+		return fail(errors.New("cannot switch providers under an Agent tool policy"))
+	}
 	// Never reinterpret steer as permission to move a running conversation.
 	if (old.session.Status() == "running") && !interrupt {
 		return fail(errors.New("provider switch requires an idle agent or explicit interrupt"))

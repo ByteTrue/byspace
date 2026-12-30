@@ -23,6 +23,10 @@ func (s *Session) RewindSupport() (conversation, files, both bool) {
 // command, which calls `ctx.navigateTree(targetId)` inside the pi process. Prompts it, then
 // waits for the BYSPACE_COMMAND_RESULT notification that carries the outcome.
 func (s *Session) RewindConversation(ctx context.Context, messageID string) error {
+	if err := s.checkToolGuard(ctx); err != nil {
+		// The command inventory check precedes any tree navigation request.
+		return sdk.RewindRefused{Err: err}
+	}
 	target := strings.TrimSpace(messageID)
 	if target == "" {
 		return sdk.RewindRefused{Err: fmt.Errorf("pi rewind requires a user message id")}
