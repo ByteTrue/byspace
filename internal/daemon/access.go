@@ -112,6 +112,7 @@ type accessData struct {
 // worker, access changes and observations are serialized; never publish a
 // change, including consuming an invite, before its durable replacement.
 type access struct {
+	serviceHealth       map[string]string
 	serviceProvider     serviceProvider
 	exposures           map[string]serviceGrant
 	scriptRevision      map[string]string

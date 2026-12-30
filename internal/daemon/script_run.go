@@ -47,6 +47,14 @@ func ScriptGrant(home, path, name, action, revision string) (result, error) {
 		cfg.digest += digest
 		entry = result{"allocator": policy["portScript"], "sha256": digest, "size": len(helper)}
 	}
+	if name == "@terminals" {
+		if entry != nil {
+			return nil, errors.New("reserved terminal name")
+		}
+		if terms := terminalSpecs(cfg); len(terms) > 0 {
+			entry = result{"terminals": terms}
+		}
+	}
 	if name == "@setup" || name == "@teardown" {
 		if entry != nil {
 			return nil, errors.New("reserved lifecycle name")
@@ -129,6 +137,7 @@ func (a *access) scriptRows(id string, cfg scriptConfig) []result {
 			r["lifecycle"] = "running"
 			if h.Info.Port > 0 {
 				r["port"] = h.Info.Port
+				r["health"] = nullable(a.serviceHealth[h.Info.ID])
 			}
 		} else {
 			r["exitCode"] = *h.Info.ExitCode
@@ -168,7 +177,7 @@ func shellCommand(cmd string) (string, []string) {
 	return "/bin/sh", []string{"-c", cmd}
 }
 func (a *access) runScript(id, path, name string, cfg scriptConfig) error {
-	if name == "@port" || name == "@setup" || name == "@teardown" {
+	if name == "@terminals" || name == "@port" || name == "@setup" || name == "@teardown" {
 		return invalid
 	}
 	s := cfg.scripts[name]
@@ -184,7 +193,7 @@ func (a *access) runScript(id, path, name string, cfg scriptConfig) error {
 	}
 	command, args := shellCommand(s["command"].(string))
 	info := terminal.Info{ID: rand.Text(), Name: name, WorkspaceID: id, Cwd: path, IsScript: true, CreatedAt: nowISO()}
-	env := []string{"BYSPACE_SCRIPTNAME=" + name, "BYSPACE_WORKSPACE_ID=" + id, "BYSPACE_WORKTREE_PATH=" + path}
+	env := append(a.workspaceEnv(id, path), "BYSPACE_SCRIPTNAME="+name)
 	if s["type"] == "service" {
 		ports, extra, err := a.serviceEnv(id, path, name, cfg)
 		if err != nil {
@@ -234,8 +243,7 @@ func (a *access) scriptCommand(id, name, action string) (result, error) {
 		if h == nil || h.Info.ExitCode != nil {
 			return nil, errors.New("script_not_running")
 		}
-		a.releaseService(h.Info.ID)
-		delete(a.scriptRevision, h.Info.ID)
+		a.detachService(h.Info.ID)
 		if e = h.Kill(); e != nil {
 			return nil, e
 		}

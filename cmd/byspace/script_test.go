@@ -267,3 +267,81 @@ func TestScriptPortHelper(t *testing.T) {
 		t.Fatal("changed allocator ran")
 	}
 }
+
+func TestScriptServiceArchive(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("isolated Linux socket fixture")
+	}
+	if _, e := os.Stat("/usr/bin/python3"); e != nil {
+		t.Skip("fixture requires python3")
+	}
+	f := newWorktreeFixture(t)
+	f.write("byspace.json", `{"scripts":{"demo":{"type":"service","command":"exec /usr/bin/python3 -I -S -c 'import os,socket,time; s=socket.socket(); s.bind((os.environ[\"HOST\"],int(os.environ[\"BYSPACE_PORT\"]))); s.listen(1); print(\"ready\",flush=True); time.sleep(90)'"}}}`)
+	w := f.create(record{"kind": "directory", "path": f.root})
+	f.approve("demo")
+	started := f.ok("script", "start", "demo", "--cwd", f.root)
+	id := started["terminalId"].(string)
+	defer f.cmd("terminal", "kill", id).Run()
+	for deadline := time.Now().Add(6 * time.Second); ; {
+		v := f.ok("script", "ls", "--cwd", f.root)["scripts"].([]any)[0].(record)
+		if v["health"] == "healthy" {
+			t.Log(v)
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal(v)
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+	f.c.SetReadDeadline(time.Now().Add(10 * time.Second))
+	if got := f.archive(w["id"], true); got["error"] != nil {
+		t.Fatal(got)
+	}
+	listener, e := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%.0f", started["port"]))
+	if e != nil {
+		t.Fatal(e)
+	}
+	listener.Close()
+	if v := rpc(t, f.c, record{"type": "workspace.archive.undo.request", "workspaceId": w["id"]}, "workspace.archive.undo.response"); v["error"] != nil {
+		t.Fatal(v)
+	}
+	if v := f.ok("script", "ls", "--cwd", f.root)["scripts"].([]any)[0].(record); v["lifecycle"] != "stopped" || v["terminalId"] != nil {
+		t.Fatal(v)
+	}
+}
+
+func TestScriptApprovedWorktreeTerminal(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX fixture")
+	}
+	f := newWorktreeFixture(t)
+	f.write("byspace.json", `{"worktree":{"setup":"echo ready > prepared","terminals":[{"name":"Fixture","command":"read value < prepared && echo $value-$BYSPACE_BRANCH_NAME; read x"}]}}`)
+	f.git("add", "byspace.json")
+	f.git("commit", "-m", "fixture")
+	f.approve("@setup")
+	f.approve("@terminals")
+	w := f.create(record{"kind": "worktree", "cwd": f.root, "worktreeSlug": "custom"})
+	id := w["id"].(string)
+	for deadline := time.Now().Add(16 * time.Second); ; {
+		list := f.ok("terminal", "ls", "--workspace", id)["terminals"].([]any)
+		if len(list) > 0 {
+			if len(list) != 1 || list[0].(record)["name"] != "Fixture" {
+				t.Fatal(list)
+			}
+			term := list[0].(record)["id"].(string)
+			defer f.cmd("terminal", "kill", term).Run()
+			if got := f.ok("terminal", "capture", term)["lines"].([]any)[0]; got != "ready-custom" {
+				t.Fatal(got)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal(list)
+		}
+		time.Sleep(80 * time.Millisecond)
+	}
+	f.c.SetReadDeadline(time.Now().Add(10 * time.Second))
+	if result := f.archive(id, true); result["removedDirectory"] != true {
+		t.Fatal(result)
+	}
+}

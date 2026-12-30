@@ -132,10 +132,17 @@ func (a *access) lifecycleFor(p *peer, id, path, phase string) (l lifecycle, e e
 }
 func (a *access) beginSetup(p *peer, id, path string) (bool, error) {
 	l, e := a.lifecycleFor(p, id, path, "setup")
-	if e != nil || len(lifecycleCommands(l.cfg, "setup")) == 0 {
+	if e != nil {
 		return false, e
 	}
-	if !a.lifecycleAllowed(l) {
+	check := l
+	if len(lifecycleCommands(l.cfg, "setup")) == 0 {
+		if len(terminalSpecs(l.cfg)) == 0 {
+			return false, nil
+		}
+		check.phase = "terminals"
+	}
+	if !a.lifecycleAllowed(check) {
 		e = a.saveLifecycle(id, "setup", l.snapshot("blocked", "Local approval required for this worktree revision"))
 		return false, e
 	}
@@ -238,6 +245,21 @@ func (a *access) runLifecycle(ctx context.Context, l lifecycle) error {
 		}
 		record["status"] = "completed"
 	}
+	if l.phase == "setup" {
+		l2 := l
+		l2.phase = "terminals"
+		for _, spec := range terminalSpecs(l.cfg) {
+			if ctx.Err() != nil || !a.lifecycleAllowed(l2) {
+				break
+			}
+			command, args := shellCommand(str(spec["command"]))
+			_, e := a.createTerminal(terminalRequest{WorkspaceID: l.id, Cwd: l.path, Name: str(spec["name"]), Command: command, Args: args})
+			if e != nil {
+				return fail("Worktree terminal failed to start")
+			}
+			a.terminalsChanged()
+		}
+	}
 	s["status"] = "completed"
 	return a.saveLifecycle(l.id, l.phase, s)
 }
@@ -297,4 +319,27 @@ func (a *access) publishSetupStatus(id, status string) {
 	if d.storeWorkspace(w, nil) == nil && tx.Commit() == nil {
 		a.publishWorkspaces(d.changes)
 	}
+}
+
+func terminalSpecs(cfg scriptConfig) []result {
+	entries, _ := object(cfg.raw["worktree"])["terminals"].([]any)
+	var specs []result
+	for _, entry := range entries {
+		spec := object(entry)
+		if strings.TrimSpace(str(spec["command"])) != "" {
+			specs = append(specs, spec)
+		}
+	}
+	return specs
+}
+func (a *access) workspaceEnv(id, path string) []string {
+	env := []string{"BYSPACE_WORKSPACE_ID=" + id, "BYSPACE_WORKTREE_PATH=" + path}
+	var source, branch string
+	if a.db.QueryRow("SELECT source,branch FROM managed_trees WHERE path=?", path).Scan(&source, &branch) == nil {
+		env = append(env, "BYSPACE_SOURCE_CHECKOUT_PATH="+source, "BYSPACE_ROOT_PATH="+source, "BYSPACE_BRANCH_NAME="+branch)
+		if port, ok := object(a.lifecycleSnapshot(id, "setup")["detail"])["port"].(float64); ok && port > 0 {
+			env = append(env, "BYSPACE_WORKTREE_PORT="+strconv.Itoa(int(port)))
+		}
+	}
+	return env
 }

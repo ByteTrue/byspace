@@ -53,13 +53,18 @@ func (a *access) track(h *terminal.Handle) {
 	if h.Info.ExitCode != nil {
 		return
 	}
+	if h.Info.IsScript && h.Info.Port > 0 {
+		if a.serviceHealth == nil {
+			a.serviceHealth = map[string]string{}
+		}
+		a.monitorService(id, 0)
+	}
 	go func() {
 		h.Wait()
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		if a.terminals[id] == h {
-			a.releaseService(id)
-			delete(a.scriptRevision, id)
+			a.detachService(id)
 			delete(a.terminals, id)
 			if h.Info.IsScript {
 				if done, e := h.Completed(); e == nil {
@@ -112,7 +117,7 @@ func (a *access) createTerminal(r terminalRequest) (terminal.Info, error) {
 		r.Size = &terminal.Size{Rows: 24, Cols: 80}
 	}
 	info := terminal.Info{ID: r.TerminalID, Cwd: path, WorkspaceID: id, Name: r.Name, CreatedAt: nowISO()}
-	h, err := terminal.Start(a.home, terminal.Launch{Info: info, Command: r.Command, Args: r.Args, Size: *r.Size})
+	h, err := terminal.Start(a.home, terminal.Launch{Info: info, Env: a.workspaceEnv(id, path), Command: r.Command, Args: r.Args, Size: *r.Size})
 	if err != nil {
 		return terminal.Info{}, err
 	}
@@ -245,8 +250,7 @@ func (a *access) terminalFrame(p *peer, b []byte) bool {
 		h := a.terminals[r.TerminalID]
 		ok := h != nil && h.Kill() == nil
 		if ok {
-			a.releaseService(r.TerminalID)
-			delete(a.scriptRevision, r.TerminalID)
+			a.detachService(r.TerminalID)
 			delete(a.terminals, r.TerminalID)
 		}
 		out["terminalId"], out["success"] = r.TerminalID, ok
@@ -272,9 +276,15 @@ func (a *access) archiveTerminals(workspaceID string) {
 				}
 			}
 		}
+		a.detachService(id)
 		h.Kill()
-		a.releaseService(id)
-		delete(a.scriptRevision, id)
+		if h.Info.IsScript && h.Info.ExitCode == nil {
+			if h.WaitForExit() == nil {
+				if done, e := h.Completed(); e == nil {
+					done.Forget()
+				}
+			}
+		}
 		delete(a.terminals, id)
 		changed = true
 	}

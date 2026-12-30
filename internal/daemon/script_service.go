@@ -20,6 +20,11 @@ type serviceGrant struct {
 	view    result
 }
 
+func (a *access) detachService(id string) {
+	a.releaseService(id)
+	delete(a.scriptRevision, id)
+	delete(a.serviceHealth, id)
+}
 func (a *access) releaseService(id string) {
 	if grant, ok := a.exposures[id]; ok {
 		delete(a.exposures, id)

@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/config"
@@ -212,4 +213,36 @@ func (a *access) portFromHelper(path, id, name, helper string, cfg scriptConfig,
 		return 0, errors.New("portScript must print one TCP port")
 	}
 	return freePort(int(n), int(n), reserved)
+}
+
+// Health is advisory only. A bind check sends no traffic to an unrelated
+// listener and must never be used as evidence of ownership for publication.
+func (a *access) monitorService(id string, failures int) {
+	time.AfterFunc(3*time.Second, func() {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		h := a.terminals[id]
+		if h == nil || h.Info.ExitCode != nil {
+			return
+		}
+		old := a.serviceHealth[id]
+		listener, e := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: h.Info.Port})
+		if listener != nil {
+			listener.Close()
+		}
+		if errors.Is(e, syscall.EADDRINUSE) {
+			a.serviceHealth[id] = "healthy"
+			failures = 0
+		} else {
+			failures++
+			if failures >= 2 {
+				a.serviceHealth[id] = "unhealthy"
+				a.releaseService(id)
+			}
+		}
+		if old != a.serviceHealth[id] {
+			a.scriptsChanged(h.Info.WorkspaceID)
+		}
+		a.monitorService(id, failures)
+	})
 }
