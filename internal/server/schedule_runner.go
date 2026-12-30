@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	agentlabels "github.com/ByteTrue/byspace/internal/agent/labels"
 	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
 	agenttitle "github.com/ByteTrue/byspace/internal/agent/title"
@@ -156,6 +157,11 @@ func (s *Server) executeScheduledRun(ctx context.Context, sched schedule.StoredS
 	}, nil
 }
 
+func heartbeatTarget(rec *store.AgentRecord) bool {
+	return rec != nil && !rec.Internal && rec.ArchivedAt == nil &&
+		!isClientHiddenAgent(*rec) && !agentlabels.IsChiefSession(rec.Labels)
+}
+
 // executeHeartbeatRun prompts the schedule's agent with the fire notice and waits for the turn.
 func (s *Server) executeHeartbeatRun(ctx context.Context, sched schedule.StoredSchedule, run schedule.RunHandle) (schedule.ExecutionResult, error) {
 	agentID := sched.Target.AgentID
@@ -169,25 +175,104 @@ func (s *Server) executeHeartbeatRun(ctx context.Context, sched schedule.StoredS
 	if record.ArchivedAt != nil {
 		return schedule.ExecutionResult{}, schedule.TargetGoneError{Reason: fmt.Sprintf("Agent %s is archived", agentID)}
 	}
-	mp, err := s.ensureAgentLoaded(agentID)
+	if !heartbeatTarget(record) {
+		return schedule.ExecutionResult{}, schedule.TargetGoneError{Reason: "Heartbeat requires an ordinary Agent"}
+	}
+	mp, err := s.admitPrompt(agentID)
 	if err != nil {
 		return schedule.ExecutionResult{}, err
 	}
-	if turnID, _ := mp.session.ActiveTurn(); turnID != "" || mp.session.Status() == "running" {
-		return schedule.ExecutionResult{}, fmt.Errorf("Agent %s already has an active run", agentID)
-	}
-	prompt := sdk.FormatSystemNotificationPrompt(scheduleFireBody(sched, run.ID))
-	if _, err := s.runScheduledTurn(ctx, mp, prompt); err != nil {
+	messageID := newMessageID()
+	err = s.startHeartbeat(ctx, mp, sched, run, messageID)
+	s.releasePromptAdmission(mp)
+	if err != nil {
 		return schedule.ExecutionResult{}, err
 	}
-	if err := s.scheduledTurnError(mp); err != nil {
-		return schedule.ExecutionResult{}, err
+
+	// A manual interrupt can start another turn before this waiter wakes.
+	// Never attribute that turn's output or failure to the Heartbeat.
+	outcome := mp.waitTurn(ctx, turnSelector{MessageID: messageID})
+	if outcome.state != turnCompleted {
+		if outcome.problem == "" {
+			return schedule.ExecutionResult{}, fmt.Errorf("Heartbeat turn %s", outcome.state)
+		}
+		return schedule.ExecutionResult{}, fmt.Errorf("Heartbeat turn %s: %s", outcome.state, outcome.problem)
 	}
 	var output *string
-	if last := strings.TrimSpace(mp.session.LastAssistantText()); last != "" {
-		output = &last
+	for _, entry := range mp.runtimeTimeline() {
+		if entry.TurnID == outcome.id && entry.Item.Type == "assistant_message" {
+			if last := strings.TrimSpace(entry.Item.Text); last != "" {
+				output = &last
+			}
+		}
 	}
 	return schedule.ExecutionResult{AgentID: &agentID, Output: output}, nil
+}
+
+func (s *Server) startHeartbeat(ctx context.Context, mp *managedAgent, sched schedule.StoredSchedule, run schedule.RunHandle, messageID string) error {
+	// A scheduled prompt must neither interrupt nor steer. Reserve the same
+	// transition as a manual send before examining the provider's idle state.
+	change := new(turnTransition)
+	if !mp.transition.CompareAndSwap(nil, change) {
+		return errors.New("agent turn change in progress")
+	}
+	defer mp.transition.CompareAndSwap(change, nil)
+	if turnID, _ := mp.session.ActiveTurn(); turnID != "" || mp.session.Status() == "running" || len(mp.session.PendingPermissions()) > 0 {
+		return fmt.Errorf("Agent %s already has an active run or pending approval", sched.Target.AgentID)
+	}
+	text := sdk.FormatSystemNotificationPrompt(scheduleFireBody(sched, run.ID))
+	mp.session.SetNextOptimisticMessageID(messageID)
+	rec, err := s.claimHeartbeat(ctx, mp, run, sched.Target.AgentID)
+	if err != nil {
+		mp.session.SetNextOptimisticMessageID("")
+		return err
+	}
+	change.prompting.Store(true)
+	if err := s.promptSession(ctx, mp, text, nil, messageID); err != nil {
+		return err
+	}
+	s.appendSubmittedPromptRow(rec, mp.session, messageID, text)
+	return nil
+}
+
+// Serialize the durable handoff with archive, but never hold the lifecycle
+// gate while waiting for a provider or a turn to finish.
+func (s *Server) claimHeartbeat(ctx context.Context, mp *managedAgent, run schedule.RunHandle, id string) (store.AgentRecord, error) {
+	defer s.beginLifecycleMutation(id)()
+	if err := ctx.Err(); err != nil {
+		return store.AgentRecord{}, err
+	}
+	target, err := s.store.GetAgent(id)
+	if err != nil {
+		return store.AgentRecord{}, err
+	}
+	if !heartbeatTarget(target) {
+		return store.AgentRecord{}, schedule.TargetGoneError{Reason: "Heartbeat target no longer available"}
+	}
+	snapshot, ok := s.snapshotAgentRuntime(id)
+	if !ok || snapshot.runtime != mp || snapshot.runtimeClosing || snapshot.serverClosing ||
+		snapshot.idleRestartCommitted || snapshot.admittedPrompts != 1 || snapshot.settlingTurns != 0 {
+		return store.AgentRecord{}, errors.New("heartbeat target is busy or changed")
+	}
+	rec := snapshot.agentRecord
+	if target.WorkspaceID != rec.WorkspaceID || target.Cwd != rec.Cwd {
+		return store.AgentRecord{}, errors.New("heartbeat target workspace changed")
+	}
+	if turn, _ := mp.session.ActiveTurn(); turn != "" || mp.session.Status() != "idle" || len(mp.session.PendingPermissions()) > 0 {
+		return store.AgentRecord{}, errors.New("heartbeat target is not idle")
+	}
+	// A held queue can look idle even though a user has reserved the next turn.
+	queue, err := s.store.ReadAgentQueue(id)
+	if err != nil {
+		return store.AgentRecord{}, err
+	}
+	if len(queue.Items) != 0 {
+		return store.AgentRecord{}, errors.New("heartbeat target has pending messages")
+	}
+	if err := run.RecordWorkspace(rec.WorkspaceID, &id); err != nil {
+		return store.AgentRecord{}, err
+	}
+	return s.stampAgentPrompt(mp)
 }
 
 // scheduleFireBody is what a heartbeat's agent reads: which schedule fired, then its prompt.
