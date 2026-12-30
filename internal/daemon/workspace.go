@@ -163,7 +163,7 @@ func (d *directoryTx) createWorkspace(r directoryRequest) (result, error) {
 				return nil, err
 			}
 		}
-		p, err := d.project(path)
+		p, err := d.checkoutProject(path, r.Source.ProjectID, w)
 		if err != nil {
 			return nil, err
 		}
@@ -173,9 +173,16 @@ func (d *directoryTx) createWorkspace(r directoryRequest) (result, error) {
 		for _, k := range []string{"projectId", "projectKind", "projectRootPath", "projectDisplayName", "projectCustomName"} {
 			w[k] = p[k]
 		}
-		if w["projectKind"] == "git" {
+		if w["projectKind"] == "git" && w["workspaceKind"] != "worktree" {
 			w["workspaceKind"] = "local_checkout"
 		}
+	case "worktree":
+		var err error
+		path, err = d.newWorktree(r.Source, w)
+		if err != nil {
+			return nil, err
+		}
+		name = w["branch"].(string)
 	case "managed_directory":
 		parent := filepath.Join(d.a.home, "workspaces")
 		if err := os.Mkdir(parent, 0700); err != nil && !errors.Is(err, os.ErrExist) {
