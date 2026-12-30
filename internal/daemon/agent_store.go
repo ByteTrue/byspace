@@ -330,7 +330,37 @@ func (a *access) timeline(r agentRead) (result, error) {
 	}
 	// The provider assigns turn IDs after the user prompt is committed. Join
 	// the immutable prompt to its receipt when serving either history view.
-	query := "SELECT " + anchor + ",seq,entry,coalesce(json_extract(entry,'$.turnId'),t.turn,'') FROM " + table + " v LEFT JOIN prompt_turns t ON t.agent=v.agent AND json_extract(entry,'$.item.type')='user_message' AND t.message=json_extract(entry,'$.item.messageId') WHERE v.agent=? AND " + compare + cmp + "? ORDER BY " + compare + " " + order + " LIMIT ?"
+	base := "SELECT " + anchor + ",seq,entry,coalesce(json_extract(entry,'$.turnId'),t.turn,'') FROM " + table + " v LEFT JOIN prompt_turns t ON t.agent=v.agent AND json_extract(entry,'$.item.type')='user_message' AND t.message=json_extract(entry,'$.item.messageId') WHERE v.agent=?"
+	// A whole-turn jump points just past the target prompt. Extend through
+	// its contiguous reply before using the remaining budget for earlier turns.
+	if r.MergeWindow && r.WholeTurns && r.Direction == "before" && bound > 0 {
+		next, err := a.db.Query(base+" AND "+anchor+">=? ORDER BY "+anchor+" LIMIT 200", id, bound-1)
+		if err != nil {
+			return nil, err
+		}
+		var target string
+		for next.Next() {
+			var start, seq int
+			var entry []byte
+			var turn string
+			if err = next.Scan(&start, &seq, &entry, &turn); err != nil {
+				next.Close()
+				return nil, err
+			}
+			if start == bound-1 && target == "" {
+				target = turn
+			}
+			if target == "" || turn != target {
+				break
+			}
+			bound = start + 1
+		}
+		next.Close()
+		if err = next.Err(); err != nil {
+			return nil, err
+		}
+	}
+	query := base + " AND " + compare + cmp + "? ORDER BY " + compare + " " + order + " LIMIT ?"
 	rows, e := a.db.Query(query, id, bound, limit)
 	if e != nil {
 		return nil, e

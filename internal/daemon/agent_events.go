@@ -39,6 +39,7 @@ func (r *agentRun) listen() {
 				}
 			}
 			id := str(r.agent["id"])
+			r.park()
 			delete(r.a.sessions.running, id)
 			r.a.agentChanged(id)
 			if r.control != nil && r.control.steer || r.agent["status"] != "idle" {
