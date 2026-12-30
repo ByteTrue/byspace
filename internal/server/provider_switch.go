@@ -35,6 +35,9 @@ func (s *Server) switchProviderForTurn(ctx context.Context, id string, choice pr
 	}
 	release := s.beginLifecycleMutation(id)
 	fail := func(err error) (*managedAgent, func(), error) { release(); return nil, nil, err }
+	if old.recordSnapshot().Rewind != nil {
+		return fail(store.ErrRewindPending)
+	}
 	if err := old.drainFinalUsage(ctx); err != nil {
 		return fail(err)
 	}
@@ -55,6 +58,9 @@ func (s *Server) switchProviderForTurn(ctx context.Context, id string, choice pr
 		old.admittedPrompts++
 		s.mu.Unlock()
 		return old, release, nil
+	}
+	if toolExecution(old.recordSnapshot()) != "" {
+		return fail(errors.New("cannot switch providers under an Agent tool policy"))
 	}
 	// Never reinterpret steer as permission to move a running conversation.
 	if (old.session.Status() == "running") && !interrupt {

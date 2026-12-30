@@ -143,6 +143,12 @@ export const en = {
       addIssueOrPr_mr: "Add issue or MR",
       dropImagesHere: "Drop images here",
       dropFilesHere: "Drop files here",
+      queueUnavailable: "Queue unavailable",
+      queueChanged: "Could not confirm this change. Check the queue before trying again.",
+      withdrawn: "Withdrawn. Your draft changed while editing.",
+      held: "Queue paused",
+      resume: "Resume queue",
+      queueFiles: " · Attachments ({{count}})",
       editQueuedMessage: "Edit queued message",
       removeQueuedMessage: "Remove queued message",
       deliveryUnknown: "Delivery unconfirmed. Check the conversation before retrying.",
@@ -225,6 +231,19 @@ export const en = {
     },
   },
   agentStream: {
+    find: {
+      label: "Find in conversation",
+      placeholder: "Find text",
+      previous: "Previous match",
+      next: "Next match",
+      close: "Close Find",
+      searching: "Searching…",
+      revealing: "Finding match…",
+      count: "{{current}} of {{total}}",
+      empty: "No matches",
+      failure: "Couldn’t search the conversation",
+      retry: "Retry",
+    },
     empty: "Start chatting with this agent...",
     scrollToBottom: "Scroll to bottom",
     collapseAllToolCalls: "Collapse all tool calls",
@@ -302,6 +321,19 @@ export const en = {
     archived: {
       callout: "This agent is archived",
       unarchive: "Unarchive",
+    },
+    rewindRecovery: {
+      title: "Review this rewind before sending",
+      conversation: "Conversation",
+      files: "Files",
+      applied: "rewound",
+      failed: "failed",
+      unknown: "unknown",
+      unchanged: "unchanged",
+      action: "Reconcile rewind",
+      check: "Check rewind outcome",
+      unsaved: "The Host has not confirmed the replacement session.",
+      hint: "Checking the result won’t resend anything or resume queued work.",
     },
     handoffRecovery: {
       title: "Provider handoff is uncertain",
@@ -3435,6 +3467,15 @@ export const en = {
         instructionsTitle: "Agent instructions",
         systemPromptSectionTitle: "System prompt",
         unavailable: "Connect to this host to manage tools & skills",
+        restartRecovery: {
+          section: "Restart recovery",
+          title: "Resume interrupted agents",
+          description:
+            "When this Host restarts, send a new prompt to eligible agents that were running. This can use provider credits.",
+          edit: "Edit prompt",
+          prompt: "Continuation prompt",
+          changed: "The Host settings changed. Cancel and reopen to review the latest prompt.",
+        },
         idleRuntimeCleanup: {
           sectionTitle: "Idle runtime cleanup",
           sectionHint:

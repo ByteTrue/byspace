@@ -2,7 +2,7 @@
 // The canonical Zod schemas remain the authoring source; this file is derived output.
 
 import { ValidationError, __safeParse } from "./shared.gen.js";
-import type { AgentFeature, AgentFeatureSelect, AgentFeatureToggle, AgentMode, AgentSelectOption, ValidationResult, __ProtocolContract } from "./shared.gen.js";
+import type { AgentFeature, AgentFeatureSelect, AgentFeatureToggle, AgentMode, AgentSelectOption, JsonValue, ValidationResult, __ProtocolContract } from "./shared.gen.js";
 export type { AgentFeature, AgentFeatureSelect, AgentFeatureToggle, AgentMode, AgentSelectOption, JsonValue, ValidationResult, __Issue, __Path } from "./shared.gen.js";
 export { ValidationError };
 
@@ -303,6 +303,7 @@ export interface ListCommandsDraftConfig {
   model?: string;
   thinkingOptionId?: string;
   featureValues?: Record<string, unknown>;
+  providerOptions?: Record<string, JsonValue>;
 }
 
 export interface ListCommandsRequest {
@@ -2172,6 +2173,19 @@ const __contract: __ProtocolContract = {
             },
             "values": {
               "kind": "unknown",
+            },
+          },
+          "optional": true,
+        },
+        {
+          "name": "providerOptions",
+          "type": {
+            "kind": "record",
+            "keys": {
+              "kind": "string",
+            },
+            "values": {
+              "kind": "json",
             },
           },
           "optional": true,

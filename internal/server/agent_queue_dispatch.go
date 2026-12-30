@@ -88,7 +88,7 @@ func (s *Server) wakeAgentQueue(id string) {
 }
 
 func (s *Server) queueSenderAllowed(sender queueSender, rec *store.AgentRecord) bool {
-	if !queueTarget(rec) || rec.WorkspaceID != sender.WorkspaceID || rec.Cwd != sender.Cwd || sender.AccountID == "" {
+	if !queueVisible(rec) || rec.WorkspaceID != sender.WorkspaceID || rec.Cwd != sender.Cwd || sender.AccountID == "" {
 		return false
 	}
 	if checker := s.newScopeChecker(sender.Scope); checker != nil && !checker.allowsAgentRecord(*rec) {
@@ -166,18 +166,22 @@ func (s *Server) dispatchQueuedPrompt(ctx context.Context, id string) bool {
 	attempt := &queueAttempt{seq: row.Seq}
 	var req sendAgentMessageRequest
 	rec, readErr := s.store.GetAgent(id)
+	if rec != nil && rec.Rewind != nil {
+		return false
+	}
 	if readErr != nil || row.Revoked || json.Unmarshal(row.Sender, &attempt.sender) != nil || json.Unmarshal(row.Content, &req) != nil || req.ProviderSwitch != nil || req.ActiveTurnBehavior != "" || !s.queueSenderAllowed(attempt.sender, rec) {
 		err = errors.New("agent queue target unavailable")
 	} else {
 		req.AgentID = id
 		req.MessageID = row.ID
+		req.ActiveTurnBehavior = row.Promotion
 		req.queued = attempt
 		_, err = s.commands().sendAgentMessage(ctx, req, "")
 	}
 	if err == nil {
 		return true
 	}
-	if errors.Is(err, errQueueBusy) || errors.Is(err, store.ErrQueueChanged) || (!attempt.claimed && ctx.Err() != nil) {
+	if errors.Is(err, store.ErrRewindPending) || errors.Is(err, errQueueBusy) || errors.Is(err, store.ErrQueueChanged) || (!attempt.claimed && ctx.Err() != nil) {
 		return false
 	}
 	epoch := ""

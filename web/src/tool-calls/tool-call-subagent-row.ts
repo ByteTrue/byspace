@@ -63,6 +63,8 @@ export interface ToolCallProps {
   onInlineDetailsHoverChange?: (hovered: boolean) => void;
   onOpenFilePath?: (filePath: string) => void;
   defaultExpanded?: boolean;
+  /** Opens this detail while a conversation occurrence is selected. */
+  revealDetail?: boolean;
   forceInline?: boolean;
   maxDetailHeight?: number;
   /** Streaming content (thinking) keeps its detail scroll pinned to the newest lines. */
@@ -88,6 +90,7 @@ export function areToolCallPropsEqual(previous: ToolCallProps, next: ToolCallPro
   if (previous.onInlineDetailsHoverChange !== next.onInlineDetailsHoverChange) return false;
   if (previous.onOpenFilePath !== next.onOpenFilePath) return false;
   if (previous.defaultExpanded !== next.defaultExpanded) return false;
+  if (previous.revealDetail !== next.revealDetail) return false;
   if (previous.forceInline !== next.forceInline) return false;
   if (previous.maxDetailHeight !== next.maxDetailHeight) return false;
   if (previous.followTail !== next.followTail) return false;

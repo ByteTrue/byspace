@@ -3,6 +3,8 @@ import { expect, test, type Page } from "../support/fixtures";
 import { expectAgentIdle, expectAgentReadyToInterrupt } from "../support/helpers/agent-stream";
 import {
   cancelAgent,
+  dropFileOnComposer,
+  expectAttachmentPill,
   fillComposerDraft,
   expectComposerDraft,
   expectComposerVisible,
@@ -157,3 +159,48 @@ test.describe("Agent message rewind", () => {
     }
   });
 });
+
+for (const width of [1280, 390]) {
+  test(`reconciles a lost rewind reply at width ${width} without resending a private draft`, async ({
+    page,
+  }) => {
+    test.setTimeout(90_000);
+    const agent = await seedMockAgentWorkspace({
+      repoPrefix: "rewind-recovery-",
+      title: "Unconfirmed rewind",
+      model: "ten-second-stream",
+    });
+    try {
+      const completion = await holdRewindCompletion(page, agent.agentId);
+      await openAgentRoute(page, agent);
+      await expectComposerVisible(page);
+      const prompt = "Rewind this single turn";
+      const userMessage = await completeSubmittedTurn(page, agent, prompt);
+      const draft = "Keep this device's private draft";
+      await fillComposerDraft(page, draft);
+      await dropFileOnComposer(page, {
+        name: "private.json",
+        mimeType: "application/json",
+        buffer: Buffer.from("{}"),
+      });
+      await expectAttachmentPill(page, "composer-file-attachment-pill");
+      await completion.settleThenClear();
+      await rewindConversation(page, userMessage, prompt);
+      await completion.waitForDelayedResponse();
+      await page.setViewportSize({ width, height: 844 });
+      await page.reload();
+      const notice = page.getByTestId("agent-rewind-recovery");
+      await expect(notice).toContainText("Conversation · rewound");
+      await expect(notice).toContainText("Files · unchanged");
+      await expectComposerDraft(page, draft);
+      await expectAttachmentPill(page, "composer-file-attachment-pill");
+      await notice.getByRole("button", { name: "Reconcile rewind" }).click();
+      await expect(notice).toHaveCount(0);
+      await expectComposerDraft(page, draft);
+      await expectAttachmentPill(page, "composer-file-attachment-pill");
+      await expect(page.getByTestId("user-message")).toHaveCount(0);
+    } finally {
+      await agent.cleanup();
+    }
+  });
+}

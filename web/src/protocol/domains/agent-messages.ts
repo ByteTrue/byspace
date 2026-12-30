@@ -14,6 +14,7 @@ import { AgentPermissionResponseSchema } from "../agent-schemas.js";
 import { ProjectPlacementPayloadSchema } from "../project-placement.js";
 import { AgentProviderSchema } from "../provider-manifest.js";
 import {
+  AgentRewindRecoverySchema,
   AgentPermissionRequestPayloadSchema,
   AgentPersistenceHandleSchema,
   AgentProviderNoticeSchema,
@@ -249,6 +250,21 @@ export const ListAgentQueueRequestSchema = z.object({
   type: z.literal("agent.queue.list.request"),
   requestId: z.string(),
   agentId: z.string().min(1),
+});
+
+export const WithdrawAgentQueueRequestSchema = z.object({
+  type: z.literal("agent.queue.withdraw.request"),
+  requestId: z.string(),
+  agentId: z.string().min(1),
+  messageId: z.string().min(1),
+});
+
+export const PromoteAgentQueueRequestSchema = z.object({
+  type: z.literal("agent.queue.promote.request"),
+  requestId: z.string(),
+  agentId: z.string().min(1),
+  messageId: z.string().min(1),
+  activeTurnBehavior: ActiveTurnBehaviorSchema,
 });
 
 export const ReopenAgentQueueRequestSchema = z.object({
@@ -587,6 +603,20 @@ export const FetchAgentTimelineRequestMessageSchema = z.object({
   mergeWindow: z.boolean().optional(),
 });
 
+const AgentTimelineSearchTextCursorSchema = z.object({
+  epoch: z.string(),
+  nextSeq: z.number().int().nonnegative(),
+  endSeq: z.number().int().nonnegative(),
+  offset: z.number().int().nonnegative(),
+});
+
+export const AgentTimelineSearchTextListRequestMessageSchema = z.object({
+  type: z.literal("agent.timeline.search_text.list.request"),
+  agentId: z.string(),
+  requestId: z.string(),
+  cursor: AgentTimelineSearchTextCursorSchema.optional(),
+});
+
 export const AgentTimelineListPromptsRequestMessageSchema = z.object({
   type: z.literal("agent.timeline.list_prompts.request"),
   agentId: z.string(),
@@ -755,6 +785,18 @@ export const AgentDetachResponseMessageSchema = z.object({
   payload: AgentActionResponsePayloadSchema,
 });
 
+export const AgentRewindResolveRequestMessageSchema = z.object({
+  type: z.literal("agent.rewind.resolve.request"),
+  agentId: z.string(),
+  requestId: z.string(),
+  attemptId: z.string(),
+  serverId: z.string(),
+  session: z.string(),
+});
+export const AgentRewindResolveResponseMessageSchema = z.object({
+  type: z.literal("agent.rewind.resolve.response"),
+  payload: AgentActionResponsePayloadSchema,
+});
 export const AgentRewindModeSchema = z.enum(["conversation", "files", "both"]);
 
 export const AgentRewindRequestMessageSchema = z.object({
@@ -768,6 +810,7 @@ export const AgentRewindRequestMessageSchema = z.object({
 export const AgentRewindResponseMessageSchema = z.object({
   type: z.literal("agent.rewind.response"),
   payload: z.object({
+    recovery: AgentRewindRecoverySchema.nullable().optional(),
     requestId: z.string(),
     agentId: z.string(),
     ok: z.boolean(),
@@ -1014,6 +1057,24 @@ export const AgentTimelineReplacementMessageSchema = z.object({
   }),
 });
 
+export const AgentTimelineSearchTextListResponseMessageSchema = z.object({
+  type: z.literal("agent.timeline.search_text.list.response"),
+  payload: z.object({
+    requestId: z.string(),
+    agentId: z.string(),
+    epoch: z.string(),
+    rows: z.array(
+      z.object({
+        seq: z.number().int().nonnegative(),
+        kind: z.enum(["user_message", "assistant_message", "reasoning"]),
+        text: z.string(),
+      }),
+    ),
+    nextCursor: AgentTimelineSearchTextCursorSchema.nullable(),
+    error: z.string().nullable(),
+  }),
+});
+
 export const AgentTimelineListPromptsResponseMessageSchema = z.object({
   type: z.literal("agent.timeline.list_prompts.response"),
   payload: z.object({
@@ -1242,9 +1303,34 @@ export const ListAgentQueueResponseSchema = z.object({
         text: z.string(),
         accountId: z.string(),
         author: z.string(),
+        attachmentCount: z.number().int().nonnegative(),
+        editable: z.boolean(),
         state: z.enum(["queued", "dispatching", "unknown"]),
       }),
     ),
+    error: z.string().nullable(),
+  }),
+});
+
+export const WithdrawAgentQueueResponseSchema = z.object({
+  type: z.literal("agent.queue.withdraw.response"),
+  payload: z.object({
+    requestId: z.string(),
+    agentId: z.string().min(1),
+    messageId: z.string().min(1),
+    text: z.string(),
+    images: z.array(ImageAttachmentSchema).optional(),
+    attachments: AgentAttachmentsSchema.optional(),
+    error: z.string().nullable(),
+  }),
+});
+
+export const PromoteAgentQueueResponseSchema = z.object({
+  type: z.literal("agent.queue.promote.response"),
+  payload: z.object({
+    requestId: z.string(),
+    agentId: z.string().min(1),
+    messageId: z.string().min(1),
     error: z.string().nullable(),
   }),
 });

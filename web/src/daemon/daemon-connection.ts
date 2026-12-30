@@ -144,6 +144,7 @@ import type {
 } from "@/protocol/messages";
 import type {
   AgentHandoffRecovery,
+  AgentRewindRecovery,
   AgentPermissionRequest,
   AgentPermissionResponse,
   AgentPersistenceHandle,
@@ -594,7 +595,7 @@ type WriteProjectConfigPayload = Extract<
 type ListCommandsPayload = ListCommandsResponse["payload"];
 type ListCommandsDraftConfig = Pick<
   AgentSessionConfig,
-  "provider" | "cwd" | "modeId" | "model" | "thinkingOptionId" | "featureValues"
+  "provider" | "cwd" | "modeId" | "model" | "thinkingOptionId" | "featureValues" | "providerOptions"
 >;
 export interface WriteProjectConfigInput {
   repoRoot: string;
@@ -677,6 +678,11 @@ export interface FetchAgentTimelineOptions {
   requestId?: string;
   timeout?: number;
 }
+
+export type AgentTimelineSearchTextPayload = Extract<
+  SessionOutboundMessage,
+  { type: "agent.timeline.search_text.list.response" }
+>["payload"];
 
 export type AgentTimelinePromptIndexPayload = Extract<
   SessionOutboundMessage,
@@ -1423,6 +1429,7 @@ export interface AgentClient {
   ): Promise<AgentSkillsSaveResult>;
   archiveAgent(agentId: string): Promise<{ archivedAt: string }>;
   detachAgent(agentId: string): Promise<void>;
+  resolveAgentRewind(agentId: string, recovery: AgentRewindRecovery): Promise<void>;
   resolveAgentHandoff(agentId: string, recovery: AgentHandoffRecovery): Promise<void>;
   setAgentMetadata(
     agentId: string,
@@ -1442,6 +1449,10 @@ export interface AgentClient {
     agentId: string,
     options?: FetchAgentTimelineOptions,
   ): Promise<FetchAgentTimelinePayload>;
+  listAgentTimelineSearchText(
+    agentId: string,
+    cursor?: NonNullable<AgentTimelineSearchTextPayload["nextCursor"]>,
+  ): Promise<AgentTimelineSearchTextPayload>;
   listAgentTimelinePrompts(
     agentId: string,
     options?: { requestId?: string; timeout?: number },
@@ -1495,6 +1506,15 @@ export interface AgentClient {
   ): Promise<number>;
   setChangeWatch(agentId: string, number: number, enabled: boolean): Promise<void>;
   listAgentQueue(agentId: string): Promise<CorrelatedResponsePayload<"agent.queue.list.response">>;
+  withdrawQueuedMessage(
+    agentId: string,
+    messageId: string,
+  ): Promise<CorrelatedResponsePayload<"agent.queue.withdraw.response">>;
+  promoteQueuedMessage(
+    agentId: string,
+    messageId: string,
+    activeTurnBehavior: "steer" | "interrupt",
+  ): Promise<CorrelatedResponsePayload<"agent.queue.promote.response">>;
   reopenAgentQueue(agentId: string, revision: number): Promise<void>;
   getMessageDelivery(
     agentId: string,
@@ -3283,6 +3303,24 @@ class DaemonConnectionImpl
             }),
           };
         }
+        // Older authorization responses use a correlated status rather than rpc_error.
+        const denied = `Permission denied for ${params.message.type}`;
+        if (
+          msg.type === "status" &&
+          msg.payload.status === "error" &&
+          msg.payload.requestId === params.requestId &&
+          msg.payload.error === denied
+        ) {
+          return {
+            kind: "error",
+            error: new DaemonRpcError({
+              requestId: params.requestId,
+              requestType: params.message.type,
+              error: denied,
+              code: "access_denied",
+            }),
+          };
+        }
         const value = params.select(msg);
         if (value === null) {
           return null;
@@ -4269,7 +4307,7 @@ class DaemonConnectionImpl
 
   async createAgent(options: CreateAgentRequestOptions): Promise<AgentSnapshotPayload> {
     const requestId = this.createRequestId(options.requestId);
-    const config = resolveAgentConfig(options);
+    const config = resolveAgentConfig(options, this.lastServerInfoMessage);
 
     const message = SessionInboundMessageSchema.parse({
       type: "agent.create.request",
@@ -4418,6 +4456,21 @@ class DaemonConnectionImpl
     if (!payload.accepted) {
       throw new Error(payload.error ?? "detachAgent rejected");
     }
+  }
+
+  async resolveAgentRewind(agentId: string, recovery: AgentRewindRecovery): Promise<void> {
+    const payload =
+      await this.sendNamespacedCorrelatedSessionRequest<"agent.rewind.resolve.response">({
+        message: {
+          type: "agent.rewind.resolve.request",
+          agentId,
+          attemptId: recovery.attemptId,
+          serverId: recovery.serverId,
+          session: recovery.session,
+        },
+      });
+    if (payload.agentId !== agentId || !payload.accepted)
+      throw new Error(payload.error ?? "Agent rewind remains unresolved");
   }
 
   async resolveAgentHandoff(agentId: string, recovery: AgentHandoffRecovery): Promise<void> {
@@ -4627,6 +4680,8 @@ class DaemonConnectionImpl
     handle: AgentPersistenceHandle,
     overrides?: Partial<AgentSessionConfig>,
   ): Promise<AgentSnapshotPayload> {
+    if (overrides && "toolPolicy" in overrides)
+      throw new Error("Agent tool policy cannot be overridden on resume");
     const requestId = this.createRequestId();
     const message = SessionInboundMessageSchema.parse({
       type: "agent.resume.request",
@@ -4763,6 +4818,32 @@ class DaemonConnectionImpl
       throw new Error(payload.error);
     }
 
+    return payload;
+  }
+
+  async listAgentTimelineSearchText(
+    agentId: string,
+    cursor?: NonNullable<AgentTimelineSearchTextPayload["nextCursor"]>,
+  ): Promise<AgentTimelineSearchTextPayload> {
+    const requestId = this.createRequestId();
+    const message = SessionInboundMessageSchema.parse({
+      type: "agent.timeline.search_text.list.request",
+      agentId,
+      requestId,
+      cursor,
+    });
+    const payload = await this.sendRequest({
+      requestId,
+      message,
+      options: { skipQueue: true },
+      select: (response) =>
+        response.type === "agent.timeline.search_text.list.response" &&
+        response.payload.requestId === requestId &&
+        response.payload.agentId === agentId
+          ? response.payload
+          : null,
+    });
+    if (payload.error) throw new Error(payload.error);
     return payload;
   }
 
@@ -5072,6 +5153,30 @@ class DaemonConnectionImpl
     return payload;
   }
 
+  async withdrawQueuedMessage(agentId: string, messageId: string) {
+    const payload = await this.sendCorrelatedSessionRequest({
+      message: { type: "agent.queue.withdraw.request", agentId, messageId },
+      responseType: "agent.queue.withdraw.response",
+    });
+    if (payload.agentId !== agentId || payload.messageId !== messageId || payload.error)
+      throw new Error(payload.error ?? "Unexpected queue response");
+    return payload;
+  }
+
+  async promoteQueuedMessage(
+    agentId: string,
+    messageId: string,
+    activeTurnBehavior: "steer" | "interrupt",
+  ) {
+    const payload = await this.sendCorrelatedSessionRequest({
+      message: { type: "agent.queue.promote.request", agentId, messageId, activeTurnBehavior },
+      responseType: "agent.queue.promote.response",
+    });
+    if (payload.agentId !== agentId || payload.messageId !== messageId || payload.error)
+      throw new Error(payload.error ?? "Unexpected queue response");
+    return payload;
+  }
+
   async reopenAgentQueue(agentId: string, revision: number) {
     const payload = await this.sendCorrelatedSessionRequest({
       message: { type: "agent.queue.reopen.request", agentId, revision },
@@ -5157,9 +5262,12 @@ class DaemonConnectionImpl
         return msg.payload;
       },
     });
-    if (!payload.ok) {
+    if (!payload.ok || payload.agentId !== agentId) {
       throw new Error(payload.error ?? "Agent rewind failed");
     }
+    // Acknowledge only the successful response to this live request. A lost
+    // reply leaves the Host's fence visible until someone reviews it.
+    if (payload.recovery) await this.resolveAgentRewind(agentId, payload.recovery);
     return payload;
   }
 
@@ -8922,6 +9030,7 @@ function createAgentClient(connection: DaemonConnectionImpl): AgentClient {
     saveAgentSkillsSelection: (...args) => connection.saveAgentSkillsSelection(...args),
     archiveAgent: (...args) => connection.archiveAgent(...args),
     detachAgent: (...args) => connection.detachAgent(...args),
+    resolveAgentRewind: (...args) => connection.resolveAgentRewind(...args),
     resolveAgentHandoff: (...args) => connection.resolveAgentHandoff(...args),
     setAgentMetadata: (...args) => connection.setAgentMetadata(...args),
     updateAgent: (...args) => connection.updateAgent(...args),
@@ -8930,6 +9039,7 @@ function createAgentClient(connection: DaemonConnectionImpl): AgentClient {
     refreshAgent: (...args) => connection.refreshAgent(...args),
     fetchAgentTimeline: (...args) => connection.fetchAgentTimeline(...args),
     listAgentTimelinePrompts: (...args) => connection.listAgentTimelinePrompts(...args),
+    listAgentTimelineSearchText: (...args) => connection.listAgentTimelineSearchText(...args),
     managePiBackgroundTerminal: (...args) => connection.managePiBackgroundTerminal(...args),
     listProviderSubagents: (...args) => connection.listProviderSubagents(...args),
     fetchProviderSubagentTimeline: (...args) => connection.fetchProviderSubagentTimeline(...args),
@@ -8941,6 +9051,8 @@ function createAgentClient(connection: DaemonConnectionImpl): AgentClient {
     admitQueuedMessage: (...args) => connection.admitQueuedMessage(...args),
     setChangeWatch: (...args) => connection.setChangeWatch(...args),
     listAgentQueue: (...args) => connection.listAgentQueue(...args),
+    withdrawQueuedMessage: (...args) => connection.withdrawQueuedMessage(...args),
+    promoteQueuedMessage: (...args) => connection.promoteQueuedMessage(...args),
     reopenAgentQueue: (...args) => connection.reopenAgentQueue(...args),
     getMessageDelivery: (...args) => connection.getMessageDelivery(...args),
     sendAgentMessage: (...args) => connection.sendAgentMessage(...args),
@@ -9127,7 +9239,10 @@ function createMcpClient(connection: DaemonConnectionImpl): McpClient {
   };
 }
 
-function resolveAgentConfig(options: CreateAgentRequestOptions): AgentSessionConfig {
+function resolveAgentConfig(
+  options: CreateAgentRequestOptions,
+  host: ServerInfoStatusPayload | null,
+): AgentSessionConfig {
   const {
     config,
     provider,
@@ -9149,6 +9264,15 @@ function resolveAgentConfig(options: CreateAgentRequestOptions): AgentSessionCon
   };
 
   const merged = config ? { ...baseConfig, ...config } : baseConfig;
+
+  if (options.toolPolicy !== undefined || merged.toolPolicy !== undefined) {
+    if (host?.features?.piToolRestrictions !== true) {
+      throw new Error("Host cannot enforce this tool policy");
+    }
+    if (options.outputSchema !== undefined || (config && options.toolPolicy !== undefined)) {
+      throw new Error("Unsupported tool policy combination");
+    }
+  }
 
   if (!merged.provider || !merged.cwd) {
     throw new Error("createAgent requires provider and cwd");

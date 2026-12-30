@@ -40,6 +40,7 @@ type AgentPersistenceHandle struct {
 
 // AgentConfig mirrors SerializableAgentConfig in StoredAgentRecord.
 type AgentConfig struct {
+	ToolExecution    string                         `json:"toolExecution,omitempty"`
 	ModeID           *string                        `json:"modeId,omitempty"`
 	Model            *string                        `json:"model,omitempty"`
 	ThinkingOptionID *string                        `json:"thinkingOptionId,omitempty"`
@@ -85,6 +86,7 @@ type AgentRecord struct {
 	AutoTitleApplied   bool                    `json:"autoTitleApplied,omitempty"`
 	Labels             map[string]string       `json:"labels"`
 	Metadata           map[string]any          `json:"metadata,omitempty"`
+	RestartAttempt     string                  `json:"restartAttempt,omitempty"`
 	LastStatus         string                  `json:"lastStatus"`
 	LastModeID         *string                 `json:"lastModeId,omitempty"`
 	Config             *AgentConfig            `json:"config,omitempty"`
@@ -93,6 +95,8 @@ type AgentRecord struct {
 	Usage              any                     `json:"lastUsage,omitempty"`
 	Persistence        *AgentPersistenceHandle `json:"persistence,omitempty"`
 	ProviderHistory    *ProviderHistory        `json:"providerHistory,omitempty"`
+	Rewind             *RewindAttempt          `json:"rewind,omitempty"`
+	RewindReceipts     []string                `json:"rewindReceipts,omitempty"`
 	LastError          *string                 `json:"lastError,omitempty"`
 	RequiresAttention  bool                    `json:"requiresAttention,omitempty"`
 	AttentionReason    *string                 `json:"attentionReason,omitempty"`

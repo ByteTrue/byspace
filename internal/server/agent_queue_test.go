@@ -334,3 +334,89 @@ func TestAgentQueueWaitsForTurnEnd(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestAgentQueueWithdrawSelected(t *testing.T) {
+	s, session := newInterruptSession(t)
+	session.abort = func(context.Context) error { session.end(); return nil }
+	ctx, desk, phone := queueClients(t, s)
+	for _, id := range []string{"one", "two", "three"} {
+		if r := localRequest(t, ctx, desk, "agent.queue.admit.request", queueRequest(id, id)); r["error"] != nil {
+			t.Fatal(r)
+		}
+	}
+	selected := map[string]any{"agentId": "target", "messageId": "two", "requestId": "edit"}
+	if r := localRequest(t, ctx, phone, "agent.queue.withdraw.request", selected); r["error"] != nil || r["text"] != "two" {
+		t.Fatal(r)
+	}
+	if r := localRequest(t, ctx, desk, "agent.queue.withdraw.request", selected); r["error"] == nil {
+		t.Fatal("stale edit succeeded", r)
+	}
+	if r := localRequest(t, ctx, desk, "agent.queue.admit.request", queueRequest("two", "two")); r["seq"] != float64(2) {
+		t.Fatal(r)
+	}
+	if r := localRequest(t, ctx, phone, "agent.queue.admit.request", queueRequest("replacement", "edited")); r["seq"] != float64(4) {
+		t.Fatal(r)
+	}
+	session.end()
+	s.wakeAgentQueue("target")
+	waitForEmptyQueue(t, ctx, desk)
+	if got := session.promptedTexts(); !slices.Equal(got, []string{"one", "three", "edited"}) {
+		t.Fatal(got)
+	}
+}
+
+func TestAgentQueuePromoteRacesEditAndStop(t *testing.T) {
+	s, session := newInterruptSession(t)
+	entered, release := make(chan struct{}), make(chan struct{})
+	session.abort = func(ctx context.Context) error {
+		close(entered)
+		select {
+		case <-release:
+			session.end()
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	ctx, desk, phone := queueClients(t, s)
+	for _, id := range []string{"one", "two", "three"} {
+		if r := localRequest(t, ctx, desk, "agent.queue.admit.request", queueRequest(id, id)); r["error"] != nil {
+			t.Fatal(r)
+		}
+	}
+	selected := map[string]any{"agentId": "target", "requestId": "promote", "messageId": "two", "activeTurnBehavior": "interrupt"}
+	if r := localRequest(t, ctx, phone, "agent.queue.promote.request", selected); r["error"] != nil {
+		t.Fatal(r)
+	}
+	select {
+	case <-entered:
+	case <-ctx.Done():
+		t.Fatal("promotion never interrupted")
+	}
+	if r := localRequest(t, ctx, desk, "agent.queue.withdraw.request", map[string]any{"agentId": "target", "messageId": "two", "requestId": "edit"}); r["error"] == nil {
+		t.Fatal(r)
+	}
+	if r := localRequest(t, ctx, desk, "agent.queue.promote.request", selected); r["error"] == nil {
+		t.Fatal(r)
+	}
+	localRequest(t, ctx, desk, "agent.cancel.request", map[string]any{"agentId": "target", "requestId": "stop"})
+	close(release)
+	for {
+		r := localRequest(t, ctx, phone, "agent.queue.list.request", map[string]any{"agentId": "target", "requestId": "list"})
+		rows := r["items"].([]any)
+		if len(rows) == 3 {
+			continue
+		}
+		if r["held"] != true || len(rows) != 2 || rows[0].(map[string]any)["text"] != "one" || rows[1].(map[string]any)["text"] != "three" {
+			t.Fatal(r)
+		}
+		break
+	}
+	if got := session.promptedTexts(); !slices.Equal(got, []string{"two"}) {
+		t.Fatal(got)
+	}
+	selected["messageId"] = "three"
+	if r := localRequest(t, ctx, desk, "agent.queue.promote.request", selected); r["error"] == nil {
+		t.Fatal("promotion defeated Stop", r)
+	}
+}

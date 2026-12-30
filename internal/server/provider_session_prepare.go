@@ -40,6 +40,16 @@ func (s *Server) prepareAgentSession(rec store.AgentRecord) (providers.ManagedSe
 	if err != nil {
 		return nil, rec, err
 	}
+	execution := toolExecution(rec)
+	if execution != "" {
+		if err := checkToolPolicyProvider(spec.Protocol); err != nil {
+			return nil, rec, err
+		}
+		if (execution != executionNone && execution != executionReadOnly) ||
+			agentlabels.IsChiefSession(rec.Labels) || len(rec.Config.MCPServers) > 0 || len(rec.Config.Env) > 0 {
+			return nil, rec, errors.New("unsupported persisted Agent tool policy")
+		}
+	}
 	// Saved generic ACP controls are observations, not explicit resume overrides.
 	// Native load owns them; live control requests run after the restore. Keep
 	// Antigravity's saved-selection migration behavior established by #254.
@@ -68,10 +78,10 @@ func (s *Server) prepareAgentSession(rec store.AgentRecord) (providers.ManagedSe
 		return nil, rec, errors.New("server was built without a provider launch seam")
 	}
 	noSession := isEphemeralChiefSession(rec)
-	disableTools := rec.Labels[agentlabels.ChiefNoToolsLabel] == "true"
+	disableTools := execution == executionNone || rec.Labels[agentlabels.ChiefNoToolsLabel] == "true"
 	s.setAgentMCPLaunching(rec.ID, true)
 	defer s.setAgentMCPLaunching(rec.ID, false)
-	launchMCPServers, err := s.agentLaunchMCPServers(rec, disableTools || noSession)
+	launchMCPServers, err := s.agentLaunchMCPServers(rec, execution != "" || disableTools || noSession)
 	if err != nil {
 		return nil, rec, err
 	}
@@ -107,6 +117,12 @@ func (s *Server) prepareAgentSession(rec store.AgentRecord) (providers.ManagedSe
 		DisableTools:     disableTools,
 		ProtectedPaths:   s.chiefProtectedPaths(rec),
 		ToolPolicy:       chiefDreamToolPolicy(rec, spec.Protocol),
+	}
+	if execution != "" {
+		launch.RequireToolGuard = true
+		if execution == executionReadOnly && !disableTools {
+			launch.ToolPolicy = &pi.ToolPolicy{Tools: []string{"read"}, Root: rec.Cwd}
+		}
 	}
 	sess, err := s.startCheckedProviderSession(launch, s.startProviderSession)
 	if err != nil {

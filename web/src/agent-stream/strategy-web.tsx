@@ -739,7 +739,7 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     reportReadingPosition();
   }, [onNearBottomChange, reportReadingPosition]);
 
-  const { isJumpSettling, scrollToMessage } = useScrollToMessage({
+  const { isJumpSettling, scrollToMessage, cancelMessageScroll } = useScrollToMessage({
     active: isActive,
     scrollContainerRef,
     rowVirtualizer,
@@ -1132,6 +1132,9 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
         scheduleStickToBottom();
       },
       scrollToMessage,
+      cancelMessageScroll,
+      getScrollElement: () => scrollContainerRef.current,
+      isMessageScrollSettling: isJumpSettling,
     };
     viewportRef.current = handle;
     return () => {
@@ -1142,7 +1145,9 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     };
   }, [
     cancelPendingStickToBottom,
+    cancelMessageScroll,
     forceStickToBottom,
+    isJumpSettling,
     scheduleStickToBottom,
     scrollToMessage,
     viewportRef,

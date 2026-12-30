@@ -13,7 +13,7 @@ export interface PromptJumpSettleViewport {
 }
 
 export interface PromptJumpSettleController {
-  start(itemId: string): void;
+  start(itemId: string, offset?: number): void;
   cancel(): void;
   isActive(): boolean;
 }
@@ -23,16 +23,13 @@ const REQUIRED_STABLE_FRAMES = 2;
 const FRAME_BUDGET = 24;
 export const PROMPT_JUMP_TOP_INSET_PX = 8;
 
-function distanceFromLandingPosition(targetTop: number, containerTop: number): number {
-  return targetTop - containerTop - PROMPT_JUMP_TOP_INSET_PX;
-}
-
 export function createPromptJumpSettleController(input: {
   viewport: PromptJumpSettleViewport;
   requestFrame: (callback: () => void) => number;
   cancelFrame: (frameId: number) => void;
 }): PromptJumpSettleController {
   let activeItemId: string | null = null;
+  let landingOffset = PROMPT_JUMP_TOP_INSET_PX;
   let frameId: number | null = null;
   let sampledFrames = 0;
   let stableFrames = 0;
@@ -60,7 +57,7 @@ export function createPromptJumpSettleController(input: {
     sampledFrames += 1;
     const targetTop = input.viewport.findTargetTop(itemId);
     if (targetTop !== null) {
-      const delta = distanceFromLandingPosition(targetTop, input.viewport.getContainerTop());
+      const delta = targetTop - input.viewport.getContainerTop() - landingOffset;
       if (Math.abs(delta) <= POSITION_TOLERANCE_PX) {
         stableFrames += 1;
         if (stableFrames >= REQUIRED_STABLE_FRAMES) {
@@ -75,10 +72,7 @@ export function createPromptJumpSettleController(input: {
         const adjustedTargetTop = input.viewport.findTargetTop(itemId);
         let remainingDelta = 0;
         if (adjustedTargetTop !== null) {
-          remainingDelta = distanceFromLandingPosition(
-            adjustedTargetTop,
-            input.viewport.getContainerTop(),
-          );
+          remainingDelta = adjustedTargetTop - input.viewport.getContainerTop() - landingOffset;
         }
         const maxScrollTop = Math.max(0, after.scrollHeight - after.clientHeight);
         const isClampedAtBottom = after.scrollTop >= maxScrollTop - POSITION_TOLERANCE_PX;
@@ -97,9 +91,10 @@ export function createPromptJumpSettleController(input: {
   }
 
   return {
-    start(itemId) {
+    start(itemId, offset = PROMPT_JUMP_TOP_INSET_PX) {
       finish();
       activeItemId = itemId;
+      landingOffset = offset;
       unsubscribeFromUserIntent = input.viewport.subscribeToUserIntent(finish);
       scheduleNextFrame();
     },

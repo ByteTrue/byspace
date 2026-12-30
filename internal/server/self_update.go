@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -60,10 +61,11 @@ type UpdateCore struct {
 	version    string
 	executable func() (string, error)
 
-	mu             sync.Mutex
-	busy           bool
-	installed      string
-	pendingRestart bool
+	mu              sync.Mutex
+	busy            bool
+	installed       string
+	installedDigest string
+	pendingRestart  bool
 	// restartHandedOff marks that the idle watcher has already asked the process owner to restart.
 	restartHandedOff bool
 	// lastBusyAt is when the idle watcher last saw work in progress.
@@ -331,7 +333,12 @@ func (c *UpdateCore) Run(ctx context.Context, run UpdateRun) UpdateOutcome {
 		return UpdateOutcome{}
 	}
 
-	c.recordInstalled(rel.Version)
+	// The bundle checksum covers the archive, not the executable inside it.
+	digest := ""
+	if bundle == "" {
+		digest = strings.ToLower(asset.SHA256)
+	}
+	c.recordInstalled(rel.Version, digest)
 	c.setPhase(UpdatePhaseComplete)
 	c.report(progress, UpdatePhaseComplete)
 	return UpdateOutcome{Installed: true}
@@ -387,10 +394,17 @@ func (c *UpdateCore) recordRelease(version string) bool {
 	return c.updateAvailableLocked()
 }
 
-func (c *UpdateCore) recordInstalled(version string) {
+func (c *UpdateCore) installedImage() (string, string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.installed, c.installedDigest
+}
+
+func (c *UpdateCore) recordInstalled(version, digest string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.installed = version
+	c.installedDigest = digest
 	c.pendingRestart = true
 	// A new executable is a new pending restart, even when an earlier one was already handed off:
 	// the owner may have failed to relaunch, and this install would otherwise never be applied.

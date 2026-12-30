@@ -27,6 +27,7 @@ type createAgentImage struct {
 
 type createAgentRequest struct {
 	mcpSubscribe    *bool
+	BadToolPolicy   json.RawMessage       `json:"toolPolicy,omitempty"`
 	LaunchSelection *launchSelection      `json:"launchSelection"`
 	AgentProfile    string                `json:"agentProfile"`
 	RequestID       string                `json:"requestId"`
@@ -54,6 +55,10 @@ type createAgentCommandResult struct {
 
 func (c *commandPort) createAgent(ctx context.Context, req createAgentRequest) (createAgentCommandResult, error) {
 	s := c.s
+	execution, err := req.toolExecution()
+	if err != nil {
+		return createAgentCommandResult{}, err
+	}
 	cwd := strings.TrimSpace(req.Config.Cwd)
 
 	var reviewKey *string
@@ -78,6 +83,11 @@ func (c *commandPort) createAgent(ctx context.Context, req createAgentRequest) (
 	}
 	if strings.TrimSpace(req.IdempotencyKey) != "" {
 		if existing, ok := s.lookupIdempotentAgent(req.IdempotencyKey); ok {
+			if execution != "" && (toolExecution(existing) != execution ||
+				existing.Provider != strings.TrimSpace(derefOr(req.Config.Provider, "")) ||
+				(req.WorkspaceID != "" && existing.WorkspaceID != req.WorkspaceID)) {
+				return createAgentCommandResult{}, errors.New("tool policy does not match the existing Agent")
+			}
 			return createAgentCommandResult{Snapshot: existing, Existing: true}, nil
 		}
 	}
@@ -220,6 +230,7 @@ func (c *commandPort) createAgent(ctx context.Context, req createAgentRequest) (
 		ChiefReviewKey: reviewKey,
 		Background:     req.Background != nil && *req.Background,
 		Config: &store.AgentConfig{
+			ToolExecution:    execution,
 			Model:            req.Config.Model,
 			ThinkingOptionID: req.Config.ThinkingOptionID,
 			ModeID:           resolvedMode,
@@ -310,7 +321,8 @@ func (c *commandPort) createAgent(ctx context.Context, req createAgentRequest) (
 
 	createdSnapshot := mp.recordSnapshot()
 	s.broadcastAgentUpdate(createdSnapshot)
-	if req.InitialPrompt != nil && strings.TrimSpace(*req.InitialPrompt) != "" {
+	// Naming uses a separate metadata session which cannot inherit this guard.
+	if execution == "" && req.InitialPrompt != nil && strings.TrimSpace(*req.InitialPrompt) != "" {
 		if !createdSnapshot.ManualTitleSet {
 			s.scheduleAgentAutoName(createdSnapshot, *req.InitialPrompt)
 		} else if ws := s.findWorkspaceRecord(createdSnapshot.WorkspaceID); ws != nil && ws.BranchAutoNameEligible {
@@ -322,6 +334,7 @@ func (c *commandPort) createAgent(ctx context.Context, req createAgentRequest) (
 
 type sendAgentMessageRequest struct {
 	queued             *queueAttempt
+	recovery           bool
 	RequestID          string                   `json:"requestId"`
 	AgentID            string                   `json:"agentId"`
 	Text               string                   `json:"text"`
@@ -373,8 +386,12 @@ func (c *commandPort) sendAgentMessage(ctx context.Context, req sendAgentMessage
 		}()
 	}
 
-	if record, readErr := s.store.GetAgent(req.AgentID); readErr == nil && record != nil && record.ArchivedAt != nil {
-		if req.queued != nil {
+	record, readErr := s.store.GetAgent(req.AgentID)
+	if readErr == nil && record != nil && record.Rewind != nil {
+		return false, store.ErrRewindPending
+	}
+	if readErr == nil && record != nil && record.ArchivedAt != nil {
+		if req.queued != nil || req.recovery {
 			return false, errors.New("agent archived")
 		}
 		if _, archiveErr := s.unarchiveAgent(ctx, req.AgentID); archiveErr != nil {
@@ -406,24 +423,44 @@ func (c *commandPort) sendAgentMessage(ctx context.Context, req sendAgentMessage
 
 	wantSteer := strings.EqualFold(strings.TrimSpace(req.ActiveTurnBehavior), "steer")
 	var change *turnTransition
-	if req.queued != nil {
-		// Never interrupt or join the running turn to drain a queue.
-		if turn, _ := mp.session.ActiveTurn(); turn != "" || mp.session.Status() == "running" || len(mp.session.PendingPermissions()) > 0 {
-			return false, errQueueBusy
-		}
+	if req.queued != nil || req.recovery {
+		// Own the turn transition before claiming. Stop can either hold the
+		// queue before that claim or observe an already committed dispatch.
 		change, err = s.beginTurnTransition(ctx, mp, true)
 		if err != nil {
 			return false, errQueueBusy
 		}
-		if turn, _ := mp.session.ActiveTurn(); turn != "" || mp.session.Status() == "running" {
-			mp.transition.CompareAndSwap(change, nil)
-			return false, errQueueBusy
+		if req.ActiveTurnBehavior == "" {
+			if turn, _ := mp.session.ActiveTurn(); turn != "" || mp.session.Status() == "running" || len(mp.session.PendingPermissions()) > 0 {
+				mp.transition.CompareAndSwap(change, nil)
+				return false, errQueueBusy
+			}
 		}
-		if err = s.store.ClaimQueuedPrompt(req.AgentID, req.queued.seq, s.epoch); err != nil {
+		if req.recovery {
+			err = s.claimRestart(mp, req)
+		} else {
+			err = s.store.ClaimQueuedPrompt(req.AgentID, req.queued.seq, s.epoch)
+		}
+		if err != nil {
 			mp.transition.CompareAndSwap(change, nil)
 			return false, err
 		}
-		req.queued.claimed = true
+		if req.queued != nil {
+			req.queued.claimed = true
+		}
+		if req.queued != nil && req.ActiveTurnBehavior == "interrupt" {
+			if err = mp.interruptTurn(ctx); err != nil {
+				mp.transition.CompareAndSwap(change, nil)
+				return false, err
+			}
+			s.mu.Lock()
+			current := s.agents[req.AgentID]
+			s.mu.Unlock()
+			if current != mp || mp.closing.Load() {
+				mp.transition.CompareAndSwap(change, nil)
+				return false, errors.New("agent runtime changed during interruption")
+			}
+		}
 	} else if err = s.yieldChiefReview(ctx, mp); err == nil {
 		change, err = s.beginTurnTransition(ctx, mp, wantSteer)
 	}
@@ -433,10 +470,10 @@ func (c *commandPort) sendAgentMessage(ctx context.Context, req sendAgentMessage
 
 	ownerID := req.AgentID
 	var reopen int64
-	if req.queued == nil {
+	if req.queued == nil && !req.recovery {
 		reopen = s.directQueueRevision(ownerID, text)
 	}
-	stamped, stampErr := s.stampAgentPrompt(mp)
+	stamped, stampErr := s.stampPrompt(mp, req.recovery)
 	if stampErr != nil {
 		mp.transition.CompareAndSwap(change, nil)
 		slog.Warn("could not save agent message timestamp", "agentId", ownerID, "error", stampErr)
@@ -459,6 +496,9 @@ func (c *commandPort) sendAgentMessage(ctx context.Context, req sendAgentMessage
 	joinRunningTurn := wantSteer && turnID != ""
 	switch {
 	case joinRunningTurn:
+		if req.queued != nil {
+			req.queued.attempted = true
+		}
 		promptErr = mp.session.Steer(ctx, text, images)
 	case turnID != "" || mp.session.Status() == "running":
 		mp.session.SetNextOptimisticMessageID("")
@@ -472,6 +512,10 @@ func (c *commandPort) sendAgentMessage(ctx context.Context, req sendAgentMessage
 	}
 	mp.transition.CompareAndSwap(change, nil)
 	if promptErr != nil {
+		if req.recovery && !providers.IsNativePromptRejection(promptErr) {
+			// An error after calling Prompt is not proof of non-delivery.
+			track = false
+		}
 		if req.queued != nil && providers.IsNativePromptRejection(promptErr) {
 			req.queued.attempted = false
 		}

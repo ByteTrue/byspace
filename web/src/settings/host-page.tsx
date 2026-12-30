@@ -8,6 +8,7 @@ import { AgentProfilesPage } from "@/agent-profiles/settings/agent-profiles-sect
 import { AgentSkillsSection } from "@/agent-skills";
 import { ChiefMemorySection } from "@/settings/chief-memory-section";
 import { ChiefRoutingSection } from "@/settings/chief-routing-section";
+import { RestartRecoverySection } from "@/settings/restart-recovery-section";
 import { IdleRuntimeCleanupSection } from "@/settings/idle-runtime-cleanup-section";
 import { McpHubSettings } from "@/mcp-hub/settings";
 import { McpServerSettings } from "@/mcp-server/settings-page";
@@ -406,6 +407,7 @@ export function HostToolsPage({ serverId }: { serverId: string }) {
           </span>
         </ItemGroup>
       )}
+      <RestartRecoverySection key={serverId} serverId={serverId} />
       <AgentSkillsSection serverId={serverId} />
     </div>
   );

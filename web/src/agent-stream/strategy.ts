@@ -41,7 +41,10 @@ export interface StreamEdgeSlotProps {
 export interface StreamViewportHandle {
   scrollToBottom: (reason?: BottomAnchorLocalRequest["reason"]) => void;
   prepareForViewportChange: () => void;
-  scrollToMessage?: (itemId: string) => void;
+  scrollToMessage?: (itemId: string, offset?: number) => void;
+  cancelMessageScroll?: () => void;
+  isMessageScrollSettling?: () => boolean;
+  getScrollElement?: () => HTMLElement | null;
 }
 
 export interface StreamSegmentRenderers {

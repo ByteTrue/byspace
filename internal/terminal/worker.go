@@ -18,18 +18,15 @@ import (
 // parent also proves itself over the private transport.
 func WorkerMain(version string) int {
 	timer := time.AfterFunc(lease, func() { os.Exit(1) })
-	var g grant
+	var boot bootstrap
 	info, err := os.Stdin.Stat()
-	if err != nil || info.Mode()&os.ModeNamedPipe == 0 || receive(os.Stdin, &g, maxControl) != nil {
+	if err != nil || info.Mode()&os.ModeNamedPipe == 0 || receive(os.Stdin, &boot, maxControl) != nil {
 		return 1
 	}
 	_ = os.Stdin.Close()
+	g := boot.grant
 	id := g.Session
-	user, err := principal()
-	if err != nil || user != id.Principal || !validNonce(id.Nonce) ||
-		id.PID != os.Getpid() || id.Birth == "" || id.Birth != proc.CaptureProcessIdentity(id.PID) ||
-		g.Previous.PID != os.Getppid() || !g.Previous.current(id.Home, id.Host) ||
-		g.Epoch != 1 || g.Secret == "" || g.Cleanup == "" {
+	if !validNonce(id.Nonce) || g.Previous.PID != os.Getppid() || !g.Previous.current(id.Home, id.Host) {
 		return 1
 	}
 	exe, err := os.Executable()
@@ -38,6 +35,19 @@ func WorkerMain(version string) int {
 	}
 	own, err := image(exe, version)
 	if err != nil || own != g.Target {
+		return 1
+	}
+	// A preflight has no credentials, listener, session or authority to launch.
+	if boot.Probe {
+		if _, err := os.Stdout.WriteString(id.Nonce); err != nil {
+			return 1
+		}
+		return 0
+	}
+	user, err := principal()
+	if err != nil || user != id.Principal || own != g.Origin ||
+		id.PID != os.Getpid() || id.Birth == "" || id.Birth != proc.CaptureProcessIdentity(id.PID) ||
+		g.Epoch != 1 || g.Secret == "" || g.Cleanup == "" {
 		return 1
 	}
 	dir, err := os.Stat(id.Home)
@@ -267,6 +277,7 @@ func (w *worker) serve(c net.Conn) (string, error) {
 	}
 	var seq uint64
 	var sealed string
+	var target build
 	for {
 		select {
 		case <-s.Exited():
@@ -294,15 +305,17 @@ func (w *worker) serve(c net.Conn) (string, error) {
 				_ = flush()
 				return "", errors.Join(err, write(response))
 			case "seal":
-				if sealed != "" || r.Secret == "" {
+				if sealed != "" || r.Secret == "" || r.Target == nil ||
+					r.Target.Protocol != dataProtocol || len(r.Target.Digest) != 64 || r.Target.Version == "" {
 					return "", errFence
 				}
-				sealed = r.Secret
+				sealed, target = r.Secret, *r.Target
 				ReleaseDeviceClaims(s)
 			case "commit":
 				if sealed == "" {
 					return "", errFence
 				}
+				w.grant.Target = target
 				return sealed, write(response)
 			case "heartbeat":
 			default:

@@ -29,6 +29,7 @@ import { shallow, useShallow } from "zustand/shallow";
 import { useStoreWithEqualityFn } from "zustand/traditional";
 import { AgentStreamView, type AgentStreamViewHandle } from "@/agent-stream/view";
 import { ArchivedAgentCallout } from "@/panels/archived-agent-callout";
+import { AgentRewindRecoveryCallout } from "@/panels/agent-rewind-recovery-callout";
 import { AgentHandoffRecoveryCallout } from "@/panels/agent-handoff-recovery-callout";
 import { FileDropZone } from "@/attachments/file-drop/file-drop-zone";
 import { useRetainedPanelActive } from "@/widgets/retained-panel";
@@ -124,6 +125,7 @@ interface ChatAgentStateShape {
   runtimeInfo?: Agent["runtimeInfo"];
   features?: Agent["features"];
   lastError?: Agent["lastError"] | null;
+  rewindRecovery?: Agent["rewindRecovery"] | null;
   handoffRecovery?: Agent["handoffRecovery"] | null;
 }
 
@@ -189,6 +191,7 @@ function selectChatAgentState(
     runtimeInfo: agent.runtimeInfo,
     features: agent.features,
     lastError: agent.lastError ?? null,
+    rewindRecovery: agent.rewindRecovery ?? null,
     handoffRecovery: agent.handoffRecovery ?? null,
     archivedAt: agent.archivedAt ?? null,
     requiresAttention: agent.requiresAttention ?? false,
@@ -217,6 +220,7 @@ function buildChatAgentFromState(
     runtimeInfo: state.runtimeInfo,
     features: state.features,
     lastError: state.lastError ?? null,
+    rewindRecovery: state.rewindRecovery ?? null,
     handoffRecovery: state.handoffRecovery ?? null,
     projectPlacement,
   };
@@ -722,6 +726,7 @@ function AgentPanelBody({
           runtimeInfo: agentState.runtimeInfo,
           features: agentState.features,
           lastError: agentState.lastError ?? null,
+          rewindRecovery: agentState.rewindRecovery ?? null,
           handoffRecovery: agentState.handoffRecovery ?? null,
           projectPlacement,
         }
@@ -1415,6 +1420,15 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
           {isChiefAgent ? <ChiefMissionPanel serverId={serverId} chiefAgentId={agentId} /> : null}
           {contentContainer}
 
+          {effectiveAgent.rewindRecovery ? (
+            <AgentRewindRecoveryCallout
+              key={effectiveAgent.rewindRecovery.attemptId}
+              serverId={serverId}
+              agentId={agentId}
+              recovery={effectiveAgent.rewindRecovery}
+            />
+          ) : null}
+
           {effectiveAgent.handoffRecovery ? (
             <AgentHandoffRecoveryCallout
               serverId={serverId}
@@ -1614,6 +1628,7 @@ const AgentStreamSection = memo(function AgentStreamSection({
       pendingPermissions={pendingPermissions}
       routeBottomAnchorRequest={routeBottomAnchorRequest}
       isAuthoritativeHistoryReady={hasAppliedAuthoritativeHistory && !isArchived}
+      conversationFindEnabled={!isArchived}
       bottomOverlayTailClearance={bottomOverlayTailClearance}
       bottomOverlayControlClearance={bottomOverlayControlClearance}
       toast={toast}

@@ -154,6 +154,7 @@ export interface AgentSnapshotPayload {
   lastUsage?: AgentUsage;
   lastError?: string;
   handoffRecovery?: AgentHandoffRecovery;
+  rewindRecovery?: AgentRewindRecovery;
   title: string | null;
   labels?: Record<string, string>;
   metadata?: Record<string, unknown>;
@@ -332,6 +333,15 @@ export interface AgentHandoffRecovery {
   attemptId: string;
   provider: string;
   sessionId: string;
+}
+
+export interface AgentRewindRecovery {
+  attemptId: string;
+  serverId: string;
+  session: string;
+  conversation: "applied" | "unchanged" | "unknown";
+  files: "applied" | "failed" | "unchanged" | "unknown";
+  saved: boolean;
 }
 
 export interface AgentUpdateMessagePayloadRemove {
@@ -738,6 +748,33 @@ export interface AgentTimelineListPromptsResponseMessagePayloadPromptsItem {
   preview: string;
 }
 
+export interface AgentTimelineSearchTextListResponseMessage {
+  type: "agent.timeline.search_text.list.response";
+  payload: AgentTimelineSearchTextListResponseMessagePayload;
+}
+
+export interface AgentTimelineSearchTextListResponseMessagePayload {
+  requestId: string;
+  agentId: string;
+  epoch: string;
+  rows: Array<AgentTimelineSearchTextListResponseMessagePayloadRowsItem>;
+  nextCursor: AgentTimelineSearchTextCursor | null;
+  error: string | null;
+}
+
+export interface AgentTimelineSearchTextListResponseMessagePayloadRowsItem {
+  seq: number;
+  kind: "user_message" | "assistant_message" | "reasoning";
+  text: string;
+}
+
+export interface AgentTimelineSearchTextCursor {
+  epoch: string;
+  nextSeq: number;
+  endSeq: number;
+  offset: number;
+}
+
 export interface AcpOnboardingPromptResponseMessage {
   type: "provider.acp.get_onboarding_prompt.response";
   payload: AcpOnboardingPromptResponseMessagePayload;
@@ -1070,7 +1107,41 @@ export interface ListAgentQueueResponsePayloadItemsItem {
   text: string;
   accountId: string;
   author: string;
+  attachmentCount: number;
+  editable: boolean;
   state: "queued" | "dispatching" | "unknown";
+}
+
+export interface WithdrawAgentQueueResponse {
+  type: "agent.queue.withdraw.response";
+  payload: WithdrawAgentQueueResponsePayload;
+}
+
+export interface WithdrawAgentQueueResponsePayload {
+  requestId: string;
+  agentId: string;
+  messageId: string;
+  text: string;
+  images?: Array<ImageAttachment>;
+  attachments?: Array<AgentAttachment>;
+  error: string | null;
+}
+
+export interface ImageAttachment {
+  data: string;
+  mimeType: string;
+}
+
+export interface PromoteAgentQueueResponse {
+  type: "agent.queue.promote.response";
+  payload: PromoteAgentQueueResponsePayload;
+}
+
+export interface PromoteAgentQueueResponsePayload {
+  requestId: string;
+  agentId: string;
+  messageId: string;
+  error: string | null;
 }
 
 export interface ReopenAgentQueueResponse {
@@ -1165,6 +1236,11 @@ export interface AgentHandoffResolveResponseMessage {
   payload: AgentActionResponsePayload;
 }
 
+export interface AgentRewindResolveResponseMessage {
+  type: "agent.rewind.resolve.response";
+  payload: AgentActionResponsePayload;
+}
+
 export interface AgentDetachResponseMessage {
   type: "agent.detach.response";
   payload: AgentActionResponsePayload;
@@ -1176,6 +1252,7 @@ export interface AgentRewindResponseMessage {
 }
 
 export interface AgentRewindResponseMessagePayload {
+  recovery?: AgentRewindRecovery | null;
   requestId: string;
   agentId: string;
   ok: boolean;
@@ -1418,16 +1495,28 @@ export interface AdmitAgentQueueRequest {
   attachments?: Array<AgentAttachment>;
 }
 
-export interface ImageAttachment {
-  data: string;
-  mimeType: string;
-}
-
 export interface ListAgentQueueRequest {
   type: "agent.queue.list.request";
   requestId: string;
   agentId: string;
 }
+
+export interface WithdrawAgentQueueRequest {
+  type: "agent.queue.withdraw.request";
+  requestId: string;
+  agentId: string;
+  messageId: string;
+}
+
+export interface PromoteAgentQueueRequest {
+  type: "agent.queue.promote.request";
+  requestId: string;
+  agentId: string;
+  messageId: string;
+  activeTurnBehavior: ActiveTurnBehavior;
+}
+
+export type ActiveTurnBehavior = "interrupt" | "steer";
 
 export interface ReopenAgentQueueRequest {
   type: "agent.queue.reopen.request";
@@ -1463,8 +1552,6 @@ export interface ProviderSwitch {
   featureValues?: Record<string, JsonValue>;
   providerOptions?: Record<string, JsonValue>;
 }
-
-export type ActiveTurnBehavior = "interrupt" | "steer";
 
 export interface WaitForFinishRequest {
   turn?: WaitForFinishRequestTurn;
@@ -1547,13 +1634,7 @@ export interface CreateAgentRequestMessageConfig {
 }
 
 export interface ToolPolicy {
-  preapproved: Array<McpToolRef>;
-}
-
-export interface McpToolRef {
-  kind: "mcp";
-  server: string;
-  tool: string;
+  execution: "none" | "read-only";
 }
 
 export type CreateAgentRequestMessageConfigMcpServersValue = McpStdioServerConfig | McpHttpServerConfig | McpSseServerConfig;
@@ -1739,6 +1820,13 @@ export interface AgentTimelineListPromptsRequestMessage {
   requestId: string;
 }
 
+export interface AgentTimelineSearchTextListRequestMessage {
+  type: "agent.timeline.search_text.list.request";
+  agentId: string;
+  requestId: string;
+  cursor?: AgentTimelineSearchTextCursor;
+}
+
 export interface AcpOnboardingPromptRequestMessage {
   type: "provider.acp.get_onboarding_prompt.request";
   requestId: string;
@@ -1837,6 +1925,15 @@ export interface AgentHandoffResolveRequestMessage {
   expectedAttemptId: string;
   resolution: "continue_without_resending_context";
   requestId: string;
+}
+
+export interface AgentRewindResolveRequestMessage {
+  type: "agent.rewind.resolve.request";
+  agentId: string;
+  requestId: string;
+  attemptId: string;
+  serverId: string;
+  session: string;
 }
 
 export interface AgentDetachRequestMessage {
@@ -2770,6 +2867,14 @@ const __contract: __ProtocolContract = {
           "type": {
             "kind": "ref",
             "name": "AgentHandoffRecovery",
+          },
+          "optional": true,
+        },
+        {
+          "name": "rewindRecovery",
+          "type": {
+            "kind": "ref",
+            "name": "AgentRewindRecovery",
           },
           "optional": true,
         },
@@ -4176,6 +4281,58 @@ const __contract: __ProtocolContract = {
           "name": "sessionId",
           "type": {
             "kind": "string",
+          },
+        },
+      ],
+    },
+    "AgentRewindRecovery": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "attemptId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "serverId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "session",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "conversation",
+          "type": {
+            "kind": "enum",
+            "values": [
+              "applied",
+              "unchanged",
+              "unknown",
+            ],
+          },
+        },
+        {
+          "name": "files",
+          "type": {
+            "kind": "enum",
+            "values": [
+              "applied",
+              "failed",
+              "unchanged",
+              "unknown",
+            ],
+          },
+        },
+        {
+          "name": "saved",
+          "type": {
+            "kind": "boolean",
           },
         },
       ],
@@ -6628,6 +6785,138 @@ const __contract: __ProtocolContract = {
         },
       ],
     },
+    "AgentTimelineSearchTextListResponseMessage": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "type",
+          "type": {
+            "kind": "literal",
+            "value": "agent.timeline.search_text.list.response",
+          },
+        },
+        {
+          "name": "payload",
+          "type": {
+            "kind": "ref",
+            "name": "AgentTimelineSearchTextListResponseMessagePayload",
+          },
+        },
+      ],
+    },
+    "AgentTimelineSearchTextListResponseMessagePayload": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "requestId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "agentId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "epoch",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "rows",
+          "type": {
+            "kind": "array",
+            "items": {
+              "kind": "ref",
+              "name": "AgentTimelineSearchTextListResponseMessagePayloadRowsItem",
+            },
+          },
+        },
+        {
+          "name": "nextCursor",
+          "type": {
+            "kind": "ref",
+            "name": "AgentTimelineSearchTextCursor",
+          },
+          "nullable": true,
+        },
+        {
+          "name": "error",
+          "type": {
+            "kind": "string",
+          },
+          "nullable": true,
+        },
+      ],
+    },
+    "AgentTimelineSearchTextListResponseMessagePayloadRowsItem": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "seq",
+          "type": {
+            "kind": "number",
+            "integer": true,
+            "minimum": 0,
+          },
+        },
+        {
+          "name": "kind",
+          "type": {
+            "kind": "enum",
+            "values": [
+              "user_message",
+              "assistant_message",
+              "reasoning",
+            ],
+          },
+        },
+        {
+          "name": "text",
+          "type": {
+            "kind": "string",
+          },
+        },
+      ],
+    },
+    "AgentTimelineSearchTextCursor": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "epoch",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "nextSeq",
+          "type": {
+            "kind": "number",
+            "integer": true,
+            "minimum": 0,
+          },
+        },
+        {
+          "name": "endSeq",
+          "type": {
+            "kind": "number",
+            "integer": true,
+            "minimum": 0,
+          },
+        },
+        {
+          "name": "offset",
+          "type": {
+            "kind": "number",
+            "integer": true,
+            "minimum": 0,
+          },
+        },
+      ],
+    },
     "AcpOnboardingPromptResponseMessage": {
       "kind": "object",
       "fields": [
@@ -8301,6 +8590,20 @@ const __contract: __ProtocolContract = {
           },
         },
         {
+          "name": "attachmentCount",
+          "type": {
+            "kind": "number",
+            "integer": true,
+            "minimum": 0,
+          },
+        },
+        {
+          "name": "editable",
+          "type": {
+            "kind": "boolean",
+          },
+        },
+        {
           "name": "state",
           "type": {
             "kind": "enum",
@@ -8310,6 +8613,537 @@ const __contract: __ProtocolContract = {
               "unknown",
             ],
           },
+        },
+      ],
+    },
+    "WithdrawAgentQueueResponse": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "type",
+          "type": {
+            "kind": "literal",
+            "value": "agent.queue.withdraw.response",
+          },
+        },
+        {
+          "name": "payload",
+          "type": {
+            "kind": "ref",
+            "name": "WithdrawAgentQueueResponsePayload",
+          },
+        },
+      ],
+    },
+    "WithdrawAgentQueueResponsePayload": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "requestId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "agentId",
+          "type": {
+            "kind": "string",
+            "minLength": 1,
+          },
+        },
+        {
+          "name": "messageId",
+          "type": {
+            "kind": "string",
+            "minLength": 1,
+          },
+        },
+        {
+          "name": "text",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "images",
+          "type": {
+            "kind": "array",
+            "items": {
+              "kind": "ref",
+              "name": "ImageAttachment",
+            },
+          },
+          "optional": true,
+        },
+        {
+          "name": "attachments",
+          "type": {
+            "kind": "array",
+            "items": {
+              "kind": "ref",
+              "name": "AgentAttachment",
+            },
+          },
+          "optional": true,
+        },
+        {
+          "name": "error",
+          "type": {
+            "kind": "string",
+          },
+          "nullable": true,
+        },
+      ],
+    },
+    "ImageAttachment": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "data",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "mimeType",
+          "type": {
+            "kind": "string",
+          },
+        },
+      ],
+    },
+    "AgentAttachment": {
+      "kind": "discriminatedUnion",
+      "discriminator": "type",
+      "variants": [
+        {
+          "name": "ForgeChangeRequestAttachment",
+          "tags": [
+            "forge_change_request",
+          ],
+        },
+        {
+          "name": "ForgeIssueAttachment",
+          "tags": [
+            "forge_issue",
+          ],
+        },
+        {
+          "name": "TextAttachment",
+          "tags": [
+            "text",
+          ],
+        },
+        {
+          "name": "ReviewAttachment",
+          "tags": [
+            "review",
+          ],
+        },
+        {
+          "name": "UploadedFileAttachment",
+          "tags": [
+            "uploaded_file",
+          ],
+        },
+      ],
+    },
+    "ForgeChangeRequestAttachment": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "type",
+          "type": {
+            "kind": "literal",
+            "value": "forge_change_request",
+          },
+        },
+        {
+          "name": "mimeType",
+          "type": {
+            "kind": "literal",
+            "value": "application/byspace-forge-change-request",
+          },
+        },
+        {
+          "name": "forge",
+          "type": {
+            "kind": "string",
+          },
+          "optional": true,
+          "default": "github",
+        },
+        {
+          "name": "number",
+          "type": {
+            "kind": "number",
+            "integer": true,
+            "minimum": 1,
+          },
+        },
+        {
+          "name": "title",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "url",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "body",
+          "type": {
+            "kind": "string",
+          },
+          "optional": true,
+          "nullable": true,
+        },
+        {
+          "name": "projectPath",
+          "type": {
+            "kind": "string",
+          },
+          "optional": true,
+        },
+        {
+          "name": "baseRefName",
+          "type": {
+            "kind": "string",
+          },
+          "optional": true,
+          "nullable": true,
+        },
+        {
+          "name": "headRefName",
+          "type": {
+            "kind": "string",
+          },
+          "optional": true,
+          "nullable": true,
+        },
+      ],
+    },
+    "ForgeIssueAttachment": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "type",
+          "type": {
+            "kind": "literal",
+            "value": "forge_issue",
+          },
+        },
+        {
+          "name": "mimeType",
+          "type": {
+            "kind": "literal",
+            "value": "application/byspace-forge-issue",
+          },
+        },
+        {
+          "name": "forge",
+          "type": {
+            "kind": "string",
+          },
+          "optional": true,
+          "default": "github",
+        },
+        {
+          "name": "number",
+          "type": {
+            "kind": "number",
+            "integer": true,
+            "minimum": 1,
+          },
+        },
+        {
+          "name": "title",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "url",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "body",
+          "type": {
+            "kind": "string",
+          },
+          "optional": true,
+          "nullable": true,
+        },
+        {
+          "name": "projectPath",
+          "type": {
+            "kind": "string",
+          },
+          "optional": true,
+        },
+      ],
+    },
+    "ReviewAttachment": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "type",
+          "type": {
+            "kind": "literal",
+            "value": "review",
+          },
+        },
+        {
+          "name": "mimeType",
+          "type": {
+            "kind": "literal",
+            "value": "application/byspace-review",
+          },
+        },
+        {
+          "name": "cwd",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "mode",
+          "type": {
+            "kind": "enum",
+            "values": [
+              "uncommitted",
+              "base",
+              "all",
+            ],
+          },
+        },
+        {
+          "name": "baseRef",
+          "type": {
+            "kind": "string",
+          },
+          "optional": true,
+          "nullable": true,
+        },
+        {
+          "name": "comments",
+          "type": {
+            "kind": "array",
+            "items": {
+              "kind": "ref",
+              "name": "ReviewAttachmentComment",
+            },
+          },
+        },
+      ],
+    },
+    "ReviewAttachmentComment": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "filePath",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "side",
+          "type": {
+            "kind": "enum",
+            "values": [
+              "old",
+              "new",
+            ],
+          },
+        },
+        {
+          "name": "lineNumber",
+          "type": {
+            "kind": "number",
+            "integer": true,
+            "minimum": 1,
+          },
+        },
+        {
+          "name": "body",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "context",
+          "type": {
+            "kind": "ref",
+            "name": "ReviewAttachmentCommentContext",
+          },
+        },
+      ],
+    },
+    "ReviewAttachmentCommentContext": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "hunkHeader",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "targetLine",
+          "type": {
+            "kind": "ref",
+            "name": "ReviewAttachmentContextLine",
+          },
+        },
+        {
+          "name": "lines",
+          "type": {
+            "kind": "array",
+            "items": {
+              "kind": "ref",
+              "name": "ReviewAttachmentContextLine",
+            },
+          },
+        },
+      ],
+    },
+    "ReviewAttachmentContextLine": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "oldLineNumber",
+          "type": {
+            "kind": "number",
+            "integer": true,
+            "minimum": 1,
+          },
+          "nullable": true,
+        },
+        {
+          "name": "newLineNumber",
+          "type": {
+            "kind": "number",
+            "integer": true,
+            "minimum": 1,
+          },
+          "nullable": true,
+        },
+        {
+          "name": "type",
+          "type": {
+            "kind": "enum",
+            "values": [
+              "add",
+              "remove",
+              "context",
+            ],
+          },
+        },
+        {
+          "name": "content",
+          "type": {
+            "kind": "string",
+          },
+        },
+      ],
+    },
+    "UploadedFileAttachment": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "type",
+          "type": {
+            "kind": "literal",
+            "value": "uploaded_file",
+          },
+        },
+        {
+          "name": "id",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "fileName",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "mimeType",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "size",
+          "type": {
+            "kind": "number",
+            "integer": true,
+            "minimum": 0,
+          },
+        },
+        {
+          "name": "path",
+          "type": {
+            "kind": "string",
+          },
+        },
+      ],
+    },
+    "PromoteAgentQueueResponse": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "type",
+          "type": {
+            "kind": "literal",
+            "value": "agent.queue.promote.response",
+          },
+        },
+        {
+          "name": "payload",
+          "type": {
+            "kind": "ref",
+            "name": "PromoteAgentQueueResponsePayload",
+          },
+        },
+      ],
+    },
+    "PromoteAgentQueueResponsePayload": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "requestId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "agentId",
+          "type": {
+            "kind": "string",
+            "minLength": 1,
+          },
+        },
+        {
+          "name": "messageId",
+          "type": {
+            "kind": "string",
+            "minLength": 1,
+          },
+        },
+        {
+          "name": "error",
+          "type": {
+            "kind": "string",
+          },
+          "nullable": true,
         },
       ],
     },
@@ -8705,6 +9539,25 @@ const __contract: __ProtocolContract = {
         },
       ],
     },
+    "AgentRewindResolveResponseMessage": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "type",
+          "type": {
+            "kind": "literal",
+            "value": "agent.rewind.resolve.response",
+          },
+        },
+        {
+          "name": "payload",
+          "type": {
+            "kind": "ref",
+            "name": "AgentActionResponsePayload",
+          },
+        },
+      ],
+    },
     "AgentDetachResponseMessage": {
       "kind": "object",
       "fields": [
@@ -8746,6 +9599,15 @@ const __contract: __ProtocolContract = {
     "AgentRewindResponseMessagePayload": {
       "kind": "object",
       "fields": [
+        {
+          "name": "recovery",
+          "type": {
+            "kind": "ref",
+            "name": "AgentRewindRecovery",
+          },
+          "optional": true,
+          "nullable": true,
+        },
         {
           "name": "requestId",
           "type": {
@@ -9924,407 +10786,6 @@ const __contract: __ProtocolContract = {
         },
       ],
     },
-    "ImageAttachment": {
-      "kind": "object",
-      "fields": [
-        {
-          "name": "data",
-          "type": {
-            "kind": "string",
-          },
-        },
-        {
-          "name": "mimeType",
-          "type": {
-            "kind": "string",
-          },
-        },
-      ],
-    },
-    "AgentAttachment": {
-      "kind": "discriminatedUnion",
-      "discriminator": "type",
-      "variants": [
-        {
-          "name": "ForgeChangeRequestAttachment",
-          "tags": [
-            "forge_change_request",
-          ],
-        },
-        {
-          "name": "ForgeIssueAttachment",
-          "tags": [
-            "forge_issue",
-          ],
-        },
-        {
-          "name": "TextAttachment",
-          "tags": [
-            "text",
-          ],
-        },
-        {
-          "name": "ReviewAttachment",
-          "tags": [
-            "review",
-          ],
-        },
-        {
-          "name": "UploadedFileAttachment",
-          "tags": [
-            "uploaded_file",
-          ],
-        },
-      ],
-    },
-    "ForgeChangeRequestAttachment": {
-      "kind": "object",
-      "fields": [
-        {
-          "name": "type",
-          "type": {
-            "kind": "literal",
-            "value": "forge_change_request",
-          },
-        },
-        {
-          "name": "mimeType",
-          "type": {
-            "kind": "literal",
-            "value": "application/byspace-forge-change-request",
-          },
-        },
-        {
-          "name": "forge",
-          "type": {
-            "kind": "string",
-          },
-          "optional": true,
-          "default": "github",
-        },
-        {
-          "name": "number",
-          "type": {
-            "kind": "number",
-            "integer": true,
-            "minimum": 1,
-          },
-        },
-        {
-          "name": "title",
-          "type": {
-            "kind": "string",
-          },
-        },
-        {
-          "name": "url",
-          "type": {
-            "kind": "string",
-          },
-        },
-        {
-          "name": "body",
-          "type": {
-            "kind": "string",
-          },
-          "optional": true,
-          "nullable": true,
-        },
-        {
-          "name": "projectPath",
-          "type": {
-            "kind": "string",
-          },
-          "optional": true,
-        },
-        {
-          "name": "baseRefName",
-          "type": {
-            "kind": "string",
-          },
-          "optional": true,
-          "nullable": true,
-        },
-        {
-          "name": "headRefName",
-          "type": {
-            "kind": "string",
-          },
-          "optional": true,
-          "nullable": true,
-        },
-      ],
-    },
-    "ForgeIssueAttachment": {
-      "kind": "object",
-      "fields": [
-        {
-          "name": "type",
-          "type": {
-            "kind": "literal",
-            "value": "forge_issue",
-          },
-        },
-        {
-          "name": "mimeType",
-          "type": {
-            "kind": "literal",
-            "value": "application/byspace-forge-issue",
-          },
-        },
-        {
-          "name": "forge",
-          "type": {
-            "kind": "string",
-          },
-          "optional": true,
-          "default": "github",
-        },
-        {
-          "name": "number",
-          "type": {
-            "kind": "number",
-            "integer": true,
-            "minimum": 1,
-          },
-        },
-        {
-          "name": "title",
-          "type": {
-            "kind": "string",
-          },
-        },
-        {
-          "name": "url",
-          "type": {
-            "kind": "string",
-          },
-        },
-        {
-          "name": "body",
-          "type": {
-            "kind": "string",
-          },
-          "optional": true,
-          "nullable": true,
-        },
-        {
-          "name": "projectPath",
-          "type": {
-            "kind": "string",
-          },
-          "optional": true,
-        },
-      ],
-    },
-    "ReviewAttachment": {
-      "kind": "object",
-      "fields": [
-        {
-          "name": "type",
-          "type": {
-            "kind": "literal",
-            "value": "review",
-          },
-        },
-        {
-          "name": "mimeType",
-          "type": {
-            "kind": "literal",
-            "value": "application/byspace-review",
-          },
-        },
-        {
-          "name": "cwd",
-          "type": {
-            "kind": "string",
-          },
-        },
-        {
-          "name": "mode",
-          "type": {
-            "kind": "enum",
-            "values": [
-              "uncommitted",
-              "base",
-              "all",
-            ],
-          },
-        },
-        {
-          "name": "baseRef",
-          "type": {
-            "kind": "string",
-          },
-          "optional": true,
-          "nullable": true,
-        },
-        {
-          "name": "comments",
-          "type": {
-            "kind": "array",
-            "items": {
-              "kind": "ref",
-              "name": "ReviewAttachmentComment",
-            },
-          },
-        },
-      ],
-    },
-    "ReviewAttachmentComment": {
-      "kind": "object",
-      "fields": [
-        {
-          "name": "filePath",
-          "type": {
-            "kind": "string",
-          },
-        },
-        {
-          "name": "side",
-          "type": {
-            "kind": "enum",
-            "values": [
-              "old",
-              "new",
-            ],
-          },
-        },
-        {
-          "name": "lineNumber",
-          "type": {
-            "kind": "number",
-            "integer": true,
-            "minimum": 1,
-          },
-        },
-        {
-          "name": "body",
-          "type": {
-            "kind": "string",
-          },
-        },
-        {
-          "name": "context",
-          "type": {
-            "kind": "ref",
-            "name": "ReviewAttachmentCommentContext",
-          },
-        },
-      ],
-    },
-    "ReviewAttachmentCommentContext": {
-      "kind": "object",
-      "fields": [
-        {
-          "name": "hunkHeader",
-          "type": {
-            "kind": "string",
-          },
-        },
-        {
-          "name": "targetLine",
-          "type": {
-            "kind": "ref",
-            "name": "ReviewAttachmentContextLine",
-          },
-        },
-        {
-          "name": "lines",
-          "type": {
-            "kind": "array",
-            "items": {
-              "kind": "ref",
-              "name": "ReviewAttachmentContextLine",
-            },
-          },
-        },
-      ],
-    },
-    "ReviewAttachmentContextLine": {
-      "kind": "object",
-      "fields": [
-        {
-          "name": "oldLineNumber",
-          "type": {
-            "kind": "number",
-            "integer": true,
-            "minimum": 1,
-          },
-          "nullable": true,
-        },
-        {
-          "name": "newLineNumber",
-          "type": {
-            "kind": "number",
-            "integer": true,
-            "minimum": 1,
-          },
-          "nullable": true,
-        },
-        {
-          "name": "type",
-          "type": {
-            "kind": "enum",
-            "values": [
-              "add",
-              "remove",
-              "context",
-            ],
-          },
-        },
-        {
-          "name": "content",
-          "type": {
-            "kind": "string",
-          },
-        },
-      ],
-    },
-    "UploadedFileAttachment": {
-      "kind": "object",
-      "fields": [
-        {
-          "name": "type",
-          "type": {
-            "kind": "literal",
-            "value": "uploaded_file",
-          },
-        },
-        {
-          "name": "id",
-          "type": {
-            "kind": "string",
-          },
-        },
-        {
-          "name": "fileName",
-          "type": {
-            "kind": "string",
-          },
-        },
-        {
-          "name": "mimeType",
-          "type": {
-            "kind": "string",
-          },
-        },
-        {
-          "name": "size",
-          "type": {
-            "kind": "number",
-            "integer": true,
-            "minimum": 0,
-          },
-        },
-        {
-          "name": "path",
-          "type": {
-            "kind": "string",
-          },
-        },
-      ],
-    },
     "ListAgentQueueRequest": {
       "kind": "object",
       "fields": [
@@ -10348,6 +10809,84 @@ const __contract: __ProtocolContract = {
             "minLength": 1,
           },
         },
+      ],
+    },
+    "WithdrawAgentQueueRequest": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "type",
+          "type": {
+            "kind": "literal",
+            "value": "agent.queue.withdraw.request",
+          },
+        },
+        {
+          "name": "requestId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "agentId",
+          "type": {
+            "kind": "string",
+            "minLength": 1,
+          },
+        },
+        {
+          "name": "messageId",
+          "type": {
+            "kind": "string",
+            "minLength": 1,
+          },
+        },
+      ],
+    },
+    "PromoteAgentQueueRequest": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "type",
+          "type": {
+            "kind": "literal",
+            "value": "agent.queue.promote.request",
+          },
+        },
+        {
+          "name": "requestId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "agentId",
+          "type": {
+            "kind": "string",
+            "minLength": 1,
+          },
+        },
+        {
+          "name": "messageId",
+          "type": {
+            "kind": "string",
+            "minLength": 1,
+          },
+        },
+        {
+          "name": "activeTurnBehavior",
+          "type": {
+            "kind": "ref",
+            "name": "ActiveTurnBehavior",
+          },
+        },
+      ],
+    },
+    "ActiveTurnBehavior": {
+      "kind": "enum",
+      "values": [
+        "interrupt",
+        "steer",
       ],
     },
     "ReopenAgentQueueRequest": {
@@ -10549,13 +11088,6 @@ const __contract: __ProtocolContract = {
           },
           "optional": true,
         },
-      ],
-    },
-    "ActiveTurnBehavior": {
-      "kind": "enum",
-      "values": [
-        "interrupt",
-        "steer",
       ],
     },
     "WaitForFinishRequest": {
@@ -11047,42 +11579,13 @@ const __contract: __ProtocolContract = {
       "unknownKeys": "strict",
       "fields": [
         {
-          "name": "preapproved",
+          "name": "execution",
           "type": {
-            "kind": "array",
-            "items": {
-              "kind": "ref",
-              "name": "McpToolRef",
-            },
-          },
-        },
-      ],
-    },
-    "McpToolRef": {
-      "kind": "object",
-      "unknownKeys": "strict",
-      "fields": [
-        {
-          "name": "kind",
-          "type": {
-            "kind": "literal",
-            "value": "mcp",
-          },
-        },
-        {
-          "name": "server",
-          "type": {
-            "kind": "string",
-            "trimmed": true,
-            "minLength": 1,
-          },
-        },
-        {
-          "name": "tool",
-          "type": {
-            "kind": "string",
-            "trimmed": true,
-            "minLength": 1,
+            "kind": "enum",
+            "values": [
+              "none",
+              "read-only",
+            ],
           },
         },
       ],
@@ -12023,6 +12526,38 @@ const __contract: __ProtocolContract = {
         },
       ],
     },
+    "AgentTimelineSearchTextListRequestMessage": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "type",
+          "type": {
+            "kind": "literal",
+            "value": "agent.timeline.search_text.list.request",
+          },
+        },
+        {
+          "name": "agentId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "requestId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "cursor",
+          "type": {
+            "kind": "ref",
+            "name": "AgentTimelineSearchTextCursor",
+          },
+          "optional": true,
+        },
+      ],
+    },
     "AcpOnboardingPromptRequestMessage": {
       "kind": "object",
       "fields": [
@@ -12505,6 +13040,48 @@ const __contract: __ProtocolContract = {
         },
       ],
     },
+    "AgentRewindResolveRequestMessage": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "type",
+          "type": {
+            "kind": "literal",
+            "value": "agent.rewind.resolve.request",
+          },
+        },
+        {
+          "name": "agentId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "requestId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "attemptId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "serverId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "session",
+          "type": {
+            "kind": "string",
+          },
+        },
+      ],
+    },
     "AgentDetachRequestMessage": {
       "kind": "object",
       "fields": [
@@ -12655,6 +13232,7 @@ const __contract: __ProtocolContract = {
     "agent.timeline.get.response": "FetchAgentTimelineResponseMessage",
     "agent.timeline.replacement": "AgentTimelineReplacementMessage",
     "agent.timeline.list_prompts.response": "AgentTimelineListPromptsResponseMessage",
+    "agent.timeline.search_text.list.response": "AgentTimelineSearchTextListResponseMessage",
     "provider.acp.get_onboarding_prompt.response": "AcpOnboardingPromptResponseMessage",
     "agent.pi.manage_background_terminal.response": "PiManageBackgroundTerminalResponseMessage",
     "agent.provider_subagents.list.response": "ProviderSubagentListResponseMessage",
@@ -12675,6 +13253,8 @@ const __contract: __ProtocolContract = {
     "agent.subscription.update.response": "UpdateAgentSubscriptionResponse",
     "agent.queue.admit.response": "AdmitAgentQueueResponse",
     "agent.queue.list.response": "ListAgentQueueResponse",
+    "agent.queue.withdraw.response": "WithdrawAgentQueueResponse",
+    "agent.queue.promote.response": "PromoteAgentQueueResponse",
     "agent.queue.reopen.response": "ReopenAgentQueueResponse",
     "agent.message.get_delivery.response": "GetMessageDeliveryResponse",
     "agent.message.send.response": "SendAgentMessageResponseMessage",
@@ -12684,6 +13264,7 @@ const __contract: __ProtocolContract = {
     "agent.feature.set.response": "SetAgentFeatureResponseMessage",
     "agent.config.apply.response": "AgentConfigApplyResponseMessage",
     "agent.handoff.resolve.response": "AgentHandoffResolveResponseMessage",
+    "agent.rewind.resolve.response": "AgentRewindResolveResponseMessage",
     "agent.detach.response": "AgentDetachResponseMessage",
     "agent.rewind.response": "AgentRewindResponseMessage",
     "agent.metadata.update.response": "AgentMetadataUpdateResponse",
@@ -12708,6 +13289,8 @@ const __contract: __ProtocolContract = {
     "agent.subscription.update.request": "UpdateAgentSubscriptionRequest",
     "agent.queue.admit.request": "AdmitAgentQueueRequest",
     "agent.queue.list.request": "ListAgentQueueRequest",
+    "agent.queue.withdraw.request": "WithdrawAgentQueueRequest",
+    "agent.queue.promote.request": "PromoteAgentQueueRequest",
     "agent.queue.reopen.request": "ReopenAgentQueueRequest",
     "agent.message.get_delivery.request": "GetMessageDeliveryRequest",
     "agent.message.send.request": "SendAgentMessageRequest",
@@ -12736,6 +13319,7 @@ const __contract: __ProtocolContract = {
     "daemon.update.check_and_install.request": "DaemonUpdateCheckAndInstallRequestMessage",
     "agent.timeline.get.request": "FetchAgentTimelineRequestMessage",
     "agent.timeline.list_prompts.request": "AgentTimelineListPromptsRequestMessage",
+    "agent.timeline.search_text.list.request": "AgentTimelineSearchTextListRequestMessage",
     "provider.acp.get_onboarding_prompt.request": "AcpOnboardingPromptRequestMessage",
     "agent.pi.manage_background_terminal.request": "PiManageBackgroundTerminalRequestMessage",
     "agent.provider_subagents.list.request": "ProviderSubagentListRequestMessage",
@@ -12748,6 +13332,7 @@ const __contract: __ProtocolContract = {
     "agent.feature.set.request": "SetAgentFeatureRequestMessage",
     "agent.config.apply.request": "AgentConfigApplyRequestMessage",
     "agent.handoff.resolve.request": "AgentHandoffResolveRequestMessage",
+    "agent.rewind.resolve.request": "AgentRewindResolveRequestMessage",
     "agent.detach.request": "AgentDetachRequestMessage",
     "agent.rewind.request": "AgentRewindRequestMessage",
     "agent.permission.respond.request": "AgentPermissionResponseMessage",
@@ -12882,6 +13467,16 @@ export const protocolSchemas = {
     },
     parse(input: unknown): AgentTimelineListPromptsResponseMessage {
       const result = __safeParse<AgentTimelineListPromptsResponseMessage>(__contract, "agent.timeline.list_prompts.response", input);
+      if (!result.success) throw new ValidationError(result.error.issues);
+      return result.data;
+    },
+  },
+  "agent.timeline.search_text.list.response": {
+    safeParse(input: unknown): ValidationResult<AgentTimelineSearchTextListResponseMessage> {
+      return __safeParse<AgentTimelineSearchTextListResponseMessage>(__contract, "agent.timeline.search_text.list.response", input);
+    },
+    parse(input: unknown): AgentTimelineSearchTextListResponseMessage {
+      const result = __safeParse<AgentTimelineSearchTextListResponseMessage>(__contract, "agent.timeline.search_text.list.response", input);
       if (!result.success) throw new ValidationError(result.error.issues);
       return result.data;
     },
@@ -13086,6 +13681,26 @@ export const protocolSchemas = {
       return result.data;
     },
   },
+  "agent.queue.withdraw.response": {
+    safeParse(input: unknown): ValidationResult<WithdrawAgentQueueResponse> {
+      return __safeParse<WithdrawAgentQueueResponse>(__contract, "agent.queue.withdraw.response", input);
+    },
+    parse(input: unknown): WithdrawAgentQueueResponse {
+      const result = __safeParse<WithdrawAgentQueueResponse>(__contract, "agent.queue.withdraw.response", input);
+      if (!result.success) throw new ValidationError(result.error.issues);
+      return result.data;
+    },
+  },
+  "agent.queue.promote.response": {
+    safeParse(input: unknown): ValidationResult<PromoteAgentQueueResponse> {
+      return __safeParse<PromoteAgentQueueResponse>(__contract, "agent.queue.promote.response", input);
+    },
+    parse(input: unknown): PromoteAgentQueueResponse {
+      const result = __safeParse<PromoteAgentQueueResponse>(__contract, "agent.queue.promote.response", input);
+      if (!result.success) throw new ValidationError(result.error.issues);
+      return result.data;
+    },
+  },
   "agent.queue.reopen.response": {
     safeParse(input: unknown): ValidationResult<ReopenAgentQueueResponse> {
       return __safeParse<ReopenAgentQueueResponse>(__contract, "agent.queue.reopen.response", input);
@@ -13172,6 +13787,16 @@ export const protocolSchemas = {
     },
     parse(input: unknown): AgentHandoffResolveResponseMessage {
       const result = __safeParse<AgentHandoffResolveResponseMessage>(__contract, "agent.handoff.resolve.response", input);
+      if (!result.success) throw new ValidationError(result.error.issues);
+      return result.data;
+    },
+  },
+  "agent.rewind.resolve.response": {
+    safeParse(input: unknown): ValidationResult<AgentRewindResolveResponseMessage> {
+      return __safeParse<AgentRewindResolveResponseMessage>(__contract, "agent.rewind.resolve.response", input);
+    },
+    parse(input: unknown): AgentRewindResolveResponseMessage {
+      const result = __safeParse<AgentRewindResolveResponseMessage>(__contract, "agent.rewind.resolve.response", input);
       if (!result.success) throw new ValidationError(result.error.issues);
       return result.data;
     },
@@ -13412,6 +14037,26 @@ export const protocolSchemas = {
     },
     parse(input: unknown): ListAgentQueueRequest {
       const result = __safeParse<ListAgentQueueRequest>(__contract, "agent.queue.list.request", input);
+      if (!result.success) throw new ValidationError(result.error.issues);
+      return result.data;
+    },
+  },
+  "agent.queue.withdraw.request": {
+    safeParse(input: unknown): ValidationResult<WithdrawAgentQueueRequest> {
+      return __safeParse<WithdrawAgentQueueRequest>(__contract, "agent.queue.withdraw.request", input);
+    },
+    parse(input: unknown): WithdrawAgentQueueRequest {
+      const result = __safeParse<WithdrawAgentQueueRequest>(__contract, "agent.queue.withdraw.request", input);
+      if (!result.success) throw new ValidationError(result.error.issues);
+      return result.data;
+    },
+  },
+  "agent.queue.promote.request": {
+    safeParse(input: unknown): ValidationResult<PromoteAgentQueueRequest> {
+      return __safeParse<PromoteAgentQueueRequest>(__contract, "agent.queue.promote.request", input);
+    },
+    parse(input: unknown): PromoteAgentQueueRequest {
+      const result = __safeParse<PromoteAgentQueueRequest>(__contract, "agent.queue.promote.request", input);
       if (!result.success) throw new ValidationError(result.error.issues);
       return result.data;
     },
@@ -13696,6 +14341,16 @@ export const protocolSchemas = {
       return result.data;
     },
   },
+  "agent.timeline.search_text.list.request": {
+    safeParse(input: unknown): ValidationResult<AgentTimelineSearchTextListRequestMessage> {
+      return __safeParse<AgentTimelineSearchTextListRequestMessage>(__contract, "agent.timeline.search_text.list.request", input);
+    },
+    parse(input: unknown): AgentTimelineSearchTextListRequestMessage {
+      const result = __safeParse<AgentTimelineSearchTextListRequestMessage>(__contract, "agent.timeline.search_text.list.request", input);
+      if (!result.success) throw new ValidationError(result.error.issues);
+      return result.data;
+    },
+  },
   "provider.acp.get_onboarding_prompt.request": {
     safeParse(input: unknown): ValidationResult<AcpOnboardingPromptRequestMessage> {
       return __safeParse<AcpOnboardingPromptRequestMessage>(__contract, "provider.acp.get_onboarding_prompt.request", input);
@@ -13812,6 +14467,16 @@ export const protocolSchemas = {
     },
     parse(input: unknown): AgentHandoffResolveRequestMessage {
       const result = __safeParse<AgentHandoffResolveRequestMessage>(__contract, "agent.handoff.resolve.request", input);
+      if (!result.success) throw new ValidationError(result.error.issues);
+      return result.data;
+    },
+  },
+  "agent.rewind.resolve.request": {
+    safeParse(input: unknown): ValidationResult<AgentRewindResolveRequestMessage> {
+      return __safeParse<AgentRewindResolveRequestMessage>(__contract, "agent.rewind.resolve.request", input);
+    },
+    parse(input: unknown): AgentRewindResolveRequestMessage {
+      const result = __safeParse<AgentRewindResolveRequestMessage>(__contract, "agent.rewind.resolve.request", input);
       if (!result.success) throw new ValidationError(result.error.issues);
       return result.data;
     },

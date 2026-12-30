@@ -42,11 +42,29 @@ try {
     client.agent.create({ provider: "pi", cwd, workspaceId, toolPolicy: { preapproved: [] } }),
     /tool policy/i,
   );
-  console.log("Created and fetched Agent in exact Workspace");
+  const scoped = { provider: "pi", cwd, workspaceId };
+  for (const execution of ["none", "read-only"]) {
+    const restricted = await client.agent.create({
+      ...scoped,
+      title: execution,
+      toolPolicy: { execution },
+    });
+    assert.equal(restricted.workspaceId, workspaceId);
+  }
+  const toolPolicy = { execution: "none" };
+  for (const overrides of [
+    { toolPolicy: { ...toolPolicy, extra: true } },
+    { toolPolicy: null },
+    { provider: "codex", toolPolicy },
+    { toolPolicy, initialPrompt: "Return JSON", outputSchema: { type: "object" } },
+  ]) {
+    await assert.rejects(client.agent.create({ ...scoped, ...overrides }), /tool policy/i);
+  }
+  console.log("Created and fetched Agent in exact Workspace and checked tool restrictions");
   const structured = await client.agent.create({
     workspaceId,
     cwd,
-    provider: "pi",
+    provider: "codex",
     title: "JSON",
     initialPrompt: "Return JSON",
     outputSchema: { type: "object", properties: { ok: { type: "boolean" } } },
@@ -204,7 +222,7 @@ assert.throws(
 );
 const mismatch = createBySpaceClient({ url, serverId: serverId + "-wrong", reconnect: false });
 try {
-  await assert.rejects(mismatch.connect(), { code: "CONNECTION_FAILED" });
+  await assert.rejects(mismatch.connect(), { code: "HOST_IDENTITY_MISMATCH" });
 } finally {
   await mismatch.close();
 }

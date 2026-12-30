@@ -17,8 +17,8 @@ import (
 	"github.com/ByteTrue/byspace/internal/proc"
 )
 
-// The control handshake is independent of the data protocol. For the
-// same-image handoff the only common version is 1 with all four features.
+// The control handshake is independent of the data protocol. A successor
+// must support the same singleton version and all four features.
 const (
 	WorkerRole   = "--internal-pty-worker"
 	dataProtocol = "1-1:fence,resume,modes,tree"
@@ -66,10 +66,15 @@ func image(path, version string) (build, error) {
 
 type grant struct {
 	Session         identity
-	Target          build
+	Origin, Target  build
 	Previous        election
 	Epoch           uint64
 	Secret, Cleanup string
+}
+
+type bootstrap struct {
+	grant
+	Probe bool
 }
 
 type proof struct {
@@ -87,7 +92,7 @@ func (g grant) sign(p proof, challenge, side string) []byte {
 	}
 	p.MAC = nil
 	h := hmac.New(sha256.New, []byte(key))
-	_ = json.NewEncoder(h).Encode([]any{side, challenge, g.Session, g.Target, g.Previous, p})
+	_ = json.NewEncoder(h).Encode([]any{side, challenge, g.Session, g.Origin, g.Target, g.Previous, p})
 	return h.Sum(nil)
 }
 
@@ -159,6 +164,7 @@ type request struct {
 	Lines      int
 	Strip      bool
 	Secret     string
+	Target     *build `json:",omitempty"`
 }
 
 type reply struct {

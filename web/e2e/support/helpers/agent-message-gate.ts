@@ -4,14 +4,17 @@ import { daemonWsRoutePattern } from "./daemon-port";
 type WebSocketMessage = string | Buffer;
 
 interface SendAgentMessageRequest {
-  type: "agent.message.send.request";
+  type: "agent.message.send.request" | "agent.queue.promote.request";
   requestId: string;
   agentId: string;
   /** Absent when the app sends into an idle agent. */
   activeTurnBehavior?: string;
 }
 
-function readSendRequest(message: WebSocketMessage): SendAgentMessageRequest | null {
+function readSendRequest(
+  message: WebSocketMessage,
+  type: SendAgentMessageRequest["type"],
+): SendAgentMessageRequest | null {
   if (typeof message !== "string") return null;
   try {
     const envelope = JSON.parse(message) as {
@@ -20,14 +23,14 @@ function readSendRequest(message: WebSocketMessage): SendAgentMessageRequest | n
     };
     const request = envelope.type === "session" ? envelope.message : null;
     if (
-      request?.type !== "agent.message.send.request" ||
+      request?.type !== type ||
       typeof request.requestId !== "string" ||
       typeof request.agentId !== "string"
     ) {
       return null;
     }
     return {
-      type: "agent.message.send.request",
+      type,
       requestId: request.requestId,
       agentId: request.agentId,
       activeTurnBehavior:
@@ -38,7 +41,10 @@ function readSendRequest(message: WebSocketMessage): SendAgentMessageRequest | n
   }
 }
 
-export async function gateNextAgentMessage(page: Page) {
+export async function gateNextAgentMessage(
+  page: Page,
+  type: SendAgentMessageRequest["type"] = "agent.message.send.request",
+) {
   let serverSocket: WebSocketRoute | null = null;
   let browserSocket: WebSocketRoute | null = null;
   const heldMessages: Array<WebSocketMessage | null> = [];
@@ -51,7 +57,7 @@ export async function gateNextAgentMessage(page: Page) {
     serverSocket = server;
 
     ws.onMessage((message) => {
-      const request = readSendRequest(message);
+      const request = readSendRequest(message, type);
       if (request) {
         heldMessages.push(message);
         requests.push(request);

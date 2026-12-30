@@ -37,6 +37,8 @@ function configWith(
     metadataGeneration: { providers: [] },
     autoArchiveAfterMerge: false,
     idleRuntimeCleanup: true,
+    resumeOnStartup: false,
+    resumePrompt: "Resume working.",
     appendSystemPrompt: "",
     update: {
       autoCheck: true,

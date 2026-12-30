@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/ByteTrue/byspace/internal/agent/sdk"
 )
 
 type claudeControlResult struct {
@@ -109,9 +111,9 @@ func (s *ClaudeSession) RewindFiles(ctx context.Context, messageID string) error
 	canRewind, _ := response["canRewind"].(bool)
 	if !canRewind {
 		if message, _ := response["error"].(string); message != "" {
-			return errors.New(message)
+			return sdk.RewindRefused{Err: errors.New(message)}
 		}
-		return errors.New("Claude has no file checkpoint for that message")
+		return sdk.RewindRefused{Err: errors.New("Claude has no file checkpoint for that message")}
 	}
 	return nil
 }

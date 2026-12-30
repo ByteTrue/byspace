@@ -2009,7 +2009,7 @@ func (s *CodexSession) RewindCapabilities() RewindCapabilities {
 func (s *CodexSession) RewindConversation(ctx context.Context, messageID string) error {
 	trimmed := strings.TrimSpace(messageID)
 	if trimmed == "" {
-		return errors.New("rewind needs a message id")
+		return sdk.RewindRefused{Err: errors.New("rewind needs a message id")}
 	}
 
 	s.mu.Lock()
@@ -2026,13 +2026,13 @@ func (s *CodexSession) RewindConversation(ctx context.Context, messageID string)
 	s.mu.Unlock()
 
 	if threadID == "" {
-		return errors.New("rewind needs a thread")
+		return sdk.RewindRefused{Err: errors.New("rewind needs a thread")}
 	}
 	if targetIndex < 0 {
-		return fmt.Errorf("no user message with id %q in this thread", trimmed)
+		return sdk.RewindRefused{Err: fmt.Errorf("no user message with id %q in this thread", trimmed)}
 	}
 	if len(turns) == 0 {
-		return errors.New("rewind needs at least one turn")
+		return sdk.RewindRefused{Err: errors.New("rewind needs at least one turn")}
 	}
 
 	// Codex can only drop turns from the end, so a message in the middle asks for everything after it to go.
@@ -2073,7 +2073,7 @@ func (s *CodexSession) RewindConversation(ctx context.Context, messageID string)
 	}
 	s.mu.Unlock()
 	if targetTurnID == "" {
-		return errors.New("rewind could not resolve the target Codex turn")
+		return sdk.RewindRefused{Err: errors.New("rewind could not resolve the target Codex turn")}
 	}
 	currentParams := make(map[string]any, len(forkParams)+1)
 	for key, value := range forkParams {

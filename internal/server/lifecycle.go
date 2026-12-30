@@ -135,7 +135,7 @@ func (s *Server) Close() error {
 // StopRequested includes a Stop queued behind a restart during shutdown.
 func (s *Server) StopRequested() bool { return s.stopRequested.Load() }
 
-// PrepareTerminalHandoff is called only for an admitted, unsupervised same-image restart.
+// PrepareTerminalHandoff is called only for an admitted, unsupervised restart.
 func (s *Server) PrepareTerminalHandoff() { s.handoffTerminals = true }
 
 // closeRuntimeServices is the single shutdown order. A service stops before the state it reads is
@@ -307,13 +307,26 @@ func (s *Server) closeRuntimeServices() error {
 		s.handoffTerminals = false
 	}
 	var transferring []*terminal.Session
+	var lost []terminal.PersistedTerminalSession
+	transfer := false
+	if s.handoffTerminals && s.terminalWorkers != nil {
+		var err error
+		transfer, err = s.terminalWorkers.PrepareSuccessor(s.update.installedImage())
+		if err != nil {
+			closeErrors = append(closeErrors, err)
+		}
+	}
 	for _, t := range terms {
-		if s.handoffTerminals && t.ManagedByWorker() {
+		if transfer && t.ManagedByWorker() {
 			transferring = append(transferring, t)
 			if err := s.terminalWorkers.Seal(t); err != nil {
 				closeErrors = append(closeErrors, err)
 			}
 			continue
+		}
+		if s.handoffTerminals && t.ManagedByWorker() {
+			// Retain only the tab identity for the successor's loss notice.
+			lost = append(lost, terminalTab(t))
 		}
 		if err := t.Close(); err != nil {
 			closeErrors = append(closeErrors, err)
@@ -351,8 +364,8 @@ func (s *Server) closeRuntimeServices() error {
 			}
 			return errors.Join(errors.Join(closeErrors...), s.terminalWorkers.Abort())
 		}
-		if !s.handoffTerminals {
-			return terminal.SavePersistedTerminals(s.homeDir, nil)
+		if !transfer {
+			return terminal.SavePersistedTerminals(s.homeDir, lost)
 		}
 	}
 	return errors.Join(closeErrors...)

@@ -31,7 +31,13 @@ type queueContent struct {
 	Attachments *[]protocoldto.AgentAttachment `json:"attachments,omitempty"`
 }
 
+// Background dispatch requires a usable session. A fenced queue remains
+// visible to its owners, including delivery checks and idempotent retries.
 func queueTarget(rec *store.AgentRecord) bool {
+	return queueVisible(rec) && rec.Rewind == nil
+}
+
+func queueVisible(rec *store.AgentRecord) bool {
 	return rec != nil && !rec.Internal && !isClientHiddenAgent(*rec) && rec.ArchivedAt == nil
 }
 
@@ -47,7 +53,7 @@ func (s *Server) queueRequestTarget(ctx context.Context, sink frameSink, kind st
 		return nil
 	}
 	rec, err := s.store.GetAgent(id)
-	if err != nil || !queueTarget(rec) || !s.accessCurrent(s.requestSessionContext(ctx, sink)) || ctx.Err() != nil {
+	if err != nil || !queueVisible(rec) || !s.accessCurrent(s.requestSessionContext(ctx, sink)) || ctx.Err() != nil {
 		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{"requestType": kind, "requestId": base.RequestID, "code": "access_denied", "error": "Agent unavailable"})
 		return nil
 	}
@@ -103,6 +109,9 @@ func (s *Server) handleListAgentQueue(ctx context.Context, sink frameSink, raw j
 			break
 		}
 		state := "queued"
+		if row.Promotion != "" && q.Hold == 0 {
+			state = "dispatching"
+		}
 		if i == 0 && row.Revoked {
 			held = true
 		}
@@ -114,7 +123,20 @@ func (s *Server) handleListAgentQueue(ctx context.Context, sink frameSink, raw j
 				held = true
 			}
 		}
-		rows = append(rows, map[string]any{"messageId": row.ID, "seq": row.Seq, "text": content.Text, "accountId": sender.AccountID, "author": sender.Label, "state": state})
+		count := 0
+		editable := true
+		if content.Images != nil {
+			count += len(*content.Images)
+		}
+		if content.Attachments != nil {
+			count += len(*content.Attachments)
+			for _, a := range *content.Attachments {
+				if a.Type != "uploaded_file" {
+					editable = false
+				}
+			}
+		}
+		rows = append(rows, map[string]any{"editable": editable, "attachmentCount": count, "messageId": row.ID, "seq": row.Seq, "text": content.Text, "accountId": sender.AccountID, "author": sender.Label, "state": state})
 	}
 	_ = s.sendSessionMsg(ctx, sink, "agent.queue.list.response", map[string]any{
 		"requestId": req.RequestId, "agentId": req.AgentId, "revision": q.Revision, "held": held, "items": rows, "error": errorText(err),
@@ -187,4 +209,39 @@ func (s *Server) queueSender(session SessionContext, sessionID string, rec store
 		return queueSender{}, errors.New("queue sender unavailable")
 	}
 	return sender, nil
+}
+
+func (s *Server) handleWithdrawAgentQueue(ctx context.Context, sink frameSink, raw json.RawMessage) {
+	const kind = "agent.queue.withdraw.request"
+	req, err := protocoldto.DecodeProtocolRequest[protocoldto.WithdrawAgentQueueRequest](kind, raw)
+	if s.queueRequestTarget(ctx, sink, kind, raw, req.AgentId, err) == nil {
+		return
+	}
+	row, err := s.store.WithdrawQueuedPrompt(req.AgentId, req.MessageId)
+	var content queueContent
+	if err == nil {
+		err = json.Unmarshal(row.Content, &content)
+		s.wakeAgentQueue(req.AgentId)
+	}
+	reply := map[string]any{"requestId": req.RequestId, "agentId": req.AgentId, "messageId": req.MessageId, "text": content.Text, "error": errorText(err)}
+	if content.Images != nil {
+		reply["images"] = content.Images
+	}
+	if content.Attachments != nil {
+		reply["attachments"] = content.Attachments
+	}
+	_ = s.sendSessionMsg(ctx, sink, "agent.queue.withdraw.response", reply)
+}
+
+func (s *Server) handlePromoteAgentQueue(ctx context.Context, sink frameSink, raw json.RawMessage) {
+	const kind = "agent.queue.promote.request"
+	req, err := protocoldto.DecodeProtocolRequest[protocoldto.PromoteAgentQueueRequest](kind, raw)
+	if s.queueRequestTarget(ctx, sink, kind, raw, req.AgentId, err) == nil {
+		return
+	}
+	err = s.store.PromoteQueuedPrompt(req.AgentId, req.MessageId, string(req.ActiveTurnBehavior))
+	if err == nil {
+		s.wakeAgentQueue(req.AgentId)
+	}
+	_ = s.sendSessionMsg(ctx, sink, "agent.queue.promote.response", map[string]any{"requestId": req.RequestId, "agentId": req.AgentId, "messageId": req.MessageId, "error": errorText(err)})
 }
