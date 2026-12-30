@@ -14,6 +14,7 @@ import (
 )
 
 type directoryRequest struct {
+	CustomName          json.RawMessage
 	autoMergedURL       string
 	iconSource          avatarSource
 	WorktreePath, Scope string
@@ -50,7 +51,8 @@ type directoryRequest struct {
 }
 
 var directoryPermissions = map[string]string{
-	"project_icon_request": "workspace.read", "project.icon.get.request": "workspace.read", "project.icon.set.request": "workspace.manage",
+	"project.rename.request": "workspace.manage",
+	"project_icon_request":   "workspace.read", "project.icon.get.request": "workspace.read", "project.icon.set.request": "workspace.manage",
 	"paseo_worktree_archive_request":         "workspace.manage",
 	"checkout.worktrees.list.request":        "workspace.read",
 	"paseo_worktree_list_request":            "workspace.read",
@@ -285,6 +287,8 @@ func (a *access) directory(p *peer, r directoryRequest) (result, error) {
 
 func (d *directoryTx) run(r directoryRequest) (result, error) {
 	switch r.Type {
+	case "project.rename.request":
+		return d.renameProject(r)
 	case "project_icon_request", "project.icon.get.request", "project.icon.set.request":
 		return d.projectIcon(r)
 	case "paseo_worktree_archive_request":

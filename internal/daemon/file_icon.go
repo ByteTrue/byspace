@@ -69,44 +69,9 @@ func (d *directoryTx) projectIcon(r directoryRequest) (result, error) {
 	if err = json.Unmarshal(desc, &project); err != nil {
 		return nil, err
 	}
-	d.projectHead++
-	project["syncSeq"], project["projectCustomIconRevision"] = d.projectHead, rev
-	desc, err = json.Marshal(project)
-	if err != nil {
+	project["projectCustomIconRevision"] = rev
+	if err = d.updateProject(project); err != nil {
 		return nil, err
-	}
-	if _, err = d.Exec("UPDATE projects SET seq=?,descriptor=? WHERE id=?", d.projectHead, string(desc), id); err != nil {
-		return nil, err
-	}
-	if _, err = d.Exec("UPDATE directory_state SET project_head=?", d.projectHead); err != nil {
-		return nil, err
-	}
-	d.events = append(d.events, result{"kind": "upsert", "project": project, "generation": d.generation, "seq": d.projectHead})
-	rows, err := d.Query("SELECT descriptor FROM workspaces WHERE project=? AND archived IS NULL", id)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var list []result
-	for rows.Next() {
-		var b []byte
-		var w result
-		if err = rows.Scan(&b); err != nil {
-			return nil, err
-		}
-		if err = json.Unmarshal(b, &w); err != nil {
-			return nil, err
-		}
-		w["projectCustomIconRevision"] = rev
-		list = append(list, w)
-	}
-	if err = rows.Err(); err != nil {
-		return nil, err
-	}
-	for _, w := range list {
-		if err = d.storeWorkspace(w, nil); err != nil {
-			return nil, err
-		}
 	}
 	out["accepted"] = true
 	return out, nil
