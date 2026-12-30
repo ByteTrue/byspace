@@ -80,6 +80,19 @@ older cancellation from settling a newer turn. If interruption is rejected or ti
 keeps its active foreground turn and replacement, reload, rewind, and Stop report the failure.
 Accepting new work after an ambiguous interruption would create a split-brain session.
 
+### Shared prompt queue
+
+Keep drafts on the device until the user submits them. Choose a stable `messageId` before calling
+`agent.queue.admit`. If the reply is lost, query `agent.message.get_delivery` on the same Host and
+Agent with that ID. An accepted receipt with a sequence confirms the Agent's place for the prompt
+in its queue. The provider may still be busy. A pending or missing receipt gives no permission to
+resend. Use `agent.queue.list` to refresh order and inspect any unresolved provider attempt.
+
+Stop holds admitted work across reconnects and daemon restarts. To release it, reopen the queue
+with the revision you reviewed or send a new direct prompt successfully. Slash commands leave
+the hold in place. If a provider may have received the first prompt, neither action can replay
+it. Review the conversation before deciding how to proceed.
+
 ## Same-chat Provider switching
 
 Selecting a different Provider on a live Agent stages the next message; it does not start a turn.

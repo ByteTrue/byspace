@@ -14,12 +14,21 @@ func (s *Server) handleMessageDelivery(ctx context.Context, sink frameSink, raw 
 	if err := json.Unmarshal(raw, &req); err != nil {
 		return
 	}
-	status, err := s.store.MessageDelivery(req.AgentID, normalizeOptimisticMessageID(req.MessageID))
+	// A receipt must not confirm the existence of a private helper.
+	status, seq := "unknown", int64(0)
+	rec, err := s.store.GetAgent(req.AgentID)
+	if err == nil && rec != nil && !isClientHiddenAgent(*rec) {
+		status, seq, err = s.store.MessageReceipt(req.AgentID, normalizeOptimisticMessageID(req.MessageID))
+	}
 	var problem any
 	if err != nil {
 		problem = "Unable to read message receipt"
 	}
-	_ = s.sendSessionMsg(ctx, sink, "agent.message.get_delivery.response", map[string]any{
+	reply := map[string]any{
 		"agentId": req.AgentID, "requestId": req.RequestID, "messageId": req.MessageID, "status": status, "error": problem,
-	})
+	}
+	if seq > 0 {
+		reply["seq"] = seq
+	}
+	_ = s.sendSessionMsg(ctx, sink, "agent.message.get_delivery.response", reply)
 }

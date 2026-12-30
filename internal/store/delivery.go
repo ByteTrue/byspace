@@ -14,6 +14,7 @@ import (
 // Receipts retain no prompts or attachments. A pending receipt survives a crash
 // between provider dispatch and acknowledgement: replay must not start a second turn.
 type deliveryReceipt struct {
+	Seq      int64  `json:"seq,omitempty"`
 	ID       string `json:"id"`
 	Digest   string `json:"digest"`
 	Accepted bool   `json:"accepted"`
@@ -63,16 +64,8 @@ func (s *AgentStore) writeReceipt(agentID string, r deliveryReceipt) error {
 }
 
 func (s *AgentStore) MessageDelivery(agentID, messageID string) (string, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	r, _, err := s.deliveryLocked(agentID, messageID)
-	if err != nil || r == nil {
-		return "unknown", err
-	}
-	if r.Accepted {
-		return "accepted", nil
-	}
-	return "pending", nil
+	status, _, err := s.MessageReceipt(agentID, messageID)
+	return status, err
 }
 
 // ReserveDelivery returns true only for an already accepted identical submission.
@@ -84,6 +77,13 @@ func (s *AgentStore) ReserveDelivery(agentID, messageID, digest string) (bool, e
 		return false, err
 	}
 	if r == nil {
+		q, err := s.queueLocked(agentID)
+		if err != nil {
+			return false, err
+		}
+		if q.find(messageID) != nil {
+			return false, errors.New("message ID already queued")
+		}
 		return false, s.writeReceipt(agentID, deliveryReceipt{ID: messageID, Digest: digest})
 	}
 	if r.Digest != digest {

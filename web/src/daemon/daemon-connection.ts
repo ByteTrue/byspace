@@ -465,6 +465,7 @@ export interface AgentAttentionRequiredNotification {
 type AgentConfigOverrides = Partial<Omit<AgentSessionConfig, "provider" | "cwd">>;
 
 export interface CreateAgentRequestOptions extends AgentConfigOverrides {
+  background?: boolean;
   config?: AgentSessionConfig;
   provider?: AgentProvider;
   cwd?: string;
@@ -1415,6 +1416,10 @@ export interface AgentClient {
   archiveAgent(agentId: string): Promise<{ archivedAt: string }>;
   detachAgent(agentId: string): Promise<void>;
   resolveAgentHandoff(agentId: string, recovery: AgentHandoffRecovery): Promise<void>;
+  setAgentMetadata(
+    agentId: string,
+    patch: Record<string, unknown>,
+  ): Promise<Record<string, unknown>>;
   updateAgent(
     agentId: string,
     updates: { name?: string; labels?: Record<string, string> },
@@ -1465,6 +1470,18 @@ export interface AgentClient {
     agentId: string,
     options?: AgentForkContextOptions,
   ): Promise<AgentForkContextPayload>;
+  getMessageReceipt(
+    agentId: string,
+    messageId: string,
+  ): Promise<CorrelatedResponsePayload<"agent.message.get_delivery.response">>;
+  admitQueuedMessage(
+    agentId: string,
+    messageId: string,
+    text: string,
+    options?: Pick<SendMessageOptions, "images" | "attachments">,
+  ): Promise<number>;
+  listAgentQueue(agentId: string): Promise<CorrelatedResponsePayload<"agent.queue.list.response">>;
+  reopenAgentQueue(agentId: string, revision: number): Promise<void>;
   getMessageDelivery(
     agentId: string,
     messageId: string,
@@ -3638,6 +3655,7 @@ class DaemonConnectionImpl
     const resolvedRequestId = this.createRequestId(options?.requestId);
     const message = SessionInboundMessageSchema.parse({
       type: "agent.list.request",
+      ...(options?.includeBackground ? { includeBackground: true } : {}),
       requestId: resolvedRequestId,
       ...(options?.scope ? { scope: options.scope } : {}),
       ...(options?.filter ? { filter: options.filter } : {}),
@@ -4214,6 +4232,7 @@ class DaemonConnectionImpl
 
     const message = SessionInboundMessageSchema.parse({
       type: "agent.create.request",
+      ...(options.background !== undefined ? { background: options.background } : {}),
       requestId,
       config,
       ...(options.env ? { env: options.env } : {}),
@@ -4380,6 +4399,21 @@ class DaemonConnectionImpl
         payload.error ?? "resolveAgentHandoff rejected",
       );
     }
+  }
+
+  async setAgentMetadata(
+    agentId: string,
+    patch: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
+    const payload =
+      await this.sendNamespacedCorrelatedSessionRequest<"agent.metadata.update.response">({
+        requestId: this.createRequestId(),
+        message: { type: "agent.metadata.update.request", agentId, patch },
+      });
+    if (!payload.accepted || !payload.metadata) {
+      throw new Error(payload.error ?? "setAgentMetadata rejected");
+    }
+    return payload.metadata;
   }
 
   async updateAgent(
@@ -4914,6 +4948,10 @@ class DaemonConnectionImpl
   // ============================================================================
 
   async getMessageDelivery(agentId: string, messageId: string) {
+    return (await this.getMessageReceipt(agentId, messageId)).status;
+  }
+
+  async getMessageReceipt(agentId: string, messageId: string) {
     const payload = await this.sendCorrelatedSessionRequest({
       message: {
         type: "agent.message.get_delivery.request",
@@ -4925,7 +4963,60 @@ class DaemonConnectionImpl
     if (payload.error || payload.agentId !== agentId || payload.messageId !== messageId) {
       throw new Error(payload.error ?? "Unexpected delivery receipt");
     }
-    return payload.status;
+    return payload;
+  }
+
+  // The caller owns messageId before sending. Lost replies permit a receipt
+  // lookup only, including when the original socket has already disappeared.
+  async admitQueuedMessage(
+    agentId: string,
+    messageId: string,
+    text: string,
+    options?: Pick<SendMessageOptions, "images" | "attachments">,
+  ) {
+    const payload = await this.sendCorrelatedSessionRequest({
+      message: {
+        type: "agent.queue.admit.request",
+        agentId,
+        messageId,
+        text,
+        ...(options?.images ? { images: options.images } : {}),
+        ...(options?.attachments
+          ? { attachments: normalizeAgentAttachments(options.attachments) }
+          : {}),
+      },
+      responseType: "agent.queue.admit.response",
+    }).catch((cause: unknown) => {
+      if (cause instanceof DaemonRpcError) throw cause;
+      throw new DeliveryUnconfirmedError(cause);
+    });
+    if (payload.agentId !== agentId || payload.messageId !== messageId)
+      throw new DeliveryUnconfirmedError("Unexpected queue receipt");
+    if (payload.error) throw new Error(payload.error);
+    if (payload.seq === null) throw new DeliveryUnconfirmedError("Missing queue receipt");
+    return payload.seq;
+  }
+
+  async listAgentQueue(agentId: string) {
+    const payload = await this.sendCorrelatedSessionRequest({
+      message: { type: "agent.queue.list.request", agentId },
+      responseType: "agent.queue.list.response",
+    });
+    if (payload.error || payload.agentId !== agentId)
+      throw new Error(payload.error ?? "Unexpected queue");
+    return payload;
+  }
+
+  async reopenAgentQueue(agentId: string, revision: number) {
+    const payload = await this.sendCorrelatedSessionRequest({
+      message: { type: "agent.queue.reopen.request", agentId, revision },
+      responseType: "agent.queue.reopen.response",
+    }).catch((cause: unknown) => {
+      if (cause instanceof DaemonRpcError) throw cause;
+      throw new DeliveryUnconfirmedError(cause);
+    });
+    if (payload.agentId !== agentId) throw new DeliveryUnconfirmedError("Unexpected queue");
+    if (payload.error) throw new Error(payload.error);
   }
 
   async sendAgentMessage(
@@ -8708,6 +8799,7 @@ function createAgentClient(connection: DaemonConnectionImpl): AgentClient {
     archiveAgent: (...args) => connection.archiveAgent(...args),
     detachAgent: (...args) => connection.detachAgent(...args),
     resolveAgentHandoff: (...args) => connection.resolveAgentHandoff(...args),
+    setAgentMetadata: (...args) => connection.setAgentMetadata(...args),
     updateAgent: (...args) => connection.updateAgent(...args),
     resumeAgent: (...args) => connection.resumeAgent(...args),
     importAgent: (...args) => connection.importAgent(...args),
@@ -8720,6 +8812,10 @@ function createAgentClient(connection: DaemonConnectionImpl): AgentClient {
     setAgentTimelineSubscription: (...args) => connection.setAgentTimelineSubscription(...args),
     subscribeAgentTimeline: (...args) => connection.subscribeAgentTimeline(...args),
     buildAgentForkContext: (...args) => connection.buildAgentForkContext(...args),
+    getMessageReceipt: (...args) => connection.getMessageReceipt(...args),
+    admitQueuedMessage: (...args) => connection.admitQueuedMessage(...args),
+    listAgentQueue: (...args) => connection.listAgentQueue(...args),
+    reopenAgentQueue: (...args) => connection.reopenAgentQueue(...args),
     getMessageDelivery: (...args) => connection.getMessageDelivery(...args),
     sendAgentMessage: (...args) => connection.sendAgentMessage(...args),
     sendMessage: (...args) => connection.sendMessage(...args),

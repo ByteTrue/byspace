@@ -169,6 +169,12 @@ func (c *commandPort) applyAgentConfig(ctx context.Context, expectedProvider, ag
 // snapshot. It does not send transport frames; adapters send only their own correlated response.
 func (c *commandPort) cancelAgent(ctx context.Context, agentID string) (any, error) {
 	s := c.s
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := s.store.HoldAgentQueue(agentID); err != nil {
+		return nil, err
+	}
 	s.mu.Lock()
 	mp := s.agents[agentID]
 	s.mu.Unlock()

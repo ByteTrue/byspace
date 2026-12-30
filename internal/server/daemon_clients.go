@@ -24,9 +24,10 @@ var connectedClientDisconnectGrace = 90 * time.Second
 // sockets of the same client identity share a session; a session with no sockets is retained in
 // reconnect grace.
 type connectedClientSession struct {
-	SessionID  string
-	SessionKey clientSessionKey
-	ClientID   string
+	queuedAgents map[string]bool
+	SessionID    string
+	SessionKey   clientSessionKey
+	ClientID     string
 
 	ClientType  string
 	AppVersion  string

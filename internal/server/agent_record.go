@@ -34,3 +34,10 @@ func (mp *managedAgent) replaceRecord(rec store.AgentRecord) store.AgentRecord {
 	mp.record = rec.Clone()
 	return mp.record.Clone()
 }
+
+// Stream delivery needs only the visibility flags, not a deep copy per token.
+func (mp *managedAgent) clientHidden() bool {
+	mp.recordMu.Lock()
+	defer mp.recordMu.Unlock()
+	return isClientHiddenAgent(mp.record)
+}
