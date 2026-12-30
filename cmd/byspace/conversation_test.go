@@ -406,6 +406,11 @@ func TestConversationTurnBoundaries(t *testing.T) {
 	if len(entries) != 2 || entries[0].(record)["turnId"] != "turn" || entries[1].(record)["turnId"] != "turn" {
 		t.Fatal(entries)
 	}
+	jump := rpc(t, b, record{"type": "fetch_agent_timeline_request", "agentId": id, "direction": "before", "cursor": record{"epoch": r["epoch"], "seq": 2}, "limit": 1, "wholeTurns": true, "mergeWindow": true}, "fetch_agent_timeline_response")
+	if len(jump["entries"].([]any)) != 2 {
+		t.Fatal("jump omitted the reply", jump["entries"])
+	}
+
 }
 func TestConversationBulkClose(t *testing.T) {
 	_, a, b, id := conversation(t, "hold")

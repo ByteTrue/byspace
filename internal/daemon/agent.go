@@ -10,6 +10,8 @@ import (
 )
 
 type agentSessions struct {
+	idle      map[string]*idleRuntime
+	policy    uint64
 	openCode  openCodeServers
 	probing   bool
 	updates   map[string]result
@@ -23,6 +25,9 @@ type agentSessions struct {
 	group     sync.WaitGroup
 }
 type agentRun struct {
+	policy          uint64
+	parked          bool
+	instructions    string
 	usageGrant      *usageSource
 	usageReport     string
 	scheduled       bool
@@ -58,11 +63,15 @@ var agentUUID = regexp.MustCompile("^[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]
 
 func (a *access) startAgents(ctx context.Context) {
 	a.sessions.ctx, a.sessions.cancel = context.WithCancel(ctx)
+	a.sessions.idle = make(map[string]*idleRuntime)
+	a.sessions.group.Add(1)
+	go a.watchIdle(a.sessions.ctx)
 	a.sessions.waiting = make(map[string]chan struct{})
 	a.sessions.running = make(map[string]*agentRun)
 }
 func (a *access) stopAgents() {
 	a.mu.Lock()
+	a.invalidateIdle()
 	a.sessions.cancel()
 	a.mu.Unlock()
 	a.sessions.group.Wait()
@@ -92,6 +101,13 @@ func (a *access) runAgent(run *agentRun, register bool, ready func(error)) {
 		cancel()
 		return
 	}
+	run.policy = a.sessions.policy
+	run.instructions = str(options["developerInstructions"])
+	idle := a.claimIdle(run)
+	if idle != nil {
+		cancel()
+		cancel = idle.cancel
+	}
 	run.cancel = cancel
 	initial := maps.Clone(run.agent)
 	a.sessions.running[id] = run
@@ -101,7 +117,11 @@ func (a *access) runAgent(run *agentRun, register bool, ready func(error)) {
 	a.sessions.group.Add(1)
 	go func() {
 		defer a.sessions.group.Done()
-		defer cancel()
+		defer func() {
+			if !run.parked {
+				cancel()
+			}
+		}()
 		defer func() {
 			a.mu.Lock()
 			if a.sessions.running[id] == run {
@@ -134,10 +154,21 @@ func (a *access) runAgent(run *agentRun, register bool, ready func(error)) {
 			}
 			run.replies = nil
 		}
-		proc, err := launch(ctx, str(run.agent["cwd"]), initial)
+		var proc *codexProcess
+		var err error
 		var thread string
-		if err == nil {
-			defer proc.close()
+		defer func() {
+			if proc != nil && !run.parked {
+				proc.close()
+			}
+		}()
+		if idle != nil {
+			if idle.probe != nil {
+				<-idle.probe
+			}
+			proc = idle.client
+			thread = str(object(initial["persistence"])["sessionId"])
+		} else if proc, err = launch(ctx, str(run.agent["cwd"]), initial); err == nil {
 			if proc.protocol == "" {
 				thread, err = proc.thread(initial, options)
 			} else {
@@ -183,6 +214,7 @@ func (a *access) runAgent(run *agentRun, register bool, ready func(error)) {
 			return
 		}
 		if run.text == "" && len(run.attachments) == 0 {
+			run.park()
 			done(nil)
 			a.mu.Unlock()
 			return

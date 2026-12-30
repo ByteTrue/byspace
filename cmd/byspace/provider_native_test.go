@@ -22,14 +22,22 @@ func TestNativeProviderSelection(t *testing.T) {
 func TestNativeSessions(t *testing.T) {
 	f, c := toolFixture(t, "pi", "omp", "claude", "opencode")
 	rpc(t, c, record{"type": "set_daemon_config_request", "config": record{"providers": record{"omp": record{"enabled": true}}}}, "set_daemon_config_response")
+	ids := map[string]string{}
 	for _, name := range []string{"pi", "omp", "claude", "opencode"} {
-		t.Run(name, func(t *testing.T) {
-			got := toolConversation(t, c, name, "hello")
-			if got["agent"] == nil {
-				t.Fatal(got)
-			}
-			id := got["agent"].(record)["id"].(string)
-			awaitProvider(t, c, id, "idle")
+
+		got := toolConversation(t, c, name, "hello")
+		if got["agent"] == nil {
+			t.Fatal(got)
+		}
+		id := got["agent"].(record)["id"].(string)
+		awaitProvider(t, c, id, "idle")
+		ids[name] = id
+	}
+	// Explicitly exercise cold resume, even when the runtime is kept between turns.
+	addr := f.ok("restart")["listen"].(string)
+	c, _ = invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	for provider, id := range ids {
+		t.Run(provider, func(t *testing.T) {
 			if m := message(t, c, id, "second", "again", "queue"); m["accepted"] != true {
 				t.Fatal(m)
 			}

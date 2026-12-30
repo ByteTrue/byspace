@@ -169,6 +169,7 @@ func (a *access) patchProviders(patch result) (result, error) {
 		return nil, err
 	}
 	live.Current = doc
+	a.invalidateIdle()
 	a.sessions.instances = saved
 	a.settings(live.ClientSettings())
 	a.configureUsage(live)

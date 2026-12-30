@@ -153,6 +153,11 @@ func (a *access) settings(next result) {
 }
 
 func (a *access) changed() {
+	for id, idle := range a.sessions.idle {
+		if acct := a.data.account(idle.owner); acct == nil || !acct.can("workspace.write") {
+			a.releaseIdle(id)
+		}
+	}
 	a.revokeSchedules()
 	for p := range a.peers {
 		ok := p.private || p.credential == "" && a.password != ""

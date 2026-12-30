@@ -132,6 +132,7 @@ func (a *access) refreshAgent(p *peer, r agentRead) {
 		})
 		return
 	}
+	a.releaseIdle(id)
 	dir, dirErr := a.codexDir(str(s["provider"]))
 	if dirErr != nil {
 		fail(dirErr.Error())
