@@ -1,0 +1,203 @@
+package daemon
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"github.com/ByteTrue/byspace/internal/local"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"time"
+)
+
+type codexMessage struct {
+	ID             json.RawMessage
+	Method         string
+	Params, Result result
+	Error          *struct{ Message string }
+}
+type codexProcess struct {
+	cancel   context.CancelFunc
+	send     chan result
+	messages chan codexMessage
+	done     chan struct{}
+	next     int
+}
+
+func object(v any) result { x, _ := v.(result); return x }
+func str(v any) string    { x, _ := v.(string); return x }
+
+func launchCodex(parent context.Context, home, cwd string) (*codexProcess, error) {
+	ctx, cancel := context.WithCancel(parent)
+	c := &codexProcess{cancel: cancel, send: make(chan result, 8), messages: make(chan codexMessage, 32), done: make(chan struct{})}
+	cmd, err := codexCommand(ctx, home, cwd, "app-server")
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		cancel()
+		in.Close()
+		return nil, err
+	}
+	if err = cmd.Start(); err != nil {
+		cancel()
+		in.Close()
+		out.Close()
+		return nil, err
+	}
+	go func() {
+		defer in.Close()
+		e := json.NewEncoder(in)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case msg := <-c.send:
+				if e.Encode(msg) != nil {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+	go func() {
+		defer close(c.done)
+		defer close(c.messages)
+		defer cmd.Wait()
+		defer cancel()
+		scan := bufio.NewScanner(out)
+		scan.Buffer(make([]byte, 65536), 16<<20)
+		for scan.Scan() {
+			var m codexMessage
+			if json.Unmarshal(scan.Bytes(), &m) != nil {
+				return
+			}
+			select {
+			case c.messages <- m:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	_, err = c.request("initialize", result{"clientInfo": result{"name": "byspace", "version": "1.0.0"}}, nil)
+	if err != nil {
+		c.close()
+		return nil, err
+	}
+	c.send <- result{"method": "initialized", "params": result{}}
+	return c, nil
+}
+func (c *codexProcess) close() { c.cancel(); <-c.done }
+func (c *codexProcess) request(method string, params result, event func(codexMessage)) (result, error) {
+	c.next++
+	timer := time.NewTimer(25 * time.Second)
+	defer timer.Stop()
+	select {
+	case c.send <- result{"id": c.next, "method": method, "params": params}:
+	case <-c.done:
+		return nil, errors.New("Codex exited")
+	case <-timer.C:
+		c.cancel()
+		return nil, errors.New("Codex write timeout")
+	}
+	for {
+		select {
+		case <-timer.C:
+			c.cancel()
+			return nil, errors.New("Codex " + method + " timed out")
+		case msg, ok := <-c.messages:
+			if !ok {
+				return nil, errors.New("Codex app-server closed during " + method)
+			}
+			if msg.Method != "" {
+				if event != nil {
+					event(msg)
+				} else if msg.ID != nil {
+					select {
+					case c.send <- result{"id": msg.ID, "error": result{"code": -32601, "message": "Unsupported request"}}:
+					default:
+						c.cancel()
+					}
+				}
+				continue
+			}
+			if string(msg.ID) != fmt.Sprint(c.next) {
+				continue
+			}
+			if msg.Error != nil {
+				return nil, errors.New(msg.Error.Message)
+			}
+			return msg.Result, nil
+		}
+	}
+}
+func (c *codexProcess) thread(agent result) (string, error) {
+	mode := "workspace-write"
+	if agent["currentModeId"] == "read-only" {
+		mode = "read-only"
+	}
+	params := result{"cwd": agent["cwd"], "approvalPolicy": "on-request", "sandbox": mode, "approvalsReviewer": "user"}
+	if agent["model"] != nil {
+		params["model"] = agent["model"]
+	}
+	method := "thread/start"
+	if id := str(object(agent["persistence"])["sessionId"]); id != "" {
+		method = "thread/resume"
+		params["threadId"] = id
+	}
+	reply, err := c.request(method, params, nil)
+	if err != nil {
+		return "", err
+	}
+	id := str(object(reply["thread"])["id"])
+	if id == "" {
+		return "", errors.New("Missing Codex thread ID")
+	}
+	return id, nil
+}
+
+func codexCommand(ctx context.Context, home, cwd, action string) (*exec.Cmd, error) {
+	// Resolve only the installed provider. The workspace never supplies executable,
+	// arguments, environment, or an inherited login from the daemon's parent.
+	cmd := exec.CommandContext(ctx, "codex", action)
+	if cmd.Err != nil {
+		return nil, errors.New("Codex CLI not found")
+	}
+	cmd.Dir = cwd
+	dir := filepath.Join(home, "codex")
+	if err := local.Prepare(dir); err != nil {
+		return nil, err
+	}
+	cmd.Env = []string{"HOME=" + dir, "USERPROFILE=" + dir, "CODEX_HOME=" + dir}
+	for _, k := range []string{"PATH", "SYSTEMROOT", "TEMP", "TMP", "TMPDIR"} {
+		if v := os.Getenv(k); v != "" {
+			cmd.Env = append(cmd.Env, k+"="+v)
+		}
+	}
+
+	return cmd, nil
+}
+
+// LoginCodex is local and interactive. Only the installed CLI handles sign-in.
+func LoginCodex(ctx context.Context, home string, out, stderr io.Writer) error {
+	if err := local.Prepare(home); err != nil {
+		return err
+	}
+	cmd, err := codexCommand(ctx, home, home, "login")
+	if err != nil {
+		return err
+	}
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, out, stderr
+	return cmd.Run()
+}

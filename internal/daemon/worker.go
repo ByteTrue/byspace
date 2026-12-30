@@ -35,6 +35,8 @@ func ServeWorker(ctx context.Context, home string, in io.Reader, out io.Writer) 
 	}
 	defer acl.db.Close()
 	acl.restoreTerminals()
+	acl.startAgents(ctx)
+	defer acl.stopAgents()
 	if err := acl.loadPassword(live, deployment); err != nil {
 		return err
 	}

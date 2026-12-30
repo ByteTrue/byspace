@@ -1,0 +1,269 @@
+package daemon
+
+import (
+	"encoding/json"
+	"strings"
+)
+
+func (r *agentRun) listen() {
+	r.streamed = map[string]bool{}
+	for msg := range r.client.messages {
+		r.a.mu.Lock()
+		stop := r.accept(msg)
+		if stop {
+			delete(r.a.sessions.running, str(r.agent["id"]))
+		}
+		r.a.mu.Unlock()
+		if stop {
+			return
+		}
+	}
+	r.a.mu.Lock()
+	defer r.a.mu.Unlock()
+	r.fail("Codex app-server disconnected")
+}
+func (r *agentRun) accept(m codexMessage) bool {
+	s, p := r.agent, m.Params
+	id := str(s["id"])
+	if thread := str(p["threadId"]); thread != "" && thread != object(s["persistence"])["sessionId"] {
+		return false
+	}
+	if t := str(p["turnId"]); t != "" && t != object(s["activeTurn"])["turnId"] {
+		return false
+	}
+	if m.ID != nil && m.Method != "" {
+		return !r.ask(m)
+	}
+	var item result
+	switch m.Method {
+	case "item/agentMessage/delta", "item/reasoning/summaryTextDelta", "item/reasoning/textDelta":
+		if str(p["delta"]) == "" {
+			return false
+		}
+		r.streamed[str(p["itemId"])] = true
+		item = result{"type": "assistant_message", "messageId": p["itemId"], "text": p["delta"]}
+		if strings.Contains(m.Method, "reasoning") {
+			item["type"] = "reasoning"
+		}
+	case "item/started", "item/completed":
+		v := object(p["item"])
+		switch v["type"] {
+		case "agentMessage":
+			if m.Method == "item/started" || r.streamed[str(v["id"])] || str(v["text"]) == "" {
+				return false
+			}
+			item = result{"type": "assistant_message", "messageId": v["id"], "text": v["text"]}
+		case "commandExecution", "fileChange", "mcpToolCall", "webSearch":
+			detail := result{"type": "plain_text", "text": str(v["type"])}
+			if v["type"] == "commandExecution" {
+				detail = result{"type": "shell", "command": str(v["command"]), "cwd": str(v["cwd"]), "output": str(v["aggregatedOutput"]), "exitCode": v["exitCode"]}
+			}
+			item = result{"type": "tool_call", "callId": v["id"], "name": v["type"], "status": "running", "error": nil, "detail": detail}
+			if m.Method == "item/completed" {
+				item["status"] = "completed"
+				if v["status"] == "failed" || v["status"] == "declined" {
+					item["status"] = "failed"
+					item["error"] = v["status"]
+				}
+			}
+		default:
+			return false
+		}
+	case "thread/tokenUsage/updated":
+		usage := object(p["tokenUsage"])
+		last := object(usage["last"])
+		u := result{}
+		for _, k := range []string{"inputTokens", "cachedInputTokens", "outputTokens"} {
+			if last[k] != nil {
+				u[k] = last[k]
+			}
+		}
+		if usage["modelContextWindow"] != nil {
+			u["contextWindowMaxTokens"] = usage["modelContextWindow"]
+		}
+		if last["totalTokens"] != nil {
+			u["contextWindowUsedTokens"] = last["totalTokens"]
+		}
+		s["lastUsage"] = u
+	case "turn/completed":
+		turn := object(p["turn"])
+		if turn["id"] != object(s["activeTurn"])["turnId"] {
+			return false
+		}
+		if turn["status"] == "failed" {
+			r.fail(str(object(turn["error"])["message"]))
+			return true
+		}
+		ev := result{"type": "turn_completed", "turnId": turn["id"], "provider": "codex"}
+		if s["lastUsage"] != nil {
+			ev["usage"] = s["lastUsage"]
+		}
+		if turn["status"] == "interrupted" {
+			ev["type"], ev["reason"] = "turn_canceled", "Interrupted"
+		}
+		s["status"], s["lastSettledTurnId"], s["activeTurn"], s["pendingPermissions"] = "idle", turn["id"], nil, []result{}
+		s["requiresAttention"], s["attentionReason"], s["attentionTimestamp"] = true, "finished", nowISO()
+		if r.a.commitAgent(s, nil, false) == nil {
+			r.a.agentEvent(id, ev, nil)
+		}
+		return true
+	default:
+		return false
+	}
+	if err := r.a.commitAgent(s, item, false); err != nil {
+		r.fail("Could not persist Codex event")
+		return true
+	}
+	return false
+}
+
+func (r *agentRun) permissionEvent(kind string, data result) {
+	id := str(r.agent["id"])
+	event := result{"type": kind, "provider": "codex"}
+	for k, v := range data {
+		event[k] = v
+	}
+	r.a.agentEvent(id, event, nil)
+	data["agentId"] = id
+	typ := "agent_permission_request"
+	if kind == "permission_resolved" {
+		typ = "agent_permission_resolved"
+	}
+	for p := range r.a.peers {
+		perm := "workspace.read"
+		if kind == "permission_resolved" {
+			perm = "workspace.write"
+		}
+		if p.wants(typ) && r.a.caller(p).can(perm) {
+			p.emit(typ, data)
+		}
+	}
+}
+func (r *agentRun) ask(m codexMessage) bool {
+	p := m.Params
+	key := str(p["approvalId"])
+	if key == "" {
+		key = str(p["itemId"])
+	}
+	id := "permission-" + key
+	if key == "" || r.pending[id].ID != nil {
+		return false
+	}
+	meta := result{"itemId": p["itemId"], "threadId": p["threadId"], "turnId": p["turnId"]}
+	request := result{"id": id, "provider": "codex", "kind": "tool", "name": m.Method, "metadata": meta}
+	if reason := str(p["reason"]); reason != "" {
+		request["description"] = reason
+	}
+	switch m.Method {
+	case "item/commandExecution/requestApproval":
+		request["title"] = "Run command"
+		request["name"] = "CodexBash"
+		if command := str(p["command"]); command != "" {
+			request["title"] = "Run command: " + command
+		}
+		request["input"] = result{"command": p["command"], "cwd": p["cwd"]}
+		request["detail"] = result{"type": "shell", "command": str(p["command"]), "cwd": str(p["cwd"])}
+	case "item/fileChange/requestApproval":
+		request["title"] = "Apply file changes"
+		request["name"] = "CodexFileChange"
+		request["detail"] = result{"type": "unknown", "input": result{"reason": p["reason"]}, "output": nil}
+	case "item/tool/requestUserInput", "tool/requestUserInput":
+		request["title"], request["kind"], request["name"] = "Question", "question", "request_user_input"
+		meta["questions"] = p["questions"]
+		request["input"] = result{"questions": p["questions"]}
+		lines := []string{}
+		for _, q := range array(p["questions"]) {
+			lines = append(lines, str(object(q)["header"])+": "+str(object(q)["question"]))
+			if object(q)["isSecret"] == true {
+				return r.writeResult(m.ID, result{"answers": result{}})
+			}
+		}
+		request["detail"] = result{"type": "plain_text", "text": strings.Join(lines, "\n\n"), "icon": "brain"}
+	default:
+		select {
+		case r.client.send <- result{"id": m.ID, "error": result{"code": -32601, "message": "Unsupported request"}}:
+			return true
+		default:
+			return false
+		}
+	}
+	if r.pending == nil {
+		r.pending = map[string]codexMessage{}
+	}
+	r.pending[id] = m
+	s := r.agent
+	s["pendingPermissions"] = append(s["pendingPermissions"].([]result), request)
+	s["attentionReason"], s["requiresAttention"], s["attentionTimestamp"] = "permission", true, nowISO()
+	if r.a.commitAgent(s, nil, false) != nil {
+		return false
+	}
+	r.permissionEvent("permission_requested", result{"request": request})
+	return true
+}
+func array(v any) []any { a, _ := v.([]any); return a }
+func (r *agentRun) writeResult(id json.RawMessage, reply result) bool {
+	select {
+	case r.client.send <- result{"id": id, "result": reply}:
+		return true
+	default:
+		r.client.cancel()
+		return false
+	}
+}
+func (r *agentRun) answer(id string, response result) bool {
+	m, ok := r.pending[id]
+	if !ok {
+		return false
+	}
+	allow := response["behavior"] == "allow"
+	if !allow && response["behavior"] != "deny" {
+		return false
+	}
+	reply := result{"decision": "decline"}
+	if allow {
+		reply["decision"] = "accept"
+	}
+	if strings.HasSuffix(m.Method, "requestUserInput") {
+		answers := result{}
+		if allow {
+			raw := object(object(response["updatedInput"])["answers"])
+			for _, q := range array(m.Params["questions"]) {
+				question := object(q)
+				v := raw[str(question["header"])]
+				values := []string{}
+				if text := str(v); text != "" {
+					values = append(values, text)
+				}
+				for _, option := range array(v) {
+					if str(option) != "" {
+						values = append(values, str(option))
+					}
+				}
+				if len(values) > 0 {
+					answers[str(question["id"])] = result{"answers": values}
+				}
+			}
+			if len(answers) == 0 {
+				return false
+			}
+		}
+		reply = result{"answers": answers}
+	}
+	s := r.agent
+	left := []result{}
+	for _, q := range s["pendingPermissions"].([]result) {
+		if q["id"] != id {
+			left = append(left, q)
+		}
+	}
+	s["pendingPermissions"] = left
+	if len(left) == 0 {
+		s["attentionReason"], s["requiresAttention"] = nil, false
+	}
+	if r.a.commitAgent(s, nil, false) != nil {
+		return false
+	}
+	delete(r.pending, id)
+	r.permissionEvent("permission_resolved", result{"requestId": id, "resolution": response})
+	return r.writeResult(m.ID, reply)
+}

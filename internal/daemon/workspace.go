@@ -322,10 +322,10 @@ func (f workspaceFilter) matches(w result) bool {
 		return false
 	}
 	q := strings.ToLower(strings.TrimSpace(f.Query))
-	if q == "" {
+	if q == "" || q == w["id"] {
 		return true
 	}
-	for _, k := range []string{"id", "name", "projectDisplayName", "branch", "labels", "status"} {
+	for _, k := range []string{"name", "projectDisplayName", "branch", "labels", "status"} {
 		if w[k] != nil && strings.Contains(strings.ToLower(fmt.Sprint(w[k])), q) {
 			return true
 		}

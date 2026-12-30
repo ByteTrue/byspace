@@ -1,0 +1,175 @@
+package daemon
+
+import (
+	"context"
+	"errors"
+	"regexp"
+	"strings"
+	"sync"
+)
+
+type agentSessions struct {
+	models  modelCatalog
+	running map[string]*agentRun
+	ctx     context.Context
+	cancel  context.CancelFunc
+	group   sync.WaitGroup
+}
+type agentRun struct {
+	creationReplies []func(creation)
+
+	registered      func() error
+	replies         []func(string)
+	pending         map[string]codexMessage
+	streamed        map[string]bool
+	a               *access
+	agent           result
+	client          *codexProcess
+	owner           account
+	text, messageID string
+}
+
+var agentUUID = regexp.MustCompile("^[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}$")
+
+func (a *access) startAgents(ctx context.Context) {
+	a.sessions.ctx, a.sessions.cancel = context.WithCancel(ctx)
+	a.sessions.running = make(map[string]*agentRun)
+}
+func (a *access) stopAgents() {
+	a.mu.Lock()
+	a.sessions.cancel()
+	a.mu.Unlock()
+	a.sessions.group.Wait()
+}
+func (a *access) runAgent(run *agentRun, register bool, ready func(error)) {
+	id := str(run.agent["id"])
+	if a.sessions.ctx.Err() != nil || a.sessions.running[id] != nil {
+		ready(errors.New("Agent busy"))
+		return
+	}
+	a.sessions.running[id] = run
+	a.sessions.group.Add(1)
+	go func() {
+		defer a.sessions.group.Done()
+		defer func() {
+			a.mu.Lock()
+			if a.sessions.running[id] == run {
+				delete(a.sessions.running, id)
+			}
+			a.mu.Unlock()
+		}()
+		done := func(err error) {
+			reason := ""
+			if err != nil {
+				reason = err.Error()
+			}
+			if run.messageID != "" {
+				if _, e := a.db.Exec("UPDATE agent_messages SET outcome=? WHERE agent=? AND message=? AND outcome IS NULL", reason, id, run.messageID); e != nil {
+					err = errors.New("Message outcome unknown")
+					reason = err.Error()
+				}
+			}
+			if err != nil || run.text == "" {
+				delete(a.sessions.running, id)
+			}
+			ready(err)
+			for _, ack := range run.replies {
+				ack(reason)
+			}
+			run.replies = nil
+		}
+		proc, err := launchCodex(a.sessions.ctx, a.home, str(run.agent["cwd"]))
+		var thread string
+		if err == nil {
+			defer proc.close()
+			run.client = proc
+			thread, err = proc.thread(run.agent)
+		}
+		a.mu.Lock()
+		s := run.agent
+		if err == nil && register {
+			s["persistence"] = result{"provider": "codex", "sessionId": thread}
+			err = a.commitAgent(s, nil, true)
+			if err != nil {
+				s["persistence"] = nil
+			} else if run.registered != nil {
+				err = run.registered()
+			}
+		}
+		if err != nil {
+			done(err)
+			a.mu.Unlock()
+			return
+		}
+		if run.text == "" {
+			done(nil)
+			a.mu.Unlock()
+			return
+		}
+		if register {
+			if err = run.prompt(); err != nil {
+				done(err)
+				a.mu.Unlock()
+				return
+			}
+		}
+		a.mu.Unlock()
+		input := result{"threadId": thread, "input": []result{{"type": "text", "text": run.text}}}
+		if s["thinkingOptionId"] != nil {
+			input["effort"] = s["thinkingOptionId"]
+		}
+		out, e := proc.request("turn/start", input, nil)
+		a.mu.Lock()
+		if e != nil {
+			run.fail(e.Error())
+		} else {
+			turn := str(object(out["turn"])["id"])
+			s["activeTurn"] = result{"turnId": turn, "startedAt": nowISO()}
+			if e = a.commitAgent(s, nil, false); e == nil {
+				a.agentEvent(id, result{"type": "turn_started", "turnId": turn, "provider": "codex"}, nil)
+			}
+		}
+		done(e)
+		a.mu.Unlock()
+		if e == nil {
+			run.listen()
+		}
+	}()
+}
+func (r *agentRun) prompt() error {
+	if r.messageID == "" {
+		r.messageID = newAgentID()
+	}
+	s := r.agent
+	s["pendingPermissions"] = []result{}
+	s["status"], s["lastUserMessageAt"], s["requiresAttention"], s["attentionReason"] = "running", nowISO(), false, nil
+	delete(s, "lastError")
+	item := result{"type": "user_message", "text": r.text, "messageId": r.messageID, "clientMessageId": r.messageID, "author": result{"accountId": r.owner.ID, "label": r.owner.Label, "avatarRevision": r.owner.AvatarRevision}}
+	return r.a.commitAgent(s, item, false)
+}
+func (r *agentRun) fail(msg string) {
+	s := r.agent
+	s["status"], s["lastError"], s["requiresAttention"], s["attentionReason"], s["attentionTimestamp"] = "error", msg, true, "error", nowISO()
+	s["activeTurn"], s["pendingPermissions"] = nil, []result{}
+	if r.a.commitAgent(s, result{"type": "assistant_message", "text": "[System Error] " + msg}, false) == nil {
+		r.a.agentEvent(str(s["id"]), result{"type": "turn_failed", "provider": "codex", "error": msg}, nil)
+	}
+}
+func (in *agentInput) validate() error {
+	if len([]rune(strings.TrimSpace(in.Config.Title))) > 200 {
+		return errors.New("Agent title exceeds 200 characters")
+	}
+	if !agentUUID.MatchString(in.AgentID) || in.Internal || in.Background || len(in.Config.McpServers) > 0 || len(in.Env) > 0 || len(in.Attachments) > 0 || len(in.Images) > 0 || len(in.Config.ToolPolicy) > 0 || len(in.Config.ProviderOptions) > 0 {
+		return errors.New("Unsupported Codex session options")
+	}
+	if mode := in.Config.ModeID; mode != "" && mode != "auto" && mode != "read-only" {
+		return errors.New("Unsupported Codex approval mode")
+	}
+	if strings.ContainsRune(in.Config.Model, 0) {
+		return errors.New("Invalid model")
+	}
+	if in.Labels == nil {
+		in.Labels = map[string]string{}
+	}
+	return nil
+}

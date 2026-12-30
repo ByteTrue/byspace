@@ -1,0 +1,79 @@
+// Offline stdio boundary fixture. No tools, shell, credentials, or network.
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+)
+
+type obj = map[string]any
+
+func main() {
+	if len(os.Args) == 2 && os.Args[1] == "login" {
+		if os.Getenv("CODEX_HOME") != os.Getenv("HOME") || filepath.Base(os.Getenv("HOME")) != "codex" {
+			os.Exit(1)
+		}
+		fmt.Println("isolated login")
+		return
+	}
+	dec, enc := json.NewDecoder(os.Stdin), json.NewEncoder(os.Stdout)
+	for {
+		var req struct {
+			Method string
+			ID     any
+			Params obj
+			Result obj
+		}
+		if dec.Decode(&req) != nil {
+			return
+		}
+		out := obj{"id": req.ID, "result": obj{}}
+		switch req.Method {
+		case "model/list":
+			out["result"] = obj{"data": []obj{{"id": "isolated", "model": "isolated", "displayName": "Isolated", "isDefault": true}}}
+		case "initialized":
+			continue
+		case "thread/start", "thread/resume":
+			out["result"] = obj{"thread": obj{"id": "test-thread"}}
+		case "":
+			if req.ID == float64(21) {
+				answers := req.Result["answers"].(obj)["q"].(obj)["answers"].([]any)
+				if answers[0] != "Green" {
+					return
+				}
+				enc.Encode(obj{"method": "item/completed", "params": obj{"item": obj{"type": "fileChange", "id": "f", "status": "completed"}}})
+				enc.Encode(obj{"method": "turn/completed", "params": obj{"turn": obj{"id": "turn", "status": "completed"}}})
+				continue
+			}
+			if req.Result["decision"] != "decline" {
+				return
+			}
+			for _, ev := range []obj{
+				{"method": "item/agentMessage/delta", "params": obj{"itemId": "item1", "delta": "Den"}},
+				{"method": "item/agentMessage/delta", "params": obj{"itemId": "item1", "delta": "ied"}},
+				{"method": "thread/tokenUsage/updated", "params": obj{"tokenUsage": obj{"last": obj{"outputTokens": 5}}}},
+				{"method": "turn/completed", "params": obj{"turn": obj{"id": "turn", "status": "completed"}}},
+			} {
+				enc.Encode(ev)
+			}
+			continue
+		case "turn/start":
+			if req.Params["input"].([]any)[0].(obj)["text"] == "ask" {
+				enc.Encode(obj{"id": req.ID, "result": obj{"turn": obj{"id": "turn"}}})
+				enc.Encode(obj{"method": "item/started", "params": obj{"item": obj{"type": "fileChange", "id": "f", "status": "inProgress"}}})
+				enc.Encode(obj{"id": 21, "method": "item/tool/requestUserInput", "params": obj{"threadId": "test-thread", "turnId": "turn", "itemId": "question1", "questions": []obj{{"id": "q", "header": "Color", "question": "Favorite color?"}}}})
+				continue
+			}
+			if req.Params["input"].([]any)[0].(obj)["text"] == "wait for approval" {
+				enc.Encode(obj{"id": req.ID, "result": obj{"turn": obj{"id": "turn"}}})
+				enc.Encode(obj{"id": 20, "method": "item/commandExecution/requestApproval", "params": obj{"threadId": "test-thread", "turnId": "turn", "itemId": "cmd", "command": "fixture"}})
+				continue
+			}
+			delete(out, "result")
+			out["error"] = obj{"code": -32602, "message": "Prompt rejected"}
+		}
+		enc.Encode(out)
+	}
+}

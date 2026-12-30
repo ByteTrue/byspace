@@ -1,0 +1,257 @@
+package main_test
+
+import (
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"testing"
+	"time"
+)
+
+func TestCodexUnavailable(t *testing.T) {
+	f, addr := startPrivate(t)
+	c, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	found := false
+	for _, item := range rpc(t, c, record{"type": "get_providers_snapshot_request"}, "get_providers_snapshot_response")["entries"].([]any) {
+		row := item.(record)
+		if row["provider"] == "codex" {
+			found = true
+			if row["status"] != "unavailable" || row["signInCommand"] != "byspace provider login codex" {
+				t.Fatal(row)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("Codex missing from catalog")
+	}
+}
+
+func TestCodexStartupReceipt(t *testing.T) {
+	f, addr := startPrivate(t)
+	c, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	root := t.TempDir()
+	w := rpc(t, c, record{"type": "workspace.create.request", "source": record{"kind": "directory", "path": root}}, "workspace.create.response")["workspace"].(record)
+	req := record{"type": "agent.create.request", "workspaceId": w["id"], "config": record{"provider": "codex", "cwd": root}, "idempotencyKey": "missing", "initialPrompt": "Hello"}
+	got := rpc(t, c, req, "agent.create.response")
+	if got["error"] == nil || got["agent"] != nil || got["creation"].(record)["failedStage"] != "agent" {
+		t.Fatal(got)
+	}
+	receipt := rpc(t, c, record{"type": "creation.subscribe.request", "kind": "agent", "idempotencyKey": "missing"}, "creation.subscribe.response")["snapshot"].(record)
+	if receipt["error"] != got["error"] || receipt["phase"] != "failed" || receipt["workspaceId"] != w["id"] {
+		t.Fatal(receipt)
+	}
+	req["initialPrompt"] = "Different"
+	if conflict := rpc(t, c, req, "agent.create.response"); conflict["error"] != "agent_request_key_conflict" {
+		t.Fatal(conflict)
+	}
+}
+
+func codexFixture(t *testing.T) (*fixture, string) {
+	f := isolated(t)
+	root := filepath.Dir(f.home)
+	path := filepath.Join(root, "codex")
+	if runtime.GOOS == "windows" {
+		path += ".exe"
+	}
+	if b, err := exec.Command("go", "build", "-o", path, "./testdata/codex").CombinedOutput(); err != nil {
+		t.Fatalf("%s: %v", b, err)
+	}
+	f.env = append(f.env, "CODEX_HOME="+filepath.Join(root, "codex-home"))
+	f.ok("daemon", "config", "set", "daemon.listen", "127.0.0.1:0")
+	addr := f.ok("start")["listen"].(string)
+	t.Cleanup(func() { f.cmd("stop").Run() })
+	return f, addr
+}
+func TestCodexFirstPromptRejected(t *testing.T) {
+	f, addr := codexFixture(t)
+	c, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	req := record{"type": "workspace.create.request", "source": record{"kind": "managed_directory"}, "idempotencyKey": "first", "agent": record{"config": record{"provider": "codex", "cwd": ""}, "initialPrompt": "test", "clientMessageId": "draft:1"}}
+	created := rpc(t, c, req, "workspace.create.response")
+	if created["error"] != nil || created["creation"].(record)["phase"] != "completed" {
+		t.Fatal(created)
+	}
+	agent := created["agent"].(record)
+	if agent["title"] != "test" {
+		t.Fatal("missing provisional title", agent["title"])
+	}
+	if agent["status"] != "error" || agent["lastError"] != "Prompt rejected" {
+		t.Fatal(agent)
+	}
+	if second := rpc(t, c, req, "workspace.create.response"); second["agent"].(record)["id"] != agent["id"] {
+		t.Fatal(second)
+	}
+	f.ok("restart")
+	rows := f.ok("agent", "logs", agent["id"].(string))["entries"].([]any)
+	if len(rows) != 2 {
+		t.Fatal(rows)
+	}
+	prompt := rows[0].(record)["item"].(record)
+	if prompt["messageId"] != "draft:1" || prompt["author"].(record)["accountId"] != "owner" || rows[1].(record)["item"].(record)["text"] != "[System Error] Prompt rejected" {
+		t.Fatal(rows)
+	}
+}
+
+func TestCodexLostResponseAndSecondDevice(t *testing.T) {
+	f, addr := codexFixture(t)
+	c, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	second, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	root := t.TempDir()
+	w := rpc(t, c, record{"type": "workspace.create.request", "source": record{"kind": "directory", "path": root}}, "workspace.create.response")["workspace"].(record)
+	id := "21f332ae-77a7-4b22-bd19-780710628aa0"
+	req := record{"type": "agent.create.request", "workspaceId": w["id"], "agentId": id, "config": record{"provider": "codex", "cwd": root, "model": "isolated", "modeId": "read-only"}, "initialPrompt": "wait for approval", "clientMessageId": "draft", "idempotencyKey": "approve", "requestId": "lost"}
+	send(t, c, record{"type": "session", "message": req})
+	c.Close()
+	second.SetReadDeadline(time.Now().Add(30 * time.Second))
+	var s record
+	for i := 0; i < 150; i++ {
+		got := rpc(t, second, record{"type": "creation.subscribe.request", "kind": "agent", "idempotencyKey": "approve"}, "creation.subscribe.response")
+		s, _ = got["snapshot"].(record)
+		if s["phase"] == "completed" {
+			break
+		}
+		time.Sleep(40 * time.Millisecond)
+	}
+	if s["agentId"] != id || s["phase"] != "completed" {
+		t.Fatal(s)
+	}
+	sub := rpc(t, second, record{"type": "agent.timeline.set_subscription.request", "agentIds": []string{id}}, "agent.timeline.set_subscription.response")
+	var pending []any
+	for i := 0; i < 100; i++ {
+		a := rpc(t, second, record{"type": "fetch_agent_request", "agentId": id}, "fetch_agent_response")["agent"].(record)
+		pending = a["pendingPermissions"].([]any)
+		if len(pending) > 0 {
+			break
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	if len(pending) != 1 {
+		t.Fatal(pending)
+	}
+	send(t, second, record{"type": "session", "message": record{"type": "agent_permission_response", "agentId": id, "requestId": pending[0].(record)["id"], "response": record{"behavior": "deny"}}})
+	for {
+		msg := receive(t, second)["message"].(record)
+		ev := msg["payload"].(record)
+		if msg["type"] == "agent_permission_resolved" {
+			if ev["requestId"] != pending[0].(record)["id"] {
+				t.Fatal(ev)
+			}
+			continue
+		}
+		if ev["subscriptionId"] != sub["subscriptionId"] {
+			t.Fatal(ev)
+		}
+		if ev["event"].(record)["type"] == "turn_completed" {
+			break
+		}
+	}
+	reconnect, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	if out := rpc(t, reconnect, req, "agent.create.response"); out["agent"].(record)["id"] != id {
+		t.Fatal(out)
+	}
+	got := rpc(t, reconnect, record{"type": "fetch_agent_timeline_request", "agentId": id}, "fetch_agent_timeline_response")
+	if len(got["entries"].([]any)) != 2 || got["entries"].([]any)[1].(record)["item"].(record)["text"] != "Denied" {
+		t.Fatal(got)
+	}
+	cleared := rpc(t, reconnect, record{"type": "clear_agent_attention", "agentId": id}, "clear_agent_attention_response")
+	if cleared["agents"].([]any)[0].(record)["requiresAttention"] != false || f.ok("workspace", "ls")["entries"].([]any)[0].(record)["status"] != "done" {
+		t.Fatal(cleared)
+	}
+	if a := f.ok("agent", "inspect", id)["agent"].(record); a["status"] != "idle" || a["lastUsage"].(record)["outputTokens"] != float64(5) {
+		t.Fatal(a)
+	}
+}
+
+func TestCodexModelChoices(t *testing.T) {
+	f, addr := codexFixture(t)
+	c, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	snap := rpc(t, c, record{"type": "get_providers_snapshot_request"}, "get_providers_snapshot_response")["entries"].([]any)[0].(record)
+	if snap["status"] != "ready" || snap["models"] == nil || snap["models"].([]any)[0].(record)["id"] != "isolated" || snap["defaultModeId"] != "auto" {
+		t.Fatal(snap)
+	}
+}
+
+func TestCodexExplicitLogin(t *testing.T) {
+	f, _ := codexFixture(t)
+	if b, err := f.cmd("provider", "login", "codex").CombinedOutput(); err != nil || string(b) != "isolated login\n" {
+		t.Fatalf("login: %q %v", b, err)
+	}
+}
+
+func TestCodexFailedFollowUpReceipt(t *testing.T) {
+	f, addr := codexFixture(t)
+	c, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	root := t.TempDir()
+	agent := rpc(t, c, record{"type": "agent.create.request", "config": record{"provider": "codex", "cwd": root}, "idempotencyKey": "follow"}, "agent.create.response")["agent"].(record)
+	req := record{"type": "send_agent_message_request", "agentId": agent["id"], "text": "reject", "messageId": "send-key"}
+	for attempt := 0; attempt < 2; attempt++ {
+		result := rpc(t, c, req, "send_agent_message_response")
+		if result["accepted"] != false || result["error"] != "Prompt rejected" {
+			t.Fatal(attempt, result)
+		}
+	}
+	if len(f.ok("agent", "logs", agent["id"].(string))["entries"].([]any)) != 2 {
+		t.Fatal("duplicate prompt")
+	}
+}
+
+func TestCodexConcurrentCreationReplay(t *testing.T) {
+	f, addr := codexFixture(t)
+	c, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	req := record{"type": "agent.create.request", "idempotencyKey": "retry", "config": record{"provider": "codex", "cwd": t.TempDir()}, "initialPrompt": "rejected"}
+	for _, id := range []string{"once", "retry"} {
+		req["requestId"] = id
+		send(t, c, record{"type": "session", "message": req})
+	}
+	c.SetReadDeadline(time.Now().Add(15 * time.Second))
+	ids := map[any]bool{}
+	agents := map[any]bool{}
+	for i := 0; i < 2; i++ {
+		p := receive(t, c)["message"].(record)["payload"].(record)
+		if p["agent"] == nil || p["creation"].(record)["phase"] != "completed" {
+			t.Fatal(p)
+		}
+		ids[p["requestId"]] = true
+		agents[p["agent"].(record)["id"]] = true
+	}
+	if !ids["once"] || !ids["retry"] || len(agents) != 1 {
+		t.Fatal(ids, agents)
+	}
+}
+
+func TestCodexQuestionAndToolProgress(t *testing.T) {
+	f, addr := codexFixture(t)
+	c, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	observer, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	id := "28e5f9b4-d964-4c6d-859d-ffc246155db8"
+	rpc(t, observer, record{"type": "agent.timeline.set_subscription.request", "agentIds": []string{id}}, "agent.timeline.set_subscription.response")
+	rpc(t, c, record{"type": "agent.create.request", "agentId": id, "config": record{"provider": "codex", "cwd": t.TempDir()}, "initialPrompt": "ask"}, "agent.create.response")
+	observer.SetReadDeadline(time.Now().Add(10 * time.Second))
+	var steps []string
+	for {
+		ev := receive(t, observer)["message"].(record)["payload"].(record)["event"].(record)
+		switch ev["type"] {
+		case "timeline":
+			item := ev["item"].(record)
+			if item["type"] == "tool_call" {
+				steps = append(steps, item["status"].(string))
+			}
+		case "permission_requested":
+			request := ev["request"].(record)
+			if request["kind"] != "question" || request["id"] != "permission-question1" {
+				t.Fatal(request)
+			}
+			send(t, c, record{"type": "session", "message": record{"type": "agent_permission_response", "agentId": id, "requestId": request["id"], "response": record{"behavior": "allow", "updatedInput": record{"answers": record{"Color": "Green"}}}}})
+			ack := receive(t, c)["message"].(record)
+			if ack["type"] != "agent_permission_resolved" {
+				t.Fatal(ack)
+			}
+		case "turn_completed":
+			if len(steps) != 2 || steps[0] != "running" || steps[1] != "completed" {
+				t.Fatal(steps)
+			}
+			return
+		case "turn_failed":
+			t.Fatal(ev)
+		}
+	}
+}

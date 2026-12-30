@@ -182,23 +182,7 @@ func (a *access) directory(p *peer, r directoryRequest) (result, error) {
 			}
 		}
 	}
-	for _, change := range d.changes {
-		for peer := range a.peers {
-			if !a.caller(peer).can("workspace.read") {
-				continue
-			}
-			for id, topic := range peer.subscriptions {
-				if topic == "workspaces" {
-					payload := peer.workspaceViews[id].apply(change)
-					if payload == nil {
-						continue
-					}
-					payload["subscriptionId"] = id
-					peer.emit("workspace_update", payload)
-				}
-			}
-		}
-	}
+	a.publishWorkspaces(d.changes)
 	for _, event := range d.events {
 		for peer := range a.peers {
 			if a.caller(peer).can("workspace.read") && peer.wants("project.update") {
@@ -383,4 +367,24 @@ func suggestions(r directoryRequest) result {
 	}
 	out["entries"], out["directories"] = entries, dirs
 	return out
+}
+
+func (a *access) publishWorkspaces(changes []result) {
+	for _, change := range changes {
+		for peer := range a.peers {
+			if !a.caller(peer).can("workspace.read") {
+				continue
+			}
+			for id, topic := range peer.subscriptions {
+				if topic == "workspaces" {
+					payload := peer.workspaceViews[id].apply(change)
+					if payload == nil {
+						continue
+					}
+					payload["subscriptionId"] = id
+					peer.emit("workspace_update", payload)
+				}
+			}
+		}
+	}
 }

@@ -33,6 +33,7 @@ func Preset(role string) []string {
 }
 
 type AccessRequest struct {
+	AgentID string
 	relayChange
 	SessionID                                string
 	ClientSentAt                             *int64
@@ -108,6 +109,7 @@ type accessData struct {
 // change, including consuming an invite, before its durable replacement.
 type access struct {
 	terminals           map[string]*terminal.Handle
+	sessions            agentSessions
 	db                  *sql.DB
 	relay               relayControl
 	clientSettings      result
@@ -196,6 +198,14 @@ func (a *access) owner(r AccessRequest) result {
 	var err error
 	if r.Type == "local.password" {
 		data, err = a.persistPassword(r.LocalHash, nil)
+	} else if r.Type == "fetch_agents_request" {
+		data, err = a.agentList(agentRead{})
+	} else if r.Type == "fetch_agent_request" {
+		var s result
+		s, err = a.loadAgent(r.AgentID)
+		data = result{"agent": s}
+	} else if r.Type == "fetch_agent_timeline_request" {
+		data, err = a.timeline(agentRead{AgentID: r.AgentID})
 	} else if r.Type == "project.list.request" || r.Type == "fetch_workspaces_request" {
 		data, err = a.directory(nil, directoryRequest{Type: r.Type})
 	} else {

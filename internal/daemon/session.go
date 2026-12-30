@@ -72,6 +72,9 @@ func (a *access) serverInfo(p *peer) result {
 		"currentCredentialId": credentialID,
 		"features": result{
 			"terminalCollection": true, "terminal-restore-modes": true, "terminal-size-ownership": true, "workspaceTerminals": true, "terminalCreateWithId": true, "terminalsSurviveRestart": true,
+			"selectiveAgentTimeline": true, "agentTurnIdentity": true,
+			"creationLifecycle": true, "agentRequestReceipts": true, "workspaceRequestReceipts": true,
+			"providersSnapshot": true, "providersSnapshotCwd": true, "providerInstallation": true,
 			"workspaceArchiveList": true, "workspaceArchiveUndo": true, "workspaceRecovery": true, "workspaceArchiveWarnings": true,
 			"directorySync": true, "workspaceLabels": true, "workspaceMultiplicity": true, "projectlessWorkspaces": true, "workspacePinning": true,
 			"projectGithubClone": true, "stableProjectIdentity": true, "projectAdd": true, "projectList": true, "projectCreateDirectory": true,
@@ -237,7 +240,7 @@ func (a *access) serve(p *peer) {
 			case "ping":
 				p.offer(outbound{frame: result{"type": "pong"}})
 			case "session":
-				if !a.terminalFrame(p, in.Message) && !a.directoryFrame(p, in.Message) {
+				if !a.terminalFrame(p, in.Message) && !a.agentFrame(p, in.Message) && !a.createFrame(p, in.Message) && !a.providerFrame(p, in.Message) && !a.directoryFrame(p, in.Message) {
 					var r AccessRequest
 					if json.Unmarshal(in.Message, &r) == nil {
 						a.dispatch(p, r)
