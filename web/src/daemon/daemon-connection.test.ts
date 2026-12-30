@@ -6245,7 +6245,17 @@ test("checkAndInstallDaemonUpdate sends the one check-and-install request and re
   mock.triggerOpen();
   await connectPromise;
 
+  useHeartbeatClock();
   const response = connection.checkAndInstallDaemonUpdate("req-door");
+  for (let downloadedBytes = 1; downloadedBytes <= 130; downloadedBytes++) {
+    vi.advanceTimersByTime(5_000);
+    mock.triggerMessage(
+      wrapSessionMessage({
+        type: "daemon.update.progress",
+        payload: { requestId: "req-door", phase: "downloading", downloadedBytes, totalBytes: 130 },
+      }),
+    );
+  }
 
   expect(mock.sent).toHaveLength(1);
   expect(parseSentFrame(mock.sent[0])).toEqual({

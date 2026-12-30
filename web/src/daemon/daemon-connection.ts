@@ -5597,19 +5597,42 @@ class DaemonConnectionImpl
       type: "daemon.update.check_and_install.request",
       requestId: resolvedRequestId,
     });
-    return this.sendRequest({
-      requestId: resolvedRequestId,
-      message,
-      timeout: 600_000, // a release download on a slow or proxied link takes minutes
-      options: { skipQueue: true },
-      select: (msg) => {
-        const parsed = DaemonUpdateCheckAndInstallResponseSchema.safeParse(msg);
-        if (!parsed.success || parsed.data.payload.requestId !== resolvedRequestId) {
-          return null;
-        }
-        return parsed.data.payload;
-      },
-    });
+    // Limit silence from the daemon independently of the asset's shorter
+    // idle timer and retry budget. Connection loss already clears waiters.
+    const controller = new AbortController();
+    const arm = () =>
+      setTimeout(() => controller.abort(new Error("Update response timed out")), 600_000);
+    let idle = arm();
+    let lastBytes = 0;
+    try {
+      return await this.sendRequest({
+        requestId: resolvedRequestId,
+        message,
+        timeout: 0,
+        signal: controller.signal,
+        options: { skipQueue: true },
+        select: (msg) => {
+          if (
+            msg.type === "daemon.update.progress" &&
+            msg.payload.requestId === resolvedRequestId
+          ) {
+            if (msg.payload.downloadedBytes > lastBytes) {
+              clearTimeout(idle);
+              idle = arm();
+            }
+            lastBytes = msg.payload.downloadedBytes;
+            return null;
+          }
+          const parsed = DaemonUpdateCheckAndInstallResponseSchema.safeParse(msg);
+          if (!parsed.success || parsed.data.payload.requestId !== resolvedRequestId) {
+            return null;
+          }
+          return parsed.data.payload;
+        },
+      });
+    } finally {
+      clearTimeout(idle);
+    }
   }
 
   // ============================================================================

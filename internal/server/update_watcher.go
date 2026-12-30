@@ -23,9 +23,6 @@ const updateSettleWindow = 10 * time.Second
 // configuration says otherwise.
 const defaultUpdateCheckInterval = 6 * time.Hour
 
-// updateRunTimeout bounds one scheduled check or install.
-const updateRunTimeout = 10 * time.Minute
-
 // UpdatePreferences are the daemon's own update preferences. They live in its configuration and
 // are read on every pass, so a change takes effect without a restart.
 type UpdatePreferences struct {
@@ -120,11 +117,9 @@ func (s *Server) scheduledUpdateCheck(now time.Time, prefs UpdatePreferences) {
 	if !s.update.CheckDue(now, prefs.CheckInterval) {
 		return
 	}
-	ctx, cancel := context.WithTimeout(s.bgCtx, updateRunTimeout)
-	defer cancel()
 	// A build that is not a release build has no release executable to replace, so its check only
 	// reports what the feed publishes.
-	s.runDaemonUpdate(ctx, daemonUpdateAsk{
+	s.runDaemonUpdate(s.bgCtx, daemonUpdateAsk{
 		sink:    discardFrameSink{},
 		install: prefs.AutoDownload && selfupdate.Released(s.version),
 	})

@@ -56,6 +56,7 @@ func WithProgress(ctx context.Context, fn func(done, total int64)) context.Conte
 }
 
 type progressReader struct {
+	idle  *time.Timer
 	r     io.Reader
 	done  int64
 	total int64
@@ -65,6 +66,7 @@ type progressReader struct {
 func (p *progressReader) Read(buf []byte) (int, error) {
 	n, err := p.r.Read(buf)
 	if n > 0 {
+		p.idle.Reset(assetIdleLimit)
 		p.done += int64(n)
 		if p.fn != nil {
 			p.fn(p.done, p.total)
@@ -531,6 +533,8 @@ func ResolveBinaryAsset(rel *Release) (string, Asset, error) {
 	return "", Asset{}, fmt.Errorf("release %s has no %s", rel.Version, name)
 }
 
+const assetIdleLimit = 30 * time.Second
+
 var retryWaits = []time.Duration{2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second, 30 * time.Second}
 
 type netDownloadError struct {
@@ -584,18 +588,25 @@ func DownloadAsset(ctx context.Context, a Asset, destPath string) error {
 	if err := os.MkdirAll(filepath.Dir(destPath), 0o755); err != nil {
 		return err
 	}
-	_ = os.Remove(destPath)
+	if err := os.Remove(destPath); err != nil && !os.IsNotExist(err) {
+		return err
+	}
 	var err error
 	for try := 0; try <= len(retryWaits); try++ {
 		if try > 0 {
 			select {
 			case <-ctx.Done():
 				_ = os.Remove(destPath)
-				return err
+				return ctx.Err()
 			case <-time.After(retryWaits[try-1]):
 			}
 		}
-		if err = fetchAssetAttempt(ctx, a, destPath); err == nil || ctx.Err() != nil || !isNetDownloadError(err) {
+		err = fetchAssetAttempt(ctx, a, destPath)
+		if ctx.Err() != nil {
+			err = ctx.Err()
+			break
+		}
+		if !isNetDownloadError(err) {
 			break
 		}
 	}
@@ -611,79 +622,103 @@ func DownloadAsset(ctx context.Context, a Asset, destPath string) error {
 }
 
 func fetchAssetAttempt(ctx context.Context, a Asset, destPath string) error {
-	client := httpClientFor(ctx, 10*time.Minute)
+	client := httpClientFor(ctx, 0)
+	defer client.CloseIdleConnections()
 	targetURL := mirroredURL(Mirror(ctx), a.URL)
 	name := filepath.Base(destPath)
-
 	var have int64
 	if fi, err := os.Stat(destPath); err == nil && fi.Mode().IsRegular() {
 		have = fi.Size()
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
+
+	// Cover connection setup and headers too. Only bytes read from the body
+	// renew the timer. Keep caller cancellation distinct from a retryable stall.
+	attempt, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	stalled := fmt.Errorf("no download data for %s", assetIdleLimit)
+	idle := time.AfterFunc(assetIdleLimit, func() { cancel(stalled) })
+	defer idle.Stop()
+	interrupted := func(err error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if context.Cause(attempt) == stalled {
+			err = stalled
+		}
+		return &netDownloadError{file: name, err: err}
+	}
+	req, err := http.NewRequestWithContext(attempt, http.MethodGet, targetURL, nil)
 	if err != nil {
 		return err
 	}
+	req.Header.Set("Accept-Encoding", "identity")
 	if have > 0 {
 		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", have))
 	}
-	fail := func(err error) error {
-		if !isNetDownloadError(err) {
-			_ = os.Remove(destPath)
-		}
-		return err
-	}
 	resp, err := client.Do(req)
 	if err != nil {
-		if ctx.Err() != nil {
-			return fail(err)
-		}
-		return fail(&netDownloadError{file: name, err: err})
+		return interrupted(err)
 	}
 	defer resp.Body.Close()
 
+	total := a.Size
 	flags := os.O_WRONLY | os.O_CREATE | os.O_TRUNC
-	switch {
-	case resp.StatusCode == http.StatusPartialContent && have > 0 && strings.HasPrefix(resp.Header.Get("Content-Range"), fmt.Sprintf("bytes %d-", have)):
+	switch resp.StatusCode {
+	case http.StatusPartialContent:
+		// An open-ended request must return exactly the remaining suffix.
+		raw := resp.Header.Get("Content-Range")
+		_, size, _ := strings.Cut(raw, "/")
+		length, err := strconv.ParseInt(size, 10, 64)
+		if err != nil || have == 0 || length <= have || (total > 0 && length != total) || raw != fmt.Sprintf("bytes %d-%d/%d", have, length-1, length) {
+			return fmt.Errorf("invalid Content-Range for %s: %q", name, raw)
+		}
+		total = length
 		flags = os.O_WRONLY | os.O_APPEND
-	case resp.StatusCode == http.StatusOK:
+	case http.StatusOK:
 		have = 0
+		if total <= 0 {
+			total = max(resp.ContentLength, 0)
+		}
 	default:
-		return fail(fmt.Errorf("download %s returned HTTP %d", name, resp.StatusCode))
+		return fmt.Errorf("download %s returned HTTP %d", name, resp.StatusCode)
 	}
-
+	if total > 0 && resp.ContentLength >= 0 && resp.ContentLength != total-have {
+		return fmt.Errorf("unexpected download size for %s: got %d, want %d", name, resp.ContentLength, total-have)
+	}
 	f, err := os.OpenFile(destPath, flags, 0o644)
 	if err != nil {
-		return fail(err)
+		return err
 	}
 	in := &readErrTracker{r: resp.Body}
-	var body io.Reader = in
-	if fn, _ := ctx.Value(progressKey{}).(func(int64, int64)); fn != nil {
-		total := resp.ContentLength
-		if total > 0 {
-			total += have
-		} else {
-			total = a.Size
-		}
-		if total < 0 {
-			total = 0
-		}
+	fn, _ := ctx.Value(progressKey{}).(func(int64, int64))
+	if fn != nil {
 		fn(have, total)
-		body = &progressReader{r: in, done: have, total: total, fn: fn}
 	}
-	_, copyErr := io.Copy(f, body)
-	if closeErr := f.Close(); copyErr == nil {
-		copyErr = closeErr
+	var body io.Reader = &progressReader{r: in, done: have, total: total, fn: fn, idle: idle}
+	if total > 0 && total-have < 1<<63-1 {
+		body = io.LimitReader(body, total-have+1)
+	}
+	n, copyErr := io.Copy(f, body)
+	idle.Stop()
+	if closeErr := f.Close(); closeErr != nil {
+		return closeErr
 	}
 	if copyErr != nil {
-		if ctx.Err() == nil && in.err != nil {
-			copyErr = &netDownloadError{file: name, err: copyErr}
+		if in.err != nil {
+			return interrupted(copyErr)
 		}
-		return fail(copyErr)
+		return copyErr
+	}
+	if total > 0 && n < total-have {
+		return interrupted(io.ErrUnexpectedEOF)
+	}
+	if total > 0 && n > total-have {
+		return fmt.Errorf("oversized download for %s", name)
 	}
 
 	got := fileSHA256(destPath)
 	if !strings.EqualFold(got, a.SHA256) {
-		return fail(fmt.Errorf("SHA-256 mismatch for %s (got %s, want %s)", name, got, a.SHA256))
+		return fmt.Errorf("SHA-256 mismatch for %s (got %s, want %s)", name, got, a.SHA256)
 	}
 	return nil
 }

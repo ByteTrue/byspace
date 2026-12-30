@@ -29,9 +29,6 @@ const (
 	// trayStateTimeout bounds reading the state the daemon holds, which the tray does on every
 	// refresh of its menu.
 	trayStateTimeout = 3 * time.Second
-	// trayUpdateTimeout bounds one check or install. A release download on a slow or proxied link
-	// takes minutes, and the menu action waits for the daemon's answer.
-	trayUpdateTimeout = 10 * time.Minute
 	// trayReadLimit caps one frame the daemon sends. The configuration view is the largest answer.
 	trayReadLimit = 8 << 20
 )
@@ -60,7 +57,7 @@ func (c *daemonConnection) UpdateState(ctx context.Context) (daemonapi.UpdateSta
 // card's "Check for updates" sends: the tray reads no preference and chooses nothing. progress
 // receives the phases the daemon reports while it works.
 func (c *daemonConnection) CheckForUpdates(ctx context.Context, progress func(daemonapi.UpdateProgress)) (daemonapi.UpdateState, string, error) {
-	payload, err := c.ask(ctx, trayUpdateTimeout, trayRequest("daemon.update.check_and_install.request", "tray_update_check"), "daemon.update.check_and_install.response", "", progress)
+	payload, err := c.ask(ctx, trayAskTimeout, trayRequest("daemon.update.check_and_install.request", "tray_update_check"), "daemon.update.check_and_install.response", "", progress)
 	if err != nil {
 		return daemonapi.UpdateState{}, "", err
 	}
@@ -92,8 +89,8 @@ func (c *daemonConnection) Stop(ctx context.Context) error {
 // ask sends one session request to the daemon and reads frames until the daemon answers with
 // wantType (and wantStatus, when the answer is a status frame). progress, when set, receives the
 // update phases the daemon reports on the way.
-func (c *daemonConnection) ask(ctx context.Context, timeout time.Duration, message map[string]any, wantType, wantStatus string, progress func(daemonapi.UpdateProgress)) (map[string]any, error) {
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+func (c *daemonConnection) ask(parent context.Context, timeout time.Duration, message map[string]any, wantType, wantStatus string, progress func(daemonapi.UpdateProgress)) (map[string]any, error) {
+	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 	ws, err := c.dial(ctx)
 	if err != nil {
@@ -106,6 +103,11 @@ func (c *daemonConnection) ask(ctx context.Context, timeout time.Duration, messa
 	}
 	if err := ws.Write(ctx, websocket.MessageText, frame); err != nil {
 		return nil, err
+	}
+	if wantType == "daemon.update.check_and_install.response" {
+		var stop context.CancelFunc
+		ctx, progress, stop = daemonapi.WaitForUpdate(parent, progress)
+		defer stop()
 	}
 	for {
 		received, err := readSessionFrame(ctx, ws)
