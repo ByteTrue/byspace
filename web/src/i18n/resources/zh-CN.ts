@@ -1526,6 +1526,13 @@ export const zhCN: TranslationResources = {
     },
     openPath: "打开路径",
   },
+  comparisonBase: {
+    label: "基准：{{ref}}",
+    search: "搜索比较分支",
+    saving: "正在更新基准…",
+    failed: "无法更改比较基准。",
+    loadFailed: "无法加载比较分支。",
+  },
   branchSwitcher: {
     triggerTooltip: "切换工作区分支",
     currentBranch: "当前分支：{{branchName}}。按下以切换分支。",

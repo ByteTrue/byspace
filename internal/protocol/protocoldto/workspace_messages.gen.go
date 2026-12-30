@@ -597,6 +597,31 @@ type DirectoryLeftBehind struct {
 	Reason string `json:"reason"`
 }
 
+type WorkspaceBaseGetResponse struct {
+	Type    string                          `json:"type"`
+	Payload WorkspaceBaseGetResponsePayload `json:"payload"`
+}
+
+type WorkspaceBaseGetResponsePayload struct {
+	RequestId   string           `json:"requestId"`
+	BaseRef     *string          `json:"baseRef,omitempty"`
+	BaseRefName *string          `json:"baseRefName,omitempty"`
+	Refs        *[]string        `json:"refs,omitempty"`
+	Error       Nullable[string] `json:"error"`
+}
+
+type WorkspaceBaseSetResponse struct {
+	Type    string                          `json:"type"`
+	Payload WorkspaceBaseSetResponsePayload `json:"payload"`
+}
+
+type WorkspaceBaseSetResponsePayload struct {
+	RequestId   string           `json:"requestId"`
+	BaseRef     *string          `json:"baseRef,omitempty"`
+	BaseRefName *string          `json:"baseRefName,omitempty"`
+	Error       Nullable[string] `json:"error"`
+}
+
 type WorkspaceArchivePreviewResponse struct {
 	Type    string                `json:"type"`
 	Payload ArchivePreviewPayload `json:"payload"`
@@ -1132,6 +1157,20 @@ type ArchiveWorkspaceRequest struct {
 	Force       *bool  `json:"force,omitempty"`
 	WorkspaceId string `json:"workspaceId"`
 	RequestId   string `json:"requestId"`
+}
+
+type WorkspaceBaseGetRequest struct {
+	Type        string `json:"type"`
+	WorkspaceId string `json:"workspaceId"`
+	RequestId   string `json:"requestId"`
+	IncludeRefs bool   `json:"includeRefs"`
+}
+
+type WorkspaceBaseSetRequest struct {
+	Type        string `json:"type"`
+	WorkspaceId string `json:"workspaceId"`
+	RequestId   string `json:"requestId"`
+	BaseRef     string `json:"baseRef"`
 }
 
 type WorkspaceArchivePreviewRequest struct {

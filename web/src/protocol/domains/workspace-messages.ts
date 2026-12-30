@@ -944,6 +944,39 @@ export const ArchiveWorkspaceResponseMessageSchema = z.object({
   payload: WorkspaceArchiveResultSchema,
 });
 
+export const WorkspaceBaseGetRequestSchema = z.object({
+  type: z.literal("workspace.base.get.request"),
+  workspaceId: z.string(),
+  requestId: z.string(),
+  includeRefs: z.boolean(),
+});
+export const WorkspaceBaseGetResponseSchema = z.object({
+  type: z.literal("workspace.base.get.response"),
+  payload: z.object({
+    requestId: z.string(),
+    baseRef: z.string().optional(),
+    baseRefName: z.string().optional(),
+    refs: z.array(z.string()).optional(),
+    error: z.string().nullable(),
+  }),
+});
+export const WorkspaceBaseSetRequestSchema = z.object({
+  type: z.literal("workspace.base.set.request"),
+  workspaceId: z.string(),
+  requestId: z.string(),
+  baseRef: z.string(),
+});
+export const WorkspaceBaseSetResponseSchema = z.object({
+  type: z.literal("workspace.base.set.response"),
+  payload: z.object({
+    requestId: z.string(),
+    baseRef: z.string().optional(),
+    baseRefName: z.string().optional(),
+
+    error: z.string().nullable(),
+  }),
+});
+
 const ArchivePreviewPayloadSchema = z.object({
   requestId: z.string(),
   impact: ArchiveImpactSchema.optional(),

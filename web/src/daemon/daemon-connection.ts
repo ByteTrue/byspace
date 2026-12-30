@@ -1768,6 +1768,14 @@ export interface WorkspaceGitClient {
     input: { cwd: string; prNumber: number; repoOwner: string; repoName: string },
     requestId?: string,
   ): Promise<PullRequestTimelinePayload>;
+  getWorkspaceBase(
+    workspaceId: string,
+    includeRefs: boolean,
+  ): Promise<CorrelatedResponsePayload<"workspace.base.get.response">>;
+  setWorkspaceBase(
+    workspaceId: string,
+    baseRef: string,
+  ): Promise<CorrelatedResponsePayload<"workspace.base.set.response">>;
   checkoutSwitchBranch(
     cwd: string,
     branch: string,
@@ -5671,6 +5679,19 @@ class DaemonConnectionImpl
     });
   }
 
+  getWorkspaceBase(workspaceId: string, includeRefs: boolean) {
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.base.get.response">({
+      message: { type: "workspace.base.get.request", workspaceId, includeRefs },
+    });
+  }
+
+  setWorkspaceBase(workspaceId: string, baseRef: string) {
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.base.set.response">({
+      message: { type: "workspace.base.set.request", workspaceId, baseRef },
+      timeout: 10000,
+    });
+  }
+
   async checkoutSwitchBranch(
     cwd: string,
     branch: string,
@@ -8741,6 +8762,8 @@ function createWorkspaceGitClient(connection: DaemonConnectionImpl): WorkspaceGi
     checkoutForgeGetCheckDetails: (...args) => connection.checkoutForgeGetCheckDetails(...args),
     checkoutPrStatus: (...args) => connection.checkoutPrStatus(...args),
     pullRequestTimeline: (...args) => connection.pullRequestTimeline(...args),
+    getWorkspaceBase: (...args) => connection.getWorkspaceBase(...args),
+    setWorkspaceBase: (...args) => connection.setWorkspaceBase(...args),
     checkoutSwitchBranch: (...args) => connection.checkoutSwitchBranch(...args),
     renameBranch: (...args) => connection.renameBranch(...args),
     stashSave: (...args) => connection.stashSave(...args),

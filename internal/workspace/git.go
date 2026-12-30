@@ -418,7 +418,7 @@ func GetCheckoutStatus(ctx context.Context, cwd, requestID string) CheckoutStatu
 		branchPtr = &branch
 	}
 
-	porcelain, _ := runGit(ctx, absCwd, "status", "--porcelain")
+	porcelain, _ := runGit(ctx, absCwd, "--no-optional-locks", "status", "--porcelain")
 	dirty := porcelain != ""
 
 	// The diff pane decides which comparison to show from this pair: `ahead > 0` on a clean tree is
@@ -2459,6 +2459,11 @@ func checkoutDiffBase(ctx context.Context, cwd, gitDir string) string {
 		ref := recordedWorktreeBase(ctx, cwd, meta)
 		if AssertSafeGitRef(ref, "worktree base") == nil {
 			return ref
+		}
+		if strings.HasPrefix(ref, "refs/heads/") || strings.HasPrefix(ref, "refs/remotes/") {
+			if _, err := ResolveBranchRef(ctx, cwd, ref); err == nil {
+				return ref
+			}
 		}
 	}
 	return resolveRepositoryBaseRef(ctx, cwd)

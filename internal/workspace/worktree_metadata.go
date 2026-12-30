@@ -154,6 +154,10 @@ func readWorktreeMetadata(gitDir string) (*WorktreeMetadata, error) {
 	if err != nil {
 		return nil, err
 	}
+	return parseWorktreeMetadata(raw)
+}
+
+func parseWorktreeMetadata(raw []byte) (*WorktreeMetadata, error) {
 	var meta WorktreeMetadata
 	if err := json.Unmarshal(raw, &meta); err != nil {
 		return nil, err
@@ -192,6 +196,9 @@ func recordedWorktreeBase(ctx context.Context, cwd string, meta *WorktreeMetadat
 	if strings.HasPrefix(ref, "refs/remotes/origin/") {
 		if remotes, err := runGit(ctx, cwd, "remote"); err == nil {
 			if !slices.Contains(strings.Split(remotes, "\n"), "origin") {
+				if _, err := ResolveBranchRef(ctx, cwd, ref); err == nil {
+					return ref
+				}
 				return "refs/heads/" + strings.TrimPrefix(ref, "refs/remotes/origin/")
 			}
 		}

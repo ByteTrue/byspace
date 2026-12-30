@@ -538,6 +538,31 @@ export interface DirectoryLeftBehind {
   reason: string;
 }
 
+export interface WorkspaceBaseGetResponse {
+  type: "workspace.base.get.response";
+  payload: WorkspaceBaseGetResponsePayload;
+}
+
+export interface WorkspaceBaseGetResponsePayload {
+  requestId: string;
+  baseRef?: string;
+  baseRefName?: string;
+  refs?: Array<string>;
+  error: string | null;
+}
+
+export interface WorkspaceBaseSetResponse {
+  type: "workspace.base.set.response";
+  payload: WorkspaceBaseSetResponsePayload;
+}
+
+export interface WorkspaceBaseSetResponsePayload {
+  requestId: string;
+  baseRef?: string;
+  baseRefName?: string;
+  error: string | null;
+}
+
 export interface WorkspaceArchivePreviewResponse {
   type: "workspace.archive.preview.response";
   payload: ArchivePreviewPayload;
@@ -1054,6 +1079,20 @@ export interface ArchiveWorkspaceRequest {
   force?: boolean;
   workspaceId: string;
   requestId: string;
+}
+
+export interface WorkspaceBaseGetRequest {
+  type: "workspace.base.get.request";
+  workspaceId: string;
+  requestId: string;
+  includeRefs: boolean;
+}
+
+export interface WorkspaceBaseSetRequest {
+  type: "workspace.base.set.request";
+  workspaceId: string;
+  requestId: string;
+  baseRef: string;
 }
 
 export interface WorkspaceArchivePreviewRequest {
@@ -4207,6 +4246,118 @@ const __contract: __ProtocolContract = {
         },
       ],
     },
+    "WorkspaceBaseGetResponse": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "type",
+          "type": {
+            "kind": "literal",
+            "value": "workspace.base.get.response",
+          },
+        },
+        {
+          "name": "payload",
+          "type": {
+            "kind": "ref",
+            "name": "WorkspaceBaseGetResponsePayload",
+          },
+        },
+      ],
+    },
+    "WorkspaceBaseGetResponsePayload": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "requestId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "baseRef",
+          "type": {
+            "kind": "string",
+          },
+          "optional": true,
+        },
+        {
+          "name": "baseRefName",
+          "type": {
+            "kind": "string",
+          },
+          "optional": true,
+        },
+        {
+          "name": "refs",
+          "type": {
+            "kind": "array",
+            "items": {
+              "kind": "string",
+            },
+          },
+          "optional": true,
+        },
+        {
+          "name": "error",
+          "type": {
+            "kind": "string",
+          },
+          "nullable": true,
+        },
+      ],
+    },
+    "WorkspaceBaseSetResponse": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "type",
+          "type": {
+            "kind": "literal",
+            "value": "workspace.base.set.response",
+          },
+        },
+        {
+          "name": "payload",
+          "type": {
+            "kind": "ref",
+            "name": "WorkspaceBaseSetResponsePayload",
+          },
+        },
+      ],
+    },
+    "WorkspaceBaseSetResponsePayload": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "requestId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "baseRef",
+          "type": {
+            "kind": "string",
+          },
+          "optional": true,
+        },
+        {
+          "name": "baseRefName",
+          "type": {
+            "kind": "string",
+          },
+          "optional": true,
+        },
+        {
+          "name": "error",
+          "type": {
+            "kind": "string",
+          },
+          "nullable": true,
+        },
+      ],
+    },
     "WorkspaceArchivePreviewResponse": {
       "kind": "object",
       "fields": [
@@ -7117,6 +7268,66 @@ const __contract: __ProtocolContract = {
         },
       ],
     },
+    "WorkspaceBaseGetRequest": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "type",
+          "type": {
+            "kind": "literal",
+            "value": "workspace.base.get.request",
+          },
+        },
+        {
+          "name": "workspaceId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "requestId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "includeRefs",
+          "type": {
+            "kind": "boolean",
+          },
+        },
+      ],
+    },
+    "WorkspaceBaseSetRequest": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "type",
+          "type": {
+            "kind": "literal",
+            "value": "workspace.base.set.request",
+          },
+        },
+        {
+          "name": "workspaceId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "requestId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "baseRef",
+          "type": {
+            "kind": "string",
+          },
+        },
+      ],
+    },
     "WorkspaceArchivePreviewRequest": {
       "kind": "object",
       "fields": [
@@ -7495,6 +7706,8 @@ const __contract: __ProtocolContract = {
     "workspace.script.tunnel.open.response": "WorkspaceScriptTunnelOpenResponse",
     "workspace.script.tunnel.close.response": "WorkspaceScriptTunnelCloseResponse",
     "workspace.archive.response": "ArchiveWorkspaceResponseMessage",
+    "workspace.base.get.response": "WorkspaceBaseGetResponse",
+    "workspace.base.set.response": "WorkspaceBaseSetResponse",
     "workspace.archive.preview.response": "WorkspaceArchivePreviewResponse",
     "workspace.archive.commit.response": "WorkspaceArchiveCommitResponse",
     "workspace.archive.undo.response": "WorkspaceArchiveUndoResponseMessage",
@@ -7541,6 +7754,8 @@ const __contract: __ProtocolContract = {
     "workspace.github.search_repositories.request": "WorkspaceGithubSearchRepositoriesRequest",
     "project.github.clone.request": "ProjectGithubCloneRequest",
     "workspace.archive.request": "ArchiveWorkspaceRequest",
+    "workspace.base.get.request": "WorkspaceBaseGetRequest",
+    "workspace.base.set.request": "WorkspaceBaseSetRequest",
     "workspace.archive.preview.request": "WorkspaceArchivePreviewRequest",
     "workspace.archive.commit.request": "WorkspaceArchiveCommitRequest",
     "workspace.archive.undo.request": "WorkspaceArchiveUndoRequest",
@@ -7807,6 +8022,26 @@ export const protocolSchemas = {
     },
     parse(input: unknown): ArchiveWorkspaceResponseMessage {
       const result = __safeParse<ArchiveWorkspaceResponseMessage>(__contract, "workspace.archive.response", input);
+      if (!result.success) throw new ValidationError(result.error.issues);
+      return result.data;
+    },
+  },
+  "workspace.base.get.response": {
+    safeParse(input: unknown): ValidationResult<WorkspaceBaseGetResponse> {
+      return __safeParse<WorkspaceBaseGetResponse>(__contract, "workspace.base.get.response", input);
+    },
+    parse(input: unknown): WorkspaceBaseGetResponse {
+      const result = __safeParse<WorkspaceBaseGetResponse>(__contract, "workspace.base.get.response", input);
+      if (!result.success) throw new ValidationError(result.error.issues);
+      return result.data;
+    },
+  },
+  "workspace.base.set.response": {
+    safeParse(input: unknown): ValidationResult<WorkspaceBaseSetResponse> {
+      return __safeParse<WorkspaceBaseSetResponse>(__contract, "workspace.base.set.response", input);
+    },
+    parse(input: unknown): WorkspaceBaseSetResponse {
+      const result = __safeParse<WorkspaceBaseSetResponse>(__contract, "workspace.base.set.response", input);
       if (!result.success) throw new ValidationError(result.error.issues);
       return result.data;
     },
@@ -8267,6 +8502,26 @@ export const protocolSchemas = {
     },
     parse(input: unknown): ArchiveWorkspaceRequest {
       const result = __safeParse<ArchiveWorkspaceRequest>(__contract, "workspace.archive.request", input);
+      if (!result.success) throw new ValidationError(result.error.issues);
+      return result.data;
+    },
+  },
+  "workspace.base.get.request": {
+    safeParse(input: unknown): ValidationResult<WorkspaceBaseGetRequest> {
+      return __safeParse<WorkspaceBaseGetRequest>(__contract, "workspace.base.get.request", input);
+    },
+    parse(input: unknown): WorkspaceBaseGetRequest {
+      const result = __safeParse<WorkspaceBaseGetRequest>(__contract, "workspace.base.get.request", input);
+      if (!result.success) throw new ValidationError(result.error.issues);
+      return result.data;
+    },
+  },
+  "workspace.base.set.request": {
+    safeParse(input: unknown): ValidationResult<WorkspaceBaseSetRequest> {
+      return __safeParse<WorkspaceBaseSetRequest>(__contract, "workspace.base.set.request", input);
+    },
+    parse(input: unknown): WorkspaceBaseSetRequest {
+      const result = __safeParse<WorkspaceBaseSetRequest>(__contract, "workspace.base.set.request", input);
       if (!result.success) throw new ValidationError(result.error.issues);
       return result.data;
     },

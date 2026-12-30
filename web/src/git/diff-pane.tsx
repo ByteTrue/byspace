@@ -57,6 +57,7 @@ import { useChangesPreferences } from "@/hooks/use-changes-preferences";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/ui/tooltip";
 import { GitActionsSplitButton } from "@/git/actions-split-button";
 import type { GitActions } from "@/git/policy";
+import { ComparisonBasePicker } from "@/git/comparison-base-picker";
 import { BranchSwitcher } from "@/git/branch-switcher";
 import { useGitActions } from "@/git/use-actions";
 import { GIT_ACTION_ICONS } from "@/git/action-icons";
@@ -573,6 +574,13 @@ function ChangesRepositoryToolbar({
           isGitCheckout
           testID="changes-branch-switcher"
         />
+        {model.workspaceId ? (
+          <ComparisonBasePicker
+            serverId={model.serverId}
+            workspaceId={model.workspaceId}
+            cwd={model.cwd}
+          />
+        ) : null}
       </ChangesToolbarLeading>
       <ChangesToolbarTrailing>
         {model.pullRequest ? (

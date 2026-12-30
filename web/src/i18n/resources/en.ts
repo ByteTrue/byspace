@@ -1557,6 +1557,13 @@ export const en = {
     },
     openPath: "Open path",
   },
+  comparisonBase: {
+    label: "Base: {{ref}}",
+    search: "Search comparison branches",
+    saving: "Updating base…",
+    failed: "Could not change the comparison base.",
+    loadFailed: "Could not load comparison branches.",
+  },
   branchSwitcher: {
     triggerTooltip: "Switch workspace branch",
     currentBranch: "Current branch: {{branchName}}. Press to switch branch.",

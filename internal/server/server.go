@@ -2032,6 +2032,9 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 	case "workspace.worktree.create.request":
 		s.handleCreateBySpaceWorktree(ctx, sink, raw)
 
+	case "workspace.base.get.request", "workspace.base.set.request":
+		s.handleWorkspaceBase(ctx, sink, base.Type, raw)
+
 	case "workspace.worktree.list.request":
 		s.handleBySpaceWorktreeList(ctx, sink, raw)
 
