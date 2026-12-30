@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/store"
@@ -61,6 +62,11 @@ func (s *Server) finishGraph(rows []store.AgentSubscription) (*finishGraph, erro
 	for _, row := range rows {
 		caller, ok := g.agents[row.Caller]
 		if !ok || caller.CreatedAt != row.CallerCreated {
+			continue
+		}
+		if row.Remote != nil {
+			edge := finishEdge{incomplete: row.Interrupted || !s.reportAllowed(row), pending: row.Remote.Busy || len(row.Pending) > 0}
+			g.edges[row.Caller] = append(g.edges[row.Caller], edge)
 			continue
 		}
 		target, ok := g.agents[row.Target]
@@ -216,6 +222,10 @@ func (g *finishGraph) inspect(root, recipient string) finishState {
 			}
 			result.incomplete = result.incomplete || edge.incomplete
 			if edge.target == "" {
+				if edge.pending {
+					result.add("remote report")
+					break
+				}
 				continue
 			}
 			if edge.claimed || edge.pending && (recipient == "" || !g.reaches(edge.target, recipient)) {
@@ -293,6 +303,13 @@ func (s *Server) waitForAgentWork(ctx context.Context, mp *managedAgent, id stri
 	}
 }
 
+func reportTarget(row store.AgentSubscription) string {
+	if row.Remote != nil {
+		return "\x00" + row.Remote.ID
+	}
+	return row.Target
+}
+
 type reportReadiness struct {
 	turn       string
 	incomplete bool
@@ -300,11 +317,19 @@ type reportReadiness struct {
 
 // Inspect before acquiring the recipient and again after provider setup.
 // The quiet window coalesces rechecks even for holds without a live event.
-func (s *Server) readyReports(id string, rows []store.AgentSubscription) map[string]reportReadiness {
+func (s *Server) readyReports(ctx context.Context, id string, rows []store.AgentSubscription) map[string]reportReadiness {
 	var graph *finishGraph
 	ready := map[string]reportReadiness{}
 	for _, r := range rows {
 		if r.Caller != id || len(r.Pending) == 0 || !s.reportAllowed(r) {
+			continue
+		}
+		if r.Remote != nil {
+			if !r.Remote.Busy && slices.ContainsFunc(r.Pending, func(p store.AgentReport) bool { return p.Attempt == "" }) {
+				if state, ok := s.remoteReadiness(ctx, r); ok {
+					ready[reportTarget(r)] = state
+				}
+			}
 			continue
 		}
 		var failure, success bool

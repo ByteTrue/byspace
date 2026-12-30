@@ -6735,39 +6735,46 @@ test("readFile rejects short, excess, corrupt and over-budget transfers and rele
   }
 });
 
-test("a durable Agent subscription rejects a reply for another target", async () => {
-  const mock = createMockTransport();
-  const connection = new DaemonConnection({
-    url: "ws://test",
-    connectionId: "clsk_subscription",
-    logger: createMockLogger(),
-    reconnect: { enabled: false },
-    transportFactory: () => mock.transport,
-  });
-  connections.push(connection);
-  const ready = connection.connect();
-  mock.triggerOpen();
-  await ready;
+test.each([
+  [undefined, "another"],
+  ["srv_remote", "worker"],
+])(
+  "a durable Agent subscription on %s rejects a reply for another target or Host",
+  async (server, target) => {
+    const mock = createMockTransport();
+    const connection = new DaemonConnection({
+      url: "ws://test",
+      connectionId: "clsk_subscription",
+      logger: createMockLogger(),
+      reconnect: { enabled: false },
+      transportFactory: () => mock.transport,
+    });
+    connections.push(connection);
+    const ready = connection.connect();
+    mock.triggerOpen();
+    await ready;
 
-  const edge = connection.agent.updateAgentSubscription("caller", "worker", "add");
-  const request = parseSentFrame(mock.sent[0]);
-  expect(request).toMatchObject({
-    type: "agent.subscription.update.request",
-    agentId: "caller",
-    targetAgentId: "worker",
-    action: "add",
-  });
-  mock.triggerMessage(
-    wrapSessionMessage({
-      type: "agent.subscription.update.response",
-      payload: {
-        requestId: request.requestId,
-        agentId: "caller",
-        targetAgentId: "another",
-        subscribed: true,
-        error: null,
-      },
-    }),
-  );
-  await expect(edge).rejects.toThrow("Delivery unconfirmed");
-});
+    const edge = connection.agent.updateAgentSubscription("caller", "worker", "add", server);
+    const request = parseSentFrame(mock.sent[0]);
+    expect(request.targetServerId).toBe(server);
+    expect(request).toMatchObject({
+      type: "agent.subscription.update.request",
+      agentId: "caller",
+      targetAgentId: "worker",
+      action: "add",
+    });
+    mock.triggerMessage(
+      wrapSessionMessage({
+        type: "agent.subscription.update.response",
+        payload: {
+          requestId: request.requestId,
+          agentId: "caller",
+          targetAgentId: target,
+          subscribed: true,
+          error: null,
+        },
+      }),
+    );
+    await expect(edge).rejects.toThrow("Delivery unconfirmed");
+  },
+);

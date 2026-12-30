@@ -70,6 +70,8 @@ func (r *AgentRecord) Detach() {
 
 // AgentRecord is the persisted agent shape documented in docs/data-model.md.
 type AgentRecord struct {
+	SettledTurn        string                  `json:"settledTurn,omitempty"`
+	SettledReason      string                  `json:"settledReason,omitempty"`
 	ID                 string                  `json:"id"`
 	Provider           string                  `json:"provider"`
 	Cwd                string                  `json:"cwd"`

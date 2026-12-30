@@ -1407,11 +1407,28 @@ type UpdateAgentSubscriptionResponse struct {
 }
 
 type UpdateAgentSubscriptionResponsePayload struct {
-	RequestId     string           `json:"requestId"`
-	AgentId       string           `json:"agentId"`
-	TargetAgentId string           `json:"targetAgentId"`
-	Subscribed    bool             `json:"subscribed"`
-	Error         Nullable[string] `json:"error"`
+	RequestId      string           `json:"requestId"`
+	AgentId        string           `json:"agentId"`
+	TargetAgentId  string           `json:"targetAgentId"`
+	TargetServerId *string          `json:"targetServerId,omitempty"`
+	Subscribed     bool             `json:"subscribed"`
+	Error          Nullable[string] `json:"error"`
+}
+
+type ReadAgentSubscriptionResponse struct {
+	Type    string                               `json:"type"`
+	Payload ReadAgentSubscriptionResponsePayload `json:"payload"`
+}
+
+type ReadAgentSubscriptionResponsePayload struct {
+	RequestId  string `json:"requestId"`
+	AgentId    string `json:"agentId"`
+	CreatedAt  string `json:"createdAt"`
+	Turn       string `json:"turn"`
+	Busy       bool   `json:"busy"`
+	Failure    bool   `json:"failure"`
+	Incomplete bool   `json:"incomplete"`
+	Body       string `json:"body"`
 }
 
 type AdmitAgentQueueResponse struct {
@@ -1915,11 +1932,19 @@ type SetChangeWatchRequest struct {
 }
 
 type UpdateAgentSubscriptionRequest struct {
-	Type          string `json:"type"`
-	RequestId     string `json:"requestId"`
-	AgentId       string `json:"agentId"`
-	TargetAgentId string `json:"targetAgentId"`
-	Action        string `json:"action"`
+	Type           string  `json:"type"`
+	RequestId      string  `json:"requestId"`
+	AgentId        string  `json:"agentId"`
+	TargetAgentId  string  `json:"targetAgentId"`
+	TargetServerId *string `json:"targetServerId,omitempty"`
+	Action         string  `json:"action"`
+}
+
+type ReadAgentSubscriptionRequest struct {
+	Type      string  `json:"type"`
+	RequestId string  `json:"requestId"`
+	AgentId   string  `json:"agentId"`
+	After     *string `json:"after,omitempty"`
 }
 
 type AdmitAgentQueueRequest struct {

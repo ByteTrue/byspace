@@ -13,15 +13,16 @@ import (
 // Only the connection can supply sender identity. No passwords, tokens or
 // permissions are persisted. Scope is a ceiling, never a grant.
 type queueSender struct {
-	AccountID    string
-	Label        string
-	Method       string
-	CredentialID string
-	SessionID    string
-	LiveOnly     bool
-	Scope        *sessionAccessScope
-	WorkspaceID  string
-	Cwd          string
+	WatchAgentCreated string `json:",omitempty"`
+	AccountID         string
+	Label             string
+	Method            string
+	CredentialID      string
+	SessionID         string
+	LiveOnly          bool
+	Scope             *sessionAccessScope
+	WorkspaceID       string
+	Cwd               string
 }
 
 type queueContent struct {

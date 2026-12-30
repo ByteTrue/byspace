@@ -26,6 +26,7 @@ type createAgentImage struct {
 }
 
 type createAgentRequest struct {
+	mcpSubscribe    *bool
 	BadToolPolicy   json.RawMessage       `json:"toolPolicy,omitempty"`
 	LaunchSelection *launchSelection      `json:"launchSelection"`
 	AgentProfile    string                `json:"agentProfile"`
@@ -246,6 +247,18 @@ func (c *commandPort) createAgent(ctx context.Context, req createAgentRequest) (
 		return createAgentCommandResult{}, fail(err)
 	}
 
+	// Apply the attachment preference before even a synchronous first
+	// turn can send a completion report.
+	if req.mcpSubscribe != nil {
+		action := "add"
+		if !*req.mcpSubscribe {
+			action = "remove"
+		}
+		if _, err := s.mcpSubscriptionChange(ctx, agentID, action); err != nil {
+			s.discardCreatedAgent(mp, rec.ID)
+			return createAgentCommandResult{}, fail(err)
+		}
+	}
 	if req.InitialPrompt != nil && (strings.TrimSpace(*req.InitialPrompt) != "" || len(req.Images) > 0 || len(req.Attachments) > 0) {
 		if req.OutputSchema != nil {
 			setter, ok := mp.session.(providers.OutputSchemaSetter)
@@ -277,6 +290,9 @@ func (c *commandPort) createAgent(ctx context.Context, req createAgentRequest) (
 			s.releasePromptAdmission(mp)
 		}
 		if promptErr != nil {
+			if req.mcpSubscribe != nil {
+				promptErr = errors.Join(promptErr, s.discardCreationSubscription(mcpCallerAgentIDFromContext(ctx), rec))
+			}
 			s.discardCreatedAgent(mp, rec.ID)
 			return createAgentCommandResult{}, fail(promptErr)
 		}

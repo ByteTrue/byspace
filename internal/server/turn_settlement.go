@@ -157,11 +157,23 @@ func (s *Server) settleTurn(mp *managedAgent, id string, end turnEnd) (turnSettl
 	if !ok || !s.acceptsTurnID(mp, end.id) {
 		return settled, false, nil
 	}
+	reason := finishReasonFinished
+	switch end.outcome {
+	case turnFailed:
+		reason = finishReasonErrored
+	case turnCanceled:
+		reason = finishReasonInterrupted
+	}
+	key := fmt.Sprintf("%s:%d", mp.runtimeID, end.seq)
+	project := func(rec *store.AgentRecord) {
+		end.project(rec, rows)
+		rec.SettledTurn, rec.SettledReason = key, reason
+	}
 	saved, updated, err := s.store.UpdateAgent(id, func(rec *store.AgentRecord) bool {
 		if !sameSessionOwner(rec, owner) {
 			return false
 		}
-		end.project(rec, rows)
+		project(rec)
 		if end.outcome != turnCanceled && !rec.RequiresAttention {
 			reason := AttentionReasonFinished
 			if end.outcome == turnFailed {
@@ -189,7 +201,7 @@ func (s *Server) settleTurn(mp *managedAgent, id string, end turnEnd) (turnSettl
 	}
 	mp.inboxWakePending = true
 	settled.snapshot = mp.mutateRecord(func(rec *store.AgentRecord) {
-		end.project(rec, rows)
+		project(rec)
 		if settled.notify {
 			rec.RequiresAttention, rec.AttentionReason, rec.AttentionTimestamp = true, saved.AttentionReason, saved.AttentionTimestamp
 		}
@@ -199,14 +211,7 @@ func (s *Server) settleTurn(mp *managedAgent, id string, end turnEnd) (turnSettl
 		end.problem = derefOr(settled.snapshot.LastError, "Agent failed")
 	}
 	// Record before releasing waiters so a later turn cannot replace the result.
-	reason := finishReasonFinished
-	switch end.outcome {
-	case turnFailed:
-		reason = finishReasonErrored
-	case turnCanceled:
-		reason = finishReasonInterrupted
-	}
-	s.sendTurnReports(settled.snapshot, fmt.Sprintf("%s:%d", mp.runtimeID, end.seq), reason, mp.finishOrigins(end.id))
+	s.sendTurnReports(settled.snapshot, key, reason, mp.finishOrigins(end.id))
 	mp.turns.record(end.id, end.outcome, end.problem)
 	return settled, true, nil
 }

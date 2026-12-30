@@ -125,11 +125,22 @@ func (s *Server) setChangeWatch(ctx context.Context, sink frameSink, rec store.A
 	if err != nil {
 		return err
 	}
+	_, err = s.commitChangeWatch(ctx, rec, target, number, enabled, sender, func() bool { return s.accessCurrent(session) })
+	return err
+}
+
+type changeRegistration struct {
+	removed, cached bool
+	baseline        workspace.ChangeObservation
+}
+
+func (s *Server) commitChangeWatch(ctx context.Context, rec store.AgentRecord, target string, number int, enabled bool, sender queueSender, current func() bool) (changeRegistration, error) {
+	var result changeRegistration
 	// Serialize registration with stop so a slow initial read cannot resurrect a withdrawn watch.
 	s.changeWatches.starting.Lock()
 	defer s.changeWatches.starting.Unlock()
-	if ctx.Err() != nil || !s.accessCurrent(session) {
-		return errChangeUnavailable
+	if ctx.Err() != nil || !current() {
+		return result, errChangeUnavailable
 	}
 	missing := errors.New("Missing watch baseline")
 	var initial *changeGroup
@@ -145,13 +156,14 @@ func (s *Server) setChangeWatch(ctx context.Context, sink frameSink, rec store.A
 			return false, missing
 		}
 		owner := group.Owners[rec.ID]
-		if !s.accessCurrent(session) || ctx.Err() != nil {
+		if !current() || ctx.Err() != nil {
 			return false, errChangeUnavailable
 		}
-		if owner != nil && owner.Sender.AccountID != sender.AccountID {
+		if owner != nil && (owner.Sender.AccountID != sender.AccountID || owner.Sender.WatchAgentCreated != sender.WatchAgentCreated) {
 			return false, errChangeUnavailable
 		}
 		if !enabled {
+			result.removed = owner != nil
 			delete(group.Owners, rec.ID)
 			if len(group.Owners) == 0 {
 				delete(groups, target)
@@ -161,6 +173,8 @@ func (s *Server) setChangeWatch(ctx context.Context, sink frameSink, rec store.A
 		if !s.queueSenderAllowed(sender, &rec) || group.Baseline.State != "open" {
 			return false, errChangeUnavailable
 		}
+		result.baseline = group.Baseline
+		result.cached = group != initial
 		if owner != nil {
 			return false, nil
 		}
@@ -168,19 +182,20 @@ func (s *Server) setChangeWatch(ctx context.Context, sink frameSink, rec store.A
 		groups[target] = group
 		return true, nil
 	}
-	err = s.updateWatches(attach)
+	err := s.updateWatches(attach)
 	if err != missing {
-		return err
+		return result, err
 	}
 	baseline, err := workspace.ObserveChange(ctx, rec.Cwd, target, number)
 	if err != nil {
-		return errChangeUnavailable
+		return result, errChangeUnavailable
 	}
 	if actual, e := changeTarget(ctx, rec.Cwd, number); e != nil || actual != target {
-		return errChangeUnavailable
+		return result, errChangeUnavailable
 	}
 	initial = &changeGroup{Generation: newMessageID(), Number: number, Baseline: baseline, Owners: map[string]*changeOwner{}}
-	return s.updateWatches(attach)
+	err = s.updateWatches(attach)
+	return result, err
 }
 
 // Persist narrowing before the connection goes away. A restart cannot consult
