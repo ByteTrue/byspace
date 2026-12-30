@@ -185,6 +185,31 @@ export const FetchAgentRequestMessageSchema = z.object({
   agentId: z.string(),
 });
 
+export const AdmitAgentQueueRequestSchema = z
+  .object({
+    type: z.literal("agent.queue.admit.request"),
+    requestId: z.string(),
+    agentId: z.string().min(1),
+    messageId: z.string().min(1),
+    text: z.string(),
+    images: z.array(ImageAttachmentSchema).optional(),
+    attachments: AgentAttachmentsSchema.optional(),
+  })
+  .strict();
+
+export const ListAgentQueueRequestSchema = z.object({
+  type: z.literal("agent.queue.list.request"),
+  requestId: z.string(),
+  agentId: z.string().min(1),
+});
+
+export const ReopenAgentQueueRequestSchema = z.object({
+  type: z.literal("agent.queue.reopen.request"),
+  requestId: z.string(),
+  agentId: z.string().min(1),
+  revision: z.number().int().nonnegative(),
+});
+
 export const GetMessageDeliveryRequestSchema = z.object({
   type: z.literal("agent.message.get_delivery.request"),
   requestId: z.string(),
@@ -1132,6 +1157,47 @@ export const ClearAgentAttentionResponseMessageSchema = z.object({
   }),
 });
 
+export const AdmitAgentQueueResponseSchema = z.object({
+  type: z.literal("agent.queue.admit.response"),
+  payload: z.object({
+    requestId: z.string(),
+    agentId: z.string(),
+    messageId: z.string(),
+    seq: z.number().int().positive().nullable(),
+    error: z.string().nullable(),
+  }),
+});
+
+export const ListAgentQueueResponseSchema = z.object({
+  type: z.literal("agent.queue.list.response"),
+  payload: z.object({
+    requestId: z.string(),
+    agentId: z.string(),
+    revision: z.number().int().nonnegative(),
+    held: z.boolean(),
+    items: z.array(
+      z.object({
+        messageId: z.string(),
+        seq: z.number().int().positive(),
+        text: z.string(),
+        accountId: z.string(),
+        author: z.string(),
+        state: z.enum(["queued", "dispatching", "unknown"]),
+      }),
+    ),
+    error: z.string().nullable(),
+  }),
+});
+
+export const ReopenAgentQueueResponseSchema = z.object({
+  type: z.literal("agent.queue.reopen.response"),
+  payload: z.object({
+    requestId: z.string(),
+    agentId: z.string(),
+    error: z.string().nullable(),
+  }),
+});
+
 export const GetMessageDeliveryResponseSchema = z.object({
   type: z.literal("agent.message.get_delivery.response"),
   payload: z.object({
@@ -1139,6 +1205,7 @@ export const GetMessageDeliveryResponseSchema = z.object({
     agentId: z.string(),
     messageId: z.string(),
     status: z.enum(["unknown", "pending", "accepted"]),
+    seq: z.number().int().positive().optional(),
     error: z.string().nullable(),
   }),
 });

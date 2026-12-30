@@ -316,6 +316,7 @@ func (w *wsSink) Close(code websocket.StatusCode, reason string) error {
 
 // Server is the unified BySpace HTTP + WebSocket daemon server.
 type Server struct {
+	queues   agentQueues
 	homeDir  string
 	serverID string
 	version  string
@@ -1966,6 +1967,12 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 	case "agent.create.request":
 		s.handleCreateAgent(ctx, sink, raw)
 
+	case "agent.queue.admit.request":
+		s.handleAdmitAgentQueue(ctx, sink, raw)
+	case "agent.queue.list.request":
+		s.handleListAgentQueue(ctx, sink, raw)
+	case "agent.queue.reopen.request":
+		s.handleReopenAgentQueue(ctx, sink, raw)
 	case "agent.message.get_delivery.request":
 		s.handleMessageDelivery(ctx, sink, raw)
 	case "agent.message.send.request":
@@ -3397,6 +3404,7 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 			if !s.acceptsTurnEnd(mp, ev) {
 				return
 			}
+			defer s.wakeAgentQueue(rec.ID)
 		}
 
 		// Provider-local prompt admission events update the UI, but do not prove that a model
@@ -4896,7 +4904,8 @@ func (s *Server) sendSessionMsg(ctx context.Context, sink frameSink, msgType str
 	// Only snapshots and prompt-bearing events need ordered delivery. A blocked
 	// subscription acknowledgement must not prevent its newly subscribed stream.
 	switch msgType {
-	case "agent.provider_subagents.list.response", "agent.provider_subagents.timeline.get.response", "agent.provider_subagents.update",
+	case "agent.queue.admit.response", "agent.queue.list.response", "agent.queue.reopen.response", "agent.message.get_delivery.response",
+		"agent.provider_subagents.list.response", "agent.provider_subagents.timeline.get.response", "agent.provider_subagents.update",
 		"agent.get.response", "agent.list.response", "agent.history.list.response", "agent.timeline.get.response",
 		"agent.wait_for_finish.response", "agent.create.response", "agent.cancel.response", "agent.resume.response",
 		"agent.import.response", "agent.clear_attention.response", "agent.permission.respond.response",

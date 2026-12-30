@@ -1011,6 +1011,53 @@ export interface ClearAgentAttentionResponseMessagePayload {
   agents: Array<AgentSnapshotPayload>;
 }
 
+export interface AdmitAgentQueueResponse {
+  type: "agent.queue.admit.response";
+  payload: AdmitAgentQueueResponsePayload;
+}
+
+export interface AdmitAgentQueueResponsePayload {
+  requestId: string;
+  agentId: string;
+  messageId: string;
+  seq: number | null;
+  error: string | null;
+}
+
+export interface ListAgentQueueResponse {
+  type: "agent.queue.list.response";
+  payload: ListAgentQueueResponsePayload;
+}
+
+export interface ListAgentQueueResponsePayload {
+  requestId: string;
+  agentId: string;
+  revision: number;
+  held: boolean;
+  items: Array<ListAgentQueueResponsePayloadItemsItem>;
+  error: string | null;
+}
+
+export interface ListAgentQueueResponsePayloadItemsItem {
+  messageId: string;
+  seq: number;
+  text: string;
+  accountId: string;
+  author: string;
+  state: "queued" | "dispatching" | "unknown";
+}
+
+export interface ReopenAgentQueueResponse {
+  type: "agent.queue.reopen.response";
+  payload: ReopenAgentQueueResponsePayload;
+}
+
+export interface ReopenAgentQueueResponsePayload {
+  requestId: string;
+  agentId: string;
+  error: string | null;
+}
+
 export interface GetMessageDeliveryResponse {
   type: "agent.message.get_delivery.response";
   payload: GetMessageDeliveryResponsePayload;
@@ -1021,6 +1068,7 @@ export interface GetMessageDeliveryResponsePayload {
   agentId: string;
   messageId: string;
   status: "unknown" | "pending" | "accepted";
+  seq?: number;
   error: string | null;
 }
 
@@ -1297,6 +1345,34 @@ export interface UpdateAgentRequestMessage {
   requestId: string;
 }
 
+export interface AdmitAgentQueueRequest {
+  type: "agent.queue.admit.request";
+  requestId: string;
+  agentId: string;
+  messageId: string;
+  text: string;
+  images?: Array<ImageAttachment>;
+  attachments?: Array<AgentAttachment>;
+}
+
+export interface ImageAttachment {
+  data: string;
+  mimeType: string;
+}
+
+export interface ListAgentQueueRequest {
+  type: "agent.queue.list.request";
+  requestId: string;
+  agentId: string;
+}
+
+export interface ReopenAgentQueueRequest {
+  type: "agent.queue.reopen.request";
+  requestId: string;
+  agentId: string;
+  revision: number;
+}
+
 export interface GetMessageDeliveryRequest {
   type: "agent.message.get_delivery.request";
   requestId: string;
@@ -1326,11 +1402,6 @@ export interface ProviderSwitch {
 }
 
 export type ActiveTurnBehavior = "interrupt" | "steer";
-
-export interface ImageAttachment {
-  data: string;
-  mimeType: string;
-}
 
 export interface WaitForFinishRequest {
   turn?: WaitForFinishRequestTurn;
@@ -7887,6 +7958,222 @@ const __contract: __ProtocolContract = {
         },
       ],
     },
+    "AdmitAgentQueueResponse": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "type",
+          "type": {
+            "kind": "literal",
+            "value": "agent.queue.admit.response",
+          },
+        },
+        {
+          "name": "payload",
+          "type": {
+            "kind": "ref",
+            "name": "AdmitAgentQueueResponsePayload",
+          },
+        },
+      ],
+    },
+    "AdmitAgentQueueResponsePayload": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "requestId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "agentId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "messageId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "seq",
+          "type": {
+            "kind": "number",
+            "integer": true,
+            "minimum": 1,
+          },
+          "nullable": true,
+        },
+        {
+          "name": "error",
+          "type": {
+            "kind": "string",
+          },
+          "nullable": true,
+        },
+      ],
+    },
+    "ListAgentQueueResponse": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "type",
+          "type": {
+            "kind": "literal",
+            "value": "agent.queue.list.response",
+          },
+        },
+        {
+          "name": "payload",
+          "type": {
+            "kind": "ref",
+            "name": "ListAgentQueueResponsePayload",
+          },
+        },
+      ],
+    },
+    "ListAgentQueueResponsePayload": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "requestId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "agentId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "revision",
+          "type": {
+            "kind": "number",
+            "integer": true,
+            "minimum": 0,
+          },
+        },
+        {
+          "name": "held",
+          "type": {
+            "kind": "boolean",
+          },
+        },
+        {
+          "name": "items",
+          "type": {
+            "kind": "array",
+            "items": {
+              "kind": "ref",
+              "name": "ListAgentQueueResponsePayloadItemsItem",
+            },
+          },
+        },
+        {
+          "name": "error",
+          "type": {
+            "kind": "string",
+          },
+          "nullable": true,
+        },
+      ],
+    },
+    "ListAgentQueueResponsePayloadItemsItem": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "messageId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "seq",
+          "type": {
+            "kind": "number",
+            "integer": true,
+            "minimum": 1,
+          },
+        },
+        {
+          "name": "text",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "accountId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "author",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "state",
+          "type": {
+            "kind": "enum",
+            "values": [
+              "queued",
+              "dispatching",
+              "unknown",
+            ],
+          },
+        },
+      ],
+    },
+    "ReopenAgentQueueResponse": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "type",
+          "type": {
+            "kind": "literal",
+            "value": "agent.queue.reopen.response",
+          },
+        },
+        {
+          "name": "payload",
+          "type": {
+            "kind": "ref",
+            "name": "ReopenAgentQueueResponsePayload",
+          },
+        },
+      ],
+    },
+    "ReopenAgentQueueResponsePayload": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "requestId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "agentId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "error",
+          "type": {
+            "kind": "string",
+          },
+          "nullable": true,
+        },
+      ],
+    },
     "GetMessageDeliveryResponse": {
       "kind": "object",
       "fields": [
@@ -7937,6 +8224,15 @@ const __contract: __ProtocolContract = {
               "accepted",
             ],
           },
+        },
+        {
+          "name": "seq",
+          "type": {
+            "kind": "number",
+            "integer": true,
+            "minimum": 1,
+          },
+          "optional": true,
         },
         {
           "name": "error",
@@ -9196,14 +9492,15 @@ const __contract: __ProtocolContract = {
         },
       ],
     },
-    "GetMessageDeliveryRequest": {
+    "AdmitAgentQueueRequest": {
       "kind": "object",
+      "unknownKeys": "strict",
       "fields": [
         {
           "name": "type",
           "type": {
             "kind": "literal",
-            "value": "agent.message.get_delivery.request",
+            "value": "agent.queue.admit.request",
           },
         },
         {
@@ -9216,6 +9513,7 @@ const __contract: __ProtocolContract = {
           "name": "agentId",
           "type": {
             "kind": "string",
+            "minLength": 1,
           },
         },
         {
@@ -9225,58 +9523,11 @@ const __contract: __ProtocolContract = {
             "minLength": 1,
           },
         },
-      ],
-    },
-    "SendAgentMessageRequest": {
-      "kind": "object",
-      "fields": [
-        {
-          "name": "type",
-          "type": {
-            "kind": "literal",
-            "value": "agent.message.send.request",
-          },
-        },
-        {
-          "name": "requestId",
-          "type": {
-            "kind": "string",
-          },
-        },
-        {
-          "name": "agentId",
-          "type": {
-            "kind": "string",
-          },
-        },
         {
           "name": "text",
           "type": {
             "kind": "string",
           },
-        },
-        {
-          "name": "messageId",
-          "type": {
-            "kind": "string",
-          },
-          "optional": true,
-        },
-        {
-          "name": "providerSwitch",
-          "type": {
-            "kind": "ref",
-            "name": "ProviderSwitch",
-          },
-          "optional": true,
-        },
-        {
-          "name": "activeTurnBehavior",
-          "type": {
-            "kind": "ref",
-            "name": "ActiveTurnBehavior",
-          },
-          "optional": true,
         },
         {
           "name": "images",
@@ -9300,75 +9551,6 @@ const __contract: __ProtocolContract = {
           },
           "optional": true,
         },
-      ],
-    },
-    "ProviderSwitch": {
-      "kind": "object",
-      "fields": [
-        {
-          "name": "provider",
-          "type": {
-            "kind": "string",
-            "minLength": 1,
-          },
-        },
-        {
-          "name": "model",
-          "type": {
-            "kind": "string",
-          },
-          "optional": true,
-          "nullable": true,
-        },
-        {
-          "name": "modeId",
-          "type": {
-            "kind": "string",
-          },
-          "optional": true,
-          "nullable": true,
-        },
-        {
-          "name": "thinkingOptionId",
-          "type": {
-            "kind": "string",
-          },
-          "optional": true,
-          "nullable": true,
-        },
-        {
-          "name": "featureValues",
-          "type": {
-            "kind": "record",
-            "keys": {
-              "kind": "string",
-            },
-            "values": {
-              "kind": "json",
-            },
-          },
-          "optional": true,
-        },
-        {
-          "name": "providerOptions",
-          "type": {
-            "kind": "record",
-            "keys": {
-              "kind": "string",
-            },
-            "values": {
-              "kind": "json",
-            },
-          },
-          "optional": true,
-        },
-      ],
-    },
-    "ActiveTurnBehavior": {
-      "kind": "enum",
-      "values": [
-        "interrupt",
-        "steer",
       ],
     },
     "ImageAttachment": {
@@ -9769,6 +9951,239 @@ const __contract: __ProtocolContract = {
             "kind": "string",
           },
         },
+      ],
+    },
+    "ListAgentQueueRequest": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "type",
+          "type": {
+            "kind": "literal",
+            "value": "agent.queue.list.request",
+          },
+        },
+        {
+          "name": "requestId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "agentId",
+          "type": {
+            "kind": "string",
+            "minLength": 1,
+          },
+        },
+      ],
+    },
+    "ReopenAgentQueueRequest": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "type",
+          "type": {
+            "kind": "literal",
+            "value": "agent.queue.reopen.request",
+          },
+        },
+        {
+          "name": "requestId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "agentId",
+          "type": {
+            "kind": "string",
+            "minLength": 1,
+          },
+        },
+        {
+          "name": "revision",
+          "type": {
+            "kind": "number",
+            "integer": true,
+            "minimum": 0,
+          },
+        },
+      ],
+    },
+    "GetMessageDeliveryRequest": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "type",
+          "type": {
+            "kind": "literal",
+            "value": "agent.message.get_delivery.request",
+          },
+        },
+        {
+          "name": "requestId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "agentId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "messageId",
+          "type": {
+            "kind": "string",
+            "minLength": 1,
+          },
+        },
+      ],
+    },
+    "SendAgentMessageRequest": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "type",
+          "type": {
+            "kind": "literal",
+            "value": "agent.message.send.request",
+          },
+        },
+        {
+          "name": "requestId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "agentId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "text",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "messageId",
+          "type": {
+            "kind": "string",
+          },
+          "optional": true,
+        },
+        {
+          "name": "providerSwitch",
+          "type": {
+            "kind": "ref",
+            "name": "ProviderSwitch",
+          },
+          "optional": true,
+        },
+        {
+          "name": "activeTurnBehavior",
+          "type": {
+            "kind": "ref",
+            "name": "ActiveTurnBehavior",
+          },
+          "optional": true,
+        },
+        {
+          "name": "images",
+          "type": {
+            "kind": "array",
+            "items": {
+              "kind": "ref",
+              "name": "ImageAttachment",
+            },
+          },
+          "optional": true,
+        },
+        {
+          "name": "attachments",
+          "type": {
+            "kind": "array",
+            "items": {
+              "kind": "ref",
+              "name": "AgentAttachment",
+            },
+          },
+          "optional": true,
+        },
+      ],
+    },
+    "ProviderSwitch": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "provider",
+          "type": {
+            "kind": "string",
+            "minLength": 1,
+          },
+        },
+        {
+          "name": "model",
+          "type": {
+            "kind": "string",
+          },
+          "optional": true,
+          "nullable": true,
+        },
+        {
+          "name": "modeId",
+          "type": {
+            "kind": "string",
+          },
+          "optional": true,
+          "nullable": true,
+        },
+        {
+          "name": "thinkingOptionId",
+          "type": {
+            "kind": "string",
+          },
+          "optional": true,
+          "nullable": true,
+        },
+        {
+          "name": "featureValues",
+          "type": {
+            "kind": "record",
+            "keys": {
+              "kind": "string",
+            },
+            "values": {
+              "kind": "json",
+            },
+          },
+          "optional": true,
+        },
+        {
+          "name": "providerOptions",
+          "type": {
+            "kind": "record",
+            "keys": {
+              "kind": "string",
+            },
+            "values": {
+              "kind": "json",
+            },
+          },
+          "optional": true,
+        },
+      ],
+    },
+    "ActiveTurnBehavior": {
+      "kind": "enum",
+      "values": [
+        "interrupt",
+        "steer",
       ],
     },
     "WaitForFinishRequest": {
@@ -11877,6 +12292,9 @@ const __contract: __ProtocolContract = {
     "agent.delete.response": "AgentDeleteResponse",
     "agent.cancel.response": "CancelAgentResponseMessage",
     "agent.clear_attention.response": "ClearAgentAttentionResponseMessage",
+    "agent.queue.admit.response": "AdmitAgentQueueResponse",
+    "agent.queue.list.response": "ListAgentQueueResponse",
+    "agent.queue.reopen.response": "ReopenAgentQueueResponse",
     "agent.message.get_delivery.response": "GetMessageDeliveryResponse",
     "agent.message.send.response": "SendAgentMessageResponseMessage",
     "agent.mode.set.response": "SetAgentModeResponseMessage",
@@ -11903,6 +12321,9 @@ const __contract: __ProtocolContract = {
     "agent.archive.request": "ArchiveAgentRequestMessage",
     "agent.close_items.request": "CloseItemsRequestMessage",
     "agent.update.request": "UpdateAgentRequestMessage",
+    "agent.queue.admit.request": "AdmitAgentQueueRequest",
+    "agent.queue.list.request": "ListAgentQueueRequest",
+    "agent.queue.reopen.request": "ReopenAgentQueueRequest",
     "agent.message.get_delivery.request": "GetMessageDeliveryRequest",
     "agent.message.send.request": "SendAgentMessageRequest",
     "agent.wait_for_finish.request": "WaitForFinishRequest",
@@ -12240,6 +12661,36 @@ export const protocolSchemas = {
       return result.data;
     },
   },
+  "agent.queue.admit.response": {
+    safeParse(input: unknown): ValidationResult<AdmitAgentQueueResponse> {
+      return __safeParse<AdmitAgentQueueResponse>(__contract, "agent.queue.admit.response", input);
+    },
+    parse(input: unknown): AdmitAgentQueueResponse {
+      const result = __safeParse<AdmitAgentQueueResponse>(__contract, "agent.queue.admit.response", input);
+      if (!result.success) throw new ValidationError(result.error.issues);
+      return result.data;
+    },
+  },
+  "agent.queue.list.response": {
+    safeParse(input: unknown): ValidationResult<ListAgentQueueResponse> {
+      return __safeParse<ListAgentQueueResponse>(__contract, "agent.queue.list.response", input);
+    },
+    parse(input: unknown): ListAgentQueueResponse {
+      const result = __safeParse<ListAgentQueueResponse>(__contract, "agent.queue.list.response", input);
+      if (!result.success) throw new ValidationError(result.error.issues);
+      return result.data;
+    },
+  },
+  "agent.queue.reopen.response": {
+    safeParse(input: unknown): ValidationResult<ReopenAgentQueueResponse> {
+      return __safeParse<ReopenAgentQueueResponse>(__contract, "agent.queue.reopen.response", input);
+    },
+    parse(input: unknown): ReopenAgentQueueResponse {
+      const result = __safeParse<ReopenAgentQueueResponse>(__contract, "agent.queue.reopen.response", input);
+      if (!result.success) throw new ValidationError(result.error.issues);
+      return result.data;
+    },
+  },
   "agent.message.get_delivery.response": {
     safeParse(input: unknown): ValidationResult<GetMessageDeliveryResponse> {
       return __safeParse<GetMessageDeliveryResponse>(__contract, "agent.message.get_delivery.response", input);
@@ -12496,6 +12947,36 @@ export const protocolSchemas = {
     },
     parse(input: unknown): UpdateAgentRequestMessage {
       const result = __safeParse<UpdateAgentRequestMessage>(__contract, "agent.update.request", input);
+      if (!result.success) throw new ValidationError(result.error.issues);
+      return result.data;
+    },
+  },
+  "agent.queue.admit.request": {
+    safeParse(input: unknown): ValidationResult<AdmitAgentQueueRequest> {
+      return __safeParse<AdmitAgentQueueRequest>(__contract, "agent.queue.admit.request", input);
+    },
+    parse(input: unknown): AdmitAgentQueueRequest {
+      const result = __safeParse<AdmitAgentQueueRequest>(__contract, "agent.queue.admit.request", input);
+      if (!result.success) throw new ValidationError(result.error.issues);
+      return result.data;
+    },
+  },
+  "agent.queue.list.request": {
+    safeParse(input: unknown): ValidationResult<ListAgentQueueRequest> {
+      return __safeParse<ListAgentQueueRequest>(__contract, "agent.queue.list.request", input);
+    },
+    parse(input: unknown): ListAgentQueueRequest {
+      const result = __safeParse<ListAgentQueueRequest>(__contract, "agent.queue.list.request", input);
+      if (!result.success) throw new ValidationError(result.error.issues);
+      return result.data;
+    },
+  },
+  "agent.queue.reopen.request": {
+    safeParse(input: unknown): ValidationResult<ReopenAgentQueueRequest> {
+      return __safeParse<ReopenAgentQueueRequest>(__contract, "agent.queue.reopen.request", input);
+    },
+    parse(input: unknown): ReopenAgentQueueRequest {
+      const result = __safeParse<ReopenAgentQueueRequest>(__contract, "agent.queue.reopen.request", input);
       if (!result.success) throw new ValidationError(result.error.issues);
       return result.data;
     },
