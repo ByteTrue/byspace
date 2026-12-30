@@ -654,7 +654,7 @@ func (s *Service) Logs(id string) ([]Run, error) {
 	if err != nil {
 		return nil, err
 	}
-	runs := append([]Run(nil), sched.Runs...)
+	runs := append([]Run{}, sched.Runs...)
 	sort.SliceStable(runs, func(i, j int) bool { return runs[i].StartedAt < runs[j].StartedAt })
 	return runs, nil
 }
