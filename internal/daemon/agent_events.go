@@ -9,10 +9,22 @@ func (r *agentRun) listen() {
 	r.streamed = map[string]bool{}
 	for msg := range r.client.messages {
 		r.a.mu.Lock()
+		if r.disposed {
+			r.a.mu.Unlock()
+			return
+		}
 		stop := r.accept(msg)
 		if stop {
+			if r.sawCommand && r.agent["status"] == "idle" {
+				r.watchBackground()
+				if r.disposed {
+					r.a.mu.Unlock()
+					return
+				}
+			}
 			id := str(r.agent["id"])
 			delete(r.a.sessions.running, id)
+			r.a.agentChanged(id)
 			if r.control != nil && r.control.steer || r.agent["status"] != "idle" {
 				r.finishControl("Turn ended unexpectedly")
 			} else {
@@ -30,7 +42,7 @@ func (r *agentRun) listen() {
 	r.a.mu.Lock()
 	defer r.a.mu.Unlock()
 	r.finishControl("Provider disconnected")
-	if r.a.sessions.ctx.Err() == nil {
+	if !r.disposed && r.a.sessions.ctx.Err() == nil {
 		r.fail("Codex app-server disconnected")
 	}
 }
@@ -80,6 +92,7 @@ func (r *agentRun) accept(m codexMessage) bool {
 		case "commandExecution", "fileChange", "mcpToolCall", "webSearch":
 			detail := result{"type": "plain_text", "text": str(v["type"])}
 			if v["type"] == "commandExecution" {
+				r.sawCommand = true
 				detail = result{"type": "shell", "command": str(v["command"]), "cwd": str(v["cwd"]), "output": str(v["aggregatedOutput"]), "exitCode": v["exitCode"]}
 			}
 			item = result{"type": "tool_call", "callId": v["id"], "name": v["type"], "status": "running", "error": nil, "detail": detail}
@@ -127,6 +140,10 @@ func (r *agentRun) accept(m codexMessage) bool {
 		}
 		s["status"], s["lastSettledTurnId"], s["activeTurn"], s["pendingPermissions"] = "idle", turn["id"], nil, []result{}
 		s["requiresAttention"], s["attentionReason"], s["attentionTimestamp"] = true, "finished", nowISO()
+		if q, e := r.a.queueFor(id); e == nil && !q.Held && len(q.Items) > 0 {
+			ev["nextTurnPending"], s["nextTurnPending"] = true, true
+			s["requiresAttention"], s["attentionReason"] = false, nil
+		}
 		if r.a.commitAgent(s, nil, false) == nil {
 			r.a.agentEvent(id, ev, nil)
 		}

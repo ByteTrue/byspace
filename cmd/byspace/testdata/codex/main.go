@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 type obj = map[string]any
@@ -88,13 +89,25 @@ func main() {
 				return
 			}
 			out["result"] = obj{"thread": obj{"id": "forked", "turns": []obj{}}}
+		case "thread/backgroundTerminals/list":
+			data := []obj{}
+			if behavior == "background" {
+				data = append(data, obj{"processId": "local fixture", "command": "fixture", "itemId": "cmd"})
+			}
+			out["result"] = obj{"data": data, "nextCursor": nil}
+		case "thread/backgroundTerminals/terminate":
+			if req.Params["processId"] != "local fixture" || req.Params["threadId"] != "test-thread" {
+				return
+			}
+			behavior = ""
+			out["result"] = obj{"terminated": true}
 		case "turn/steer":
 			if req.Params["expectedTurnId"] != "turn" {
 				return
 			}
 			out["result"] = obj{"turnId": "turn"}
 		case "turn/interrupt":
-			if behavior == "reject" {
+			if behavior == "interrupt-reject" {
 				out = obj{"id": req.ID, "error": obj{"code": -32000, "message": "busy"}}
 				break
 			}
@@ -109,8 +122,11 @@ func main() {
 				return
 			}
 			behavior, _ = blocks[len(blocks)-1].(obj)["text"].(string)
-			if behavior == "complete" || behavior == "long" {
+			if behavior == "background" || behavior == "complete" || behavior == "long" {
 				enc.Encode(obj{"id": req.ID, "result": obj{"turn": obj{"id": "completed"}}})
+				if behavior == "background" {
+					enc.Encode(obj{"method": "item/started", "params": obj{"item": obj{"type": "commandExecution", "id": "cmd", "command": "fixture"}}})
+				}
 				if behavior == "long" {
 					for i := 0; i < 205; i++ {
 						enc.Encode(obj{"method": "item/agentMessage/delta", "params": obj{"itemId": fmt.Sprint(i), "delta": "Text"}})
@@ -126,11 +142,16 @@ func main() {
 				out["result"] = obj{"turn": obj{"id": "isolated-turn"}}
 				break
 			}
+			if behavior == "delayed" {
+				time.Sleep(time.Second)
+				out["result"] = obj{"turn": obj{"id": "delayed"}}
+				break
+			}
 			if behavior == "uncertain" {
 				out["result"] = obj{"turn": obj{"id": "uncertain"}}
 				break
 			}
-			if behavior == "hold" || behavior == "Resume working." || behavior == "ignore" || behavior == "reject" {
+			if behavior == "hold" || behavior == "Resume working." || behavior == "ignore" || behavior == "interrupt-reject" {
 				out["result"] = obj{"turn": obj{"id": "turn"}}
 				break
 			}

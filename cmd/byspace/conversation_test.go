@@ -1,6 +1,7 @@
 package main_test
 
 import (
+	"crypto/ed25519"
 	"fmt"
 	"github.com/gorilla/websocket"
 	"testing"
@@ -77,7 +78,7 @@ func TestConversationControl(t *testing.T) {
 	}
 }
 func TestConversationInterruptUncertain(t *testing.T) {
-	for _, why := range []string{"ignore", "reject"} {
+	for _, why := range []string{"ignore", "interrupt-reject"} {
 		t.Run(why, func(t *testing.T) {
 			f, a, b, id := conversation(t, why)
 			if r := message(t, b, id, "replace", "hold", "interrupt"); r["accepted"] != false || r["error"] == nil {
@@ -326,5 +327,155 @@ func TestConversationHistoryImport(t *testing.T) {
 	}
 	if r := rpc(t, a, req, "fetch_recent_provider_sessions_response"); len(r["entries"].([]any)) != 0 {
 		t.Fatal(r)
+	}
+}
+func TestConversationBackground(t *testing.T) {
+	_, a, b, id := conversation(t, "background")
+	list := func() []any {
+		return rpc(t, a, record{"type": "agent.background_work.list.request", "agentId": id}, "agent.background_work.list.response")["items"].([]any)
+	}
+	var items []any
+	for i := 0; i < 100; i++ {
+		items = list()
+		if len(items) > 0 {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if len(items) != 1 {
+		t.Fatal(items)
+	}
+	item := items[0].(record)
+	req := record{"type": "agent.background_work.stop.request", "agentId": id, "itemId": item["id"], "stopToken": "expired"}
+	if r := rpc(t, b, req, "agent.background_work.stop.response"); r["error"] == nil {
+		t.Fatal(r)
+	}
+	req["stopToken"] = item["stopToken"]
+	if r := rpc(t, b, req, "agent.background_work.stop.response"); r["error"] != nil {
+		t.Fatal(r)
+	}
+	if len(list()) != 0 {
+		t.Fatal("background still active")
+	}
+}
+func TestConversationWithdrawalDuringDispatch(t *testing.T) {
+	_, a, b, id := conversation(t, "hold")
+	if r := message(t, a, id, "slow", "delayed", "queue"); r["deliveryStatus"] != "queued" {
+		t.Fatal(r)
+	}
+	send(t, a, record{"type": "session", "message": record{"type": "agent.queue.promote.request", "requestId": "start", "agentId": id, "messageId": "slow", "activeTurnBehavior": "interrupt"}})
+	for i := 0; i < 100; i++ {
+		q := queue(t, b, id)["items"].([]any)
+		if len(q) > 0 && q[0].(record)["value"].(record)["state"] == "dispatching" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	r := rpc(t, b, record{"type": "agent.queue.withdraw.request", "agentId": id, "messageId": "slow"}, "agent.queue.withdraw.response")
+	if r["withdrawn"] != false || r["reason"] != "already_dispatching" || r["item"] != nil {
+		t.Fatal(r)
+	}
+	if r := receive(t, a)["message"].(record)["payload"].(record); r["promoted"] != true {
+		t.Fatal(r)
+	}
+}
+func TestConversationTurnBoundaries(t *testing.T) {
+	_, a, b, id := conversation(t, "wait for approval")
+	for i := 0; i < 100; i++ {
+		snapshot := rpc(t, a, record{"type": "fetch_agent_request", "agentId": id}, "fetch_agent_response")["agent"].(record)
+		if len(snapshot["pendingPermissions"].([]any)) > 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	send(t, a, record{"type": "session", "message": record{"type": "agent_permission_response", "agentId": id, "requestId": "permission-cmd", "response": record{"behavior": "deny"}}})
+	if received := receive(t, a)["message"].(record); received["type"] != "agent_permission_resolved" {
+		t.Fatal(received)
+	}
+	rpc(t, b, record{"type": "wait_for_finish_request", "agentId": id, "timeoutMs": 5000}, "wait_for_finish_response")
+	r := rpc(t, b, record{"type": "fetch_agent_timeline_request", "agentId": id, "wholeTurns": true, "limit": 1}, "fetch_agent_timeline_response")
+	entries := r["entries"].([]any)
+	if len(entries) != 2 || entries[0].(record)["turnId"] != "turn" || entries[1].(record)["turnId"] != "turn" {
+		t.Fatal(entries)
+	}
+}
+func TestConversationBulkClose(t *testing.T) {
+	_, a, b, id := conversation(t, "hold")
+	message(t, b, id, "later", "hold", "queue")
+	got := rpc(t, a, record{"type": "close_items_request", "agentIds": []string{id, "missing"}}, "close_items_response")
+	if len(got["agents"].([]any)) != 1 || len(got["failedAgents"].([]any)) != 1 {
+		t.Fatal(got)
+	}
+	if r := rpc(t, b, record{"type": "fetch_agent_request", "agentId": id}, "fetch_agent_response"); r["agent"].(record)["archivedAt"] == nil {
+		t.Fatal(r)
+	}
+	if q := queue(t, b, id); q["meta"].(record)["held"] != true {
+		t.Fatal(q)
+	}
+}
+func TestConversationModernPaging(t *testing.T) {
+	f, a, _, id := conversation(t, "long")
+	if r := rpc(t, a, record{"type": "wait_for_finish_request", "agentId": id, "timeoutMs": 20000}, "wait_for_finish_response"); r["status"] != "idle" {
+		t.Fatal(r)
+	}
+	_, key, _ := ed25519.GenerateKey(nil)
+	b := socket(t, f.ok("status")["listen"].(string), "")
+	h := hello()
+	h["invite"] = f.ok("access", "invite", "--add-device", "owner")["token"]
+	h["capabilities"].(record)["bounded_timeline_pages"] = true
+	h["capabilities"].(record)["timeline_rewind_operations"] = true
+	info(t, sendProof(t, b, h, key, false))
+	req := record{"type": "fetch_agent_timeline_request", "agentId": id, "direction": "after", "cursor": record{"epoch": id, "seq": 0}, "limit": 0}
+	page := rpc(t, b, req, "fetch_agent_timeline_response")
+	if len(page["entries"].([]any)) != 200 || page["hasNewer"] != true {
+		t.Fatal("bounded page lost its continuation")
+	}
+	req["cursor"] = page["endCursor"]
+	last := rpc(t, b, req, "fetch_agent_timeline_response")
+	if len(last["entries"].([]any)) != 6 || last["hasNewer"] != false {
+		t.Fatal("bad final page")
+	}
+	req["cursor"] = record{"epoch": "prior", "seq": 1}
+	reset := rpc(t, b, req, "fetch_agent_timeline_response")
+	if reset["reset"] != true || reset["direction"] != "tail" || reset["hasOlder"] != true {
+		t.Fatal("foreign epoch did not reset")
+	}
+}
+func TestConversationHandoff(t *testing.T) {
+	_, a, b, id := conversation(t, "hold")
+	if r := message(t, a, id, "next", "hold", "queue"); r["deliveryStatus"] != "queued" {
+		t.Fatal(r)
+	}
+	rpc(t, b, record{"type": "agent.timeline.set_subscription.request", "agentIds": []string{id}}, "agent.timeline.set_subscription.response")
+	message(t, a, id, "regular", "complete", "interrupt")
+	for {
+		ev := receive(t, b)["message"].(record)["payload"].(record)["event"].(record)
+		if ev["type"] == "turn_completed" {
+			if ev["nextTurnPending"] != true {
+				t.Fatal(ev)
+			}
+			break
+		}
+	}
+}
+func TestConversationWorkspaceArchive(t *testing.T) {
+	f, a, b, id := conversation(t, "hold")
+	workspace := f.ok("agent", "inspect", id)["agent"].(record)["workspaceId"]
+	message(t, b, id, "later", "hold", "queue")
+	r := rpc(t, a, record{"type": "archive_workspace_request", "workspaceId": workspace, "force": true}, "archive_workspace_response")
+	if r["error"] != nil {
+		t.Fatal(r)
+	}
+	if r := message(t, b, id, "after", "hold", "queue"); r["accepted"] != false {
+		t.Fatal(r)
+	}
+	if r := rpc(t, a, record{"type": "workspace.archive.undo.request", "workspaceId": workspace}, "workspace.archive.undo.response"); r["error"] != nil {
+		t.Fatal(r)
+	}
+	if q := queue(t, b, id); q["meta"].(record)["held"] != true {
+		t.Fatal(q)
+	}
+	if s := f.ok("agent", "inspect", id)["agent"].(record); s["status"] == "running" || s["activeTurn"] != nil {
+		t.Fatal(s)
 	}
 }

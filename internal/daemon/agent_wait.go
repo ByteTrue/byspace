@@ -34,7 +34,7 @@ func (a *access) waitForAgent(p *peer, r agentRead) {
 				status = "permission"
 			case s["status"] == "error":
 				status, reason = "error", str(s["lastError"])
-			case s["status"] != "running":
+			case s["status"] != "running" && a.sessions.running[r.AgentID] == nil:
 				status = "idle"
 			case expired:
 				status = "timeout"

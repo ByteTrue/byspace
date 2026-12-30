@@ -86,7 +86,7 @@ func (a *access) dispatchPrompt(id, owner string, m prompt, done func(string)) {
 		return
 	}
 	s, e := a.loadAgent(id)
-	if e != nil || s["archivedAt"] != nil || a.rewindPending(id) {
+	if e != nil || s["archivedAt"] != nil || !a.activeWorkspace(s) || a.rewindPending(id) {
 		done("Agent unavailable")
 		return
 	}

@@ -147,7 +147,7 @@ func (a *access) persistAgent(s, item result, register bool, retireFrom int, imp
 	var recent sql.NullString
 	if e = tx.QueryRow(`SELECT max(CASE WHEN json_array_length(snapshot,'$.pendingPermissions')>0 THEN 4
  WHEN json_extract(snapshot,'$.attentionReason')='error' THEN 3
- WHEN json_extract(snapshot,'$.status')='running' THEN 2
+ WHEN json_extract(snapshot,'$.status')='running' OR json_extract(snapshot,'$.waitingOn')>0 THEN 2
  WHEN json_extract(snapshot,'$.attentionReason')='finished' THEN 1 ELSE 0 END),max(json_extract(snapshot,'$.lastUserMessageAt')) FROM agents WHERE workspace=?`, s["workspaceId"]).Scan(&bucket, &recent); e != nil {
 		return e
 	}
@@ -212,11 +212,13 @@ func (a *access) agentEvent(id string, event, entry result) {
 }
 
 type agentRead struct {
-	TimeoutMs    int
-	Mode         string
-	legacyRewind bool
-	Search       string
-	Page         struct {
+	TerminalIDs       []string
+	ItemID, StopToken string
+	TimeoutMs         int
+	Mode              string
+	legacyRewind      bool
+	Search            string
+	Page              struct {
 		Limit  int
 		Cursor string
 	}
@@ -257,6 +259,7 @@ func (a *access) timeline(r agentRead) (result, error) {
 	}
 	epoch := a.epoch(id, r.legacyRewind)
 	complete := r.legacy && (r.Limit == 0 || r.WholeTurns)
+	requested := r.Limit
 	if complete {
 		r.Limit = -1
 	} else if r.Limit <= 0 || r.Limit > 200 {
@@ -288,18 +291,44 @@ func (a *access) timeline(r agentRead) (result, error) {
 	if r.Direction == "after" {
 		compare = "seq"
 	}
-	rows, e := a.db.Query("SELECT "+anchor+",seq,entry FROM "+table+" WHERE agent=? AND "+compare+cmp+"? ORDER BY "+compare+" "+order+" LIMIT ?", id, bound, r.Limit)
+	limit := r.Limit
+	if r.WholeTurns && order == "DESC" && !complete {
+		limit = 200
+	}
+	// The provider assigns turn IDs after the user prompt is committed. Join
+	// the immutable prompt to its receipt when serving either history view.
+	query := "SELECT " + anchor + ",seq,entry,coalesce(json_extract(entry,'$.turnId'),t.turn,'') FROM " + table + " v LEFT JOIN prompt_turns t ON t.agent=v.agent AND json_extract(entry,'$.item.type')='user_message' AND t.message=json_extract(entry,'$.item.messageId') WHERE v.agent=? AND " + compare + cmp + "? ORDER BY " + compare + " " + order + " LIMIT ?"
+	rows, e := a.db.Query(query, id, bound, limit)
 	if e != nil {
 		return nil, e
 	}
 	defer rows.Close()
 	entries := []json.RawMessage{}
+	var previousTurn string
 	size, first, last := 0, 0, 0
 	for rows.Next() {
 		var b []byte
 		var start, seq int
-		if e = rows.Scan(&start, &seq, &b); e != nil {
+		var turn string
+		if e = rows.Scan(&start, &seq, &b, &turn); e != nil {
 			return nil, e
+		}
+		if requested > 0 && len(entries) >= requested && order == "DESC" && r.WholeTurns && (turn == "" || turn != previousTurn) {
+			break
+		}
+		previousTurn = turn
+		if turn != "" {
+			var row result
+			if e = json.Unmarshal(b, &row); e != nil {
+				return nil, e
+			}
+			if row["turnId"] == nil {
+				row["turnId"] = turn
+				b, e = json.Marshal(row)
+				if e != nil {
+					return nil, e
+				}
+			}
 		}
 		size += len(b)
 		if !complete && size > 512<<10 && first > 0 {

@@ -118,8 +118,8 @@ func (a *access) agentFrame(p *peer, raw []byte) bool {
 	r.legacyRewind = !p.rewindOps
 	permission := "workspace.read"
 	switch r.Type {
-	case "fetch_recent_provider_sessions_request", "wait_for_finish_request", "fetch_agent_history_request", "agent.timeline.search.request", "agent.timeline.list_prompts.request", "agent.fork_context.request", "agent.queue.sync.request", "fetch_agent_request", "fetch_agents_request", "fetch_agent_timeline_request", "agent.timeline.set_subscription.request":
-	case "import_agent_request", "refresh_agent_request", "agent.rewind.request", "agent.config.apply.request", "set_agent_mode_request", "set_agent_model_request", "set_agent_thinking_request", "agent.provider.switch.request", "update_agent_request", "archive_agent_request", "delete_agent_request", "agent.unarchive.request", "agent.queue.promote.request", "cancel_agent_request", "agent.queue.withdraw.request", "agent_permission_response", "send_agent_message_request":
+	case "agent.background_work.list.request", "fetch_recent_provider_sessions_request", "wait_for_finish_request", "fetch_agent_history_request", "agent.timeline.search.request", "agent.timeline.list_prompts.request", "agent.fork_context.request", "agent.queue.sync.request", "fetch_agent_request", "fetch_agents_request", "fetch_agent_timeline_request", "agent.timeline.set_subscription.request":
+	case "close_items_request", "agent.background_work.stop.request", "import_agent_request", "refresh_agent_request", "agent.rewind.request", "agent.config.apply.request", "set_agent_mode_request", "set_agent_model_request", "set_agent_thinking_request", "agent.provider.switch.request", "update_agent_request", "archive_agent_request", "delete_agent_request", "agent.unarchive.request", "agent.queue.promote.request", "cancel_agent_request", "agent.queue.withdraw.request", "agent_permission_response", "send_agent_message_request":
 		permission = "workspace.write"
 	default:
 		return false
@@ -134,6 +134,12 @@ func (a *access) agentFrame(p *peer, raw []byte) bool {
 	var out result
 	var err error
 	switch r.Type {
+	case "close_items_request":
+		a.closeItems(p, r)
+		return true
+	case "agent.background_work.list.request", "agent.background_work.stop.request":
+		a.backgroundRPC(p, r)
+		return true
 	case "agent.queue.sync.request", "agent.queue.withdraw.request":
 		out, err = a.queueRPC(p, r)
 	case "import_agent_request", "fetch_recent_provider_sessions_request":
@@ -157,7 +163,7 @@ func (a *access) agentFrame(p *peer, raw []byte) bool {
 			err = nil
 		}
 	case "agent.config.apply.request", "set_agent_mode_request", "set_agent_model_request", "set_agent_thinking_request", "agent.provider.switch.request", "update_agent_request", "archive_agent_request", "delete_agent_request", "agent.unarchive.request":
-		a.agentAction(p, r, raw)
+		a.agentAction(p, r, raw, nil)
 		return true
 	case "fetch_agent_history_request", "fetch_agents_request":
 		out, err = a.agentList(r)
@@ -278,7 +284,7 @@ func (a *access) sendAgent(p *peer, r agentRead, raw []byte) {
 		reply("Rewind outcome unknown")
 		return
 	}
-	if s["archivedAt"] != nil {
+	if s["archivedAt"] != nil || !a.activeWorkspace(s) {
 		reply("Agent archived")
 		return
 	}

@@ -37,7 +37,7 @@ func applySettings(s, v result) error {
 	}
 	return nil
 }
-func (a *access) agentAction(p *peer, r agentRead, raw []byte) {
+func (a *access) agentAction(p *peer, r agentRead, raw []byte, batch func(result, string)) {
 	id := r.AgentID
 	var v result
 	json.Unmarshal(raw, &v)
@@ -45,6 +45,10 @@ func (a *access) agentAction(p *peer, r agentRead, raw []byte) {
 	switchProvider := r.Type == "agent.provider.switch.request"
 	reply := func(s result, reason string) {
 		if !a.peers[p] || !a.caller(p).can("workspace.write") {
+			return
+		}
+		if batch != nil {
+			batch(s, reason)
 			return
 		}
 		kind := strings.TrimSuffix(r.Type, "request") + "response"
@@ -121,7 +125,7 @@ func (a *access) agentAction(p *peer, r agentRead, raw []byte) {
 				return
 			}
 			if a.peers[p] && a.caller(p).can("workspace.write") {
-				a.agentAction(p, r, raw)
+				a.agentAction(p, r, raw, batch)
 			}
 		})
 		return
@@ -203,4 +207,39 @@ func (a *access) deleteAgent(id string) error {
 		}
 	}
 	return nil
+}
+
+// Expo reconciles closed tabs in one batch. Each agent may settle at a
+// different time; a refused interrupt leaves that particular tab retryable.
+func (a *access) closeItems(p *peer, r agentRead) {
+	closed, failed, terminals := []result{}, []result{}, []result{}
+	pending := len(r.AgentIDs)
+	for _, id := range r.TerminalIDs {
+		h := a.terminals[id]
+		ok := h != nil && h.Kill() == nil
+		if ok {
+			delete(a.terminals, id)
+		}
+		terminals = append(terminals, result{"terminalId": id, "success": ok})
+	}
+	if len(terminals) > 0 {
+		a.terminalsChanged()
+	}
+	finish := func() {
+		if pending == 0 && a.peers[p] && a.caller(p).can("workspace.write") {
+			p.emit("close_items_response", result{"requestId": r.RequestID, "agents": closed, "failedAgents": failed, "terminals": terminals})
+		}
+	}
+	finish()
+	for _, id := range r.AgentIDs {
+		a.agentAction(p, agentRead{Type: "archive_agent_request", AgentID: id}, nil, func(s result, reason string) {
+			if reason == "" {
+				closed = append(closed, result{"agentId": id, "archivedAt": s["archivedAt"]})
+			} else {
+				failed = append(failed, result{"agentId": id, "error": reason})
+			}
+			pending--
+			finish()
+		})
+	}
 }

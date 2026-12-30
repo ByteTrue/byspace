@@ -18,6 +18,11 @@ type agentSessions struct {
 	group     sync.WaitGroup
 }
 type agentRun struct {
+	disposed        bool
+	cancel          context.CancelFunc
+	sawCommand      bool
+	background      []result
+	stopBackground  chan backgroundStop
 	attachments     []result
 	control         *turnControl
 	creationReplies []func(creation)
@@ -58,10 +63,13 @@ func (a *access) runAgent(run *agentRun, register bool, ready func(error)) {
 		ready(e)
 		return
 	}
+	ctx, cancel := context.WithCancel(a.sessions.ctx)
+	run.cancel = cancel
 	a.sessions.running[id] = run
 	a.sessions.group.Add(1)
 	go func() {
 		defer a.sessions.group.Done()
+		defer cancel()
 		defer func() {
 			a.mu.Lock()
 			if a.sessions.running[id] == run {
@@ -80,7 +88,7 @@ func (a *access) runAgent(run *agentRun, register bool, ready func(error)) {
 					reason = err.Error()
 				}
 			}
-			if err != nil || run.text == "" {
+			if (err != nil || run.text == "") && a.sessions.running[id] == run {
 				delete(a.sessions.running, id)
 			}
 			ready(err)
@@ -89,15 +97,20 @@ func (a *access) runAgent(run *agentRun, register bool, ready func(error)) {
 			}
 			run.replies = nil
 		}
-		proc, err := startCodex(a.sessions.ctx, dir, str(run.agent["cwd"]), false)
+		proc, err := startCodex(ctx, dir, str(run.agent["cwd"]), false)
 		var thread string
 		if err == nil {
 			defer proc.close()
-			run.client = proc
 			thread, err = proc.thread(run.agent)
 		}
 		a.mu.Lock()
+		run.client = proc
 		s := run.agent
+		if run.disposed {
+			done(errors.New("Workspace archived"))
+			a.mu.Unlock()
+			return
+		}
 		if err == nil && !register && s["persistence"] == nil {
 			s["persistence"] = result{"provider": provider, "sessionId": thread}
 			err = a.commitAgent(s, nil, false)
@@ -135,6 +148,11 @@ func (a *access) runAgent(run *agentRun, register bool, ready func(error)) {
 		}
 		out, e := proc.request("turn/start", input, nil)
 		a.mu.Lock()
+		if run.disposed {
+			done(errors.New("Workspace archived"))
+			a.mu.Unlock()
+			return
+		}
 		if e != nil {
 			run.fail(e.Error())
 		} else {
@@ -159,6 +177,7 @@ func (r *agentRun) prompt() error {
 		r.messageID = newAgentID()
 	}
 	s := r.agent
+	delete(s, "nextTurnPending")
 	s["pendingPermissions"] = []result{}
 	s["status"], s["lastUserMessageAt"], s["requiresAttention"], s["attentionReason"] = "running", nowISO(), false, nil
 	delete(s, "lastError")
@@ -168,6 +187,9 @@ func (r *agentRun) userMessage() result {
 	return result{"type": "user_message", "text": r.text, "messageId": r.messageID, "clientMessageId": r.messageID, "author": result{"accountId": r.owner.ID, "label": r.owner.Label, "avatarRevision": r.owner.AvatarRevision}}
 }
 func (r *agentRun) fail(msg string) {
+	if r.disposed {
+		return
+	}
 	s := r.agent
 	s["status"], s["lastError"], s["requiresAttention"], s["attentionReason"], s["attentionTimestamp"] = "error", msg, true, "error", nowISO()
 	s["activeTurn"], s["pendingPermissions"] = nil, []result{}
