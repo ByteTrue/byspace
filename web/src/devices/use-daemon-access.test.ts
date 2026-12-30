@@ -75,3 +75,28 @@ describe("resolveAccessState", () => {
     ).toBe("ready");
   });
 });
+
+it("rejects an account change immediately, even before the new directory arrives", () => {
+  const handshake = { accountId: "a", permissions: [] };
+  const response = { ...sources({ statusData: status("b") }), handshake };
+  expect(resolveAccessState(response).status).toBe("error");
+  expect(resolveAccessState({ ...response, directory: directory(1) }).status).toBe("error");
+});
+
+it("withdraws management when a newer directory removes the grant or viewer", () => {
+  const manager = status("a");
+  manager.currentAccount.permissions.push("access.manage");
+  const response = {
+    ...sources({ statusData: manager }),
+    handshake: { accountId: "a", permissions: ["access.manage"] as const },
+  };
+  const listed = (accounts: StatusData["currentAccount"][]) =>
+    directory(1, { snapshot: { accounts, invitations: [] } });
+  expect(
+    resolveAccessState({ ...response, directory: listed([manager.currentAccount]) }).status,
+  ).toBe("ready");
+  expect(
+    resolveAccessState({ ...response, directory: listed([status("a").currentAccount]) }).status,
+  ).toBe("error");
+  expect(resolveAccessState({ ...response, directory: listed([]) }).status).toBe("error");
+});

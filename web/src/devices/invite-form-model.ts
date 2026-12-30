@@ -1,4 +1,4 @@
-import type { AccessAccountsPayload, DaemonConnection } from "@/daemon/daemon-connection";
+import type { AccessAccountEntry, DaemonConnection } from "@/daemon/daemon-connection";
 import type {
   AccessInvitationSummary,
   AccessInvitationCreateRequest,
@@ -79,7 +79,10 @@ export interface InviteFormDeps {
   now?(): number;
 }
 
-export type InviteSubmitError = { kind: "failed"; message: string } | { kind: "noLink" };
+export type InviteSubmitError =
+  | { kind: "failed"; message: string }
+  | { kind: "noLink" }
+  | { kind: "interrupted" };
 
 interface InviteFormFields {
   loading: boolean;
@@ -99,7 +102,10 @@ interface InviteFormFields {
   canSubmit: boolean;
 }
 
-type InviteDirectory = Pick<AccessAccountsPayload, "accounts" | "invitations">;
+interface InviteDirectory {
+  accounts: readonly AccessAccountEntry[];
+  invitations?: readonly AccessInvitationSummary[];
+}
 interface InvitationChange {
   invite: AccessInvitationSummary;
   before: InviteDirectory;
@@ -706,6 +712,11 @@ export function openInviteForm(seed: InviteFormSeed, deps: InviteFormDeps): Invi
         return;
       }
       const phase = inputs.phase;
+      if (!directory && phase.step === "creating") {
+        // The host may have committed it. Ignore a late reply and require a deliberate retry.
+        publish({ phase: { step: "form" }, endpoints: null, submitError: { kind: "interrupted" } });
+        return;
+      }
       if (phase.step === "creating") phase.early.push(directory);
       if (phase.step === "share") publish({ phase: reconcile(phase, directory) });
     },

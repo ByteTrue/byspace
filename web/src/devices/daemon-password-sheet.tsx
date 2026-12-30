@@ -1,3 +1,4 @@
+import { DevicesSheetBack } from "./devices-sheet-back";
 import {
   useCallback,
   useMemo,
@@ -525,6 +526,7 @@ function DaemonPasswordSheetOpen({
       desktopMaxWidth={440}
       testID="daemon-password-sheet"
     >
+      <DevicesSheetBack onClose={handleClose} />
       <DaemonPasswordFormContent
         serverId={serverId}
         operation={operation}

@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type {
   AccessAccountEntry,
   AccessPolicyResult,
   AccessStatusPayload,
   DaemonConnection,
 } from "@/daemon/daemon-connection";
+import type { DaemonPermission } from "@/protocol/daemon-permissions";
 import type { AccessInvitationSummary } from "@/protocol/messages";
 import { getErrorMessage } from "@/protocol/error-utils";
 import { getAppDeviceKeyStore } from "./device-key-store";
@@ -49,9 +50,40 @@ interface Directory {
 
 export interface AccessSources {
   epoch?: number;
+  handshake?: { accountId: string; permissions: readonly DaemonPermission[] };
   statusData: AccessStatusPayload | undefined;
   statusError: unknown;
   directory: Directory | null;
+}
+
+function matchesHandshake(sources: AccessSources, directory: Directory | null) {
+  const { statusData } = sources;
+  if (
+    sources.handshake &&
+    statusData &&
+    sources.handshake.accountId !== statusData.currentAccount.id
+  ) {
+    return false;
+  }
+  const handshake = sources.handshake;
+  if (handshake && directory?.snapshot) {
+    const viewer = directory.snapshot.accounts.find(
+      (account) => account.id === handshake.accountId,
+    );
+    const manager = handshake.permissions.includes("access.manage");
+    if (
+      !viewer ||
+      (manager && !directory.snapshot.invitations) ||
+      handshake.permissions.some(
+        (permission) =>
+          (statusData && !statusData.currentAccount.permissions.includes(permission)) ||
+          (manager && !viewer.permissions?.includes(permission)),
+      )
+    ) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /** Joins the host's two answers. Each keeps its own error so one never hides the other. */
@@ -69,6 +101,7 @@ export function resolveAccessState(sources: AccessSources): AccessLoadState {
       ? getErrorMessage(statusError)
       : (directory?.error ?? null);
   if (error) return { status: "error", message: error };
+  if (!matchesHandshake(sources, directory)) return { status: "error", message: "" };
   if (!statusData || !directory?.snapshot) return { status: "loading" };
   return {
     status: "ready",
@@ -124,12 +157,42 @@ function withoutCredential(
 export function useDaemonAccess(
   connection: DaemonConnection | null,
   enabled: boolean,
+  epoch: number,
+  handshake?: AccessSources["handshake"],
 ): DaemonAccess {
-  const [state, setState] = useState<AccessLoadState>({ status: "loading" });
   const [deviceKey, setDeviceKey] = useState<DeviceKeyState>({ status: "loading" });
   const [reloadTick, setReloadTick] = useState(0);
-  const stateRef = useRef(state);
-  stateRef.current = state;
+  // A new transport can be online before the old observation's cleanup runs.
+  // Never expose its directory, or let a delayed confirmation use the new transport.
+  const observation = useMemo(
+    () => ({ connection, enabled, epoch, handshake, reloadTick }),
+    [connection, enabled, epoch, handshake, reloadTick],
+  );
+  const activeObservation = useRef<typeof observation | null>(null);
+  const authorized = useRef(false);
+  const [answer, setAnswer] = useState<{
+    observation: typeof observation;
+    state: AccessLoadState;
+  } | null>(null);
+  const state: AccessLoadState =
+    answer?.observation === observation ? answer.state : { status: "loading" };
+  useLayoutEffect(() => {
+    activeObservation.current = observation;
+    authorized.current = state.status === "ready";
+    return () => {
+      activeObservation.current = null;
+    };
+  }, [observation, state.status]);
+  const setState = useCallback(
+    (next: AccessLoadState | ((previous: AccessLoadState) => AccessLoadState)) => {
+      if (activeObservation.current !== observation) return;
+      setAnswer((previous) => ({
+        observation,
+        state: typeof next === "function" ? next(previous?.state ?? { status: "loading" }) : next,
+      }));
+    },
+    [observation],
+  );
 
   useEffect(() => {
     let active = true;
@@ -157,7 +220,7 @@ export function useDaemonAccess(
     let directory: Directory | null = null;
     const publish = () => {
       if (!active) return;
-      setState(resolveAccessState({ statusData, statusError, directory }));
+      setState(resolveAccessState({ handshake, epoch, statusData, statusError, directory }));
     };
     const loadStatus = async () => {
       try {
@@ -172,17 +235,20 @@ export function useDaemonAccess(
         publish();
       }
     };
+    const early = new Map<string, Directory>();
     const loadDirectory = async () => {
       try {
         const next = await connection.listAccessAccounts({ observe: true });
         if (!active || !next) return;
         subscriptionId = next.subscriptionId ?? null;
         const snapshot = directoryOfList(next);
-        directory = {
+        directory = (subscriptionId && early.get(subscriptionId)) || {
+          epoch,
           snapshot: snapshot ?? { accounts: [] },
           receivedAtMs: Date.now(),
           error: null,
         };
+        early.clear();
         publish();
       } catch (error: unknown) {
         if (!active) return;
@@ -203,11 +269,17 @@ export function useDaemonAccess(
             }
             const snapshot = directoryOfChanged(message.payload);
             if (!snapshot) return;
-            directory = {
+            const changed = {
+              epoch,
               snapshot,
               receivedAtMs: Date.now(),
               error: null,
             };
+            if (!subscriptionId) {
+              early.set(message.payload.subscriptionId, changed);
+              return;
+            }
+            directory = changed;
             publish();
           })
         : () => undefined;
@@ -223,12 +295,13 @@ export function useDaemonAccess(
         }
       }
     };
-  }, [connection, enabled, reloadTick]);
+  }, [connection, enabled, epoch, handshake, setState]);
 
   const requireConnection = useCallback(() => {
-    if (!connection) throw new Error("Host is disconnected");
+    if (!connection || !authorized.current || activeObservation.current !== observation)
+      throw new Error("Host is disconnected");
     return connection;
-  }, [connection]);
+  }, [connection, observation]);
 
   const reload = useCallback(() => {
     setReloadTick((tick) => tick + 1);
@@ -242,7 +315,7 @@ export function useDaemonAccess(
       );
       return result;
     },
-    [requireConnection],
+    [requireConnection, setState],
   );
 
   const revokeCredential = useCallback<DaemonAccess["revokeCredential"]>(
@@ -258,7 +331,7 @@ export function useDaemonAccess(
           : previous,
       );
     },
-    [requireConnection],
+    [requireConnection, setState],
   );
 
   const revokeAccount = useCallback<DaemonAccess["revokeAccount"]>(
@@ -280,7 +353,7 @@ export function useDaemonAccess(
         };
       });
     },
-    [requireConnection],
+    [requireConnection, setState],
   );
 
   const revokeInvitation = useCallback<DaemonAccess["revokeInvitation"]>(
@@ -295,11 +368,11 @@ export function useDaemonAccess(
         };
       });
     },
-    [requireConnection],
+    [requireConnection, setState],
   );
 
   return {
-    state: stateRef.current,
+    state,
     deviceKey,
     setPolicy,
     revokeCredential,

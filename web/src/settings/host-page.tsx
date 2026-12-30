@@ -1,8 +1,8 @@
 // Port of archive/expo-app:packages/app/src/screens/settings/host-page.tsx: a host's Host, Connections and Agents pages; DOM view.
 // Converted from the Expo file by archive/expo-app:web/scripts/port/host-page.py; edit it directly.
-import { ArrowRightLeft, ChevronRight, Globe, Monitor, RotateCw } from "lucide-react";
+import { ArrowRightLeft, Globe, Monitor, RotateCw } from "lucide-react";
 import type { TFunction } from "i18next";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { AgentProfilesPage } from "@/agent-profiles/settings/agent-profiles-section";
 import { AgentSkillsSection } from "@/agent-skills";
@@ -24,9 +24,9 @@ import { Button } from "@/ui/button";
 import { Badge } from "@/ui/badge";
 import { Switch } from "@/ui/switch";
 import { DefaultShellSection } from "@/settings/default-shell-section";
-import { PairDeviceModal } from "@/settings/pair-device-modal";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { NetworkSection } from "@/settings/network-section";
+import { DevicesAccessControlSection } from "@/devices/access-control-section";
 import { DevicesAccessSection } from "@/devices/devices-access-section";
 import { PairDeviceHeaderAction } from "@/devices/pair-device-header-action";
 import { canManageAccess, canManageDaemon } from "@/devices/access-model";
@@ -280,51 +280,89 @@ export function HostDevicesPage({ serverId }: { serverId: string }) {
   return (
     <div className="flex flex-col">
       <HostConnectionError serverId={serverId} />
-      <HostDevicesBody serverId={serverId} />
+      <HostDevicesBody key={serverId} serverId={serverId} />
     </div>
   );
 }
 
-function HostDevicesBody({ serverId }: { serverId: string }) {
-  const serverInfo = useSessionStore((state) => state.sessions[serverId]?.serverInfo ?? null);
-  const accountsSupported = serverInfo?.features?.daemonAccounts === true;
+function useDevicesHandshake(serverId: string, runtime: ReturnType<typeof useHostRuntimeSnapshot>) {
+  const connection = runtime?.daemonConnection;
+  const info = useSyncExternalStore(
+    useCallback(
+      (notify: () => void) => connection?.host.on("status", notify) ?? (() => {}),
+      [connection],
+    ),
+    () => connection?.mcp.getLastServerInfoMessage() ?? null,
+  );
+  const online = runtime?.connectionStatus === "online";
+  return online && info?.serverId === serverId ? info : null;
+}
 
-  if (accountsSupported) {
-    const canManage = canManageAccess(serverInfo?.permissions);
-    const canManageHost = canManageDaemon(serverInfo?.permissions);
-    if (!canManage) {
-      return (
-        <>
-          <DevicesAccessSection serverId={serverId} />
-          {canManageHost ? <TailscaleSection serverId={serverId} /> : null}
-        </>
-      );
-    }
+function HostDevicesBody({ serverId }: { serverId: string }) {
+  const { t } = useTranslation();
+  const runtime = useHostRuntimeSnapshot(serverId);
+  const live = useDevicesHandshake(serverId, runtime);
+  // The session summary omits the account. Keep only the screen identity during a gap.
+  const [previous, setPrevious] = useState<string | null>(null);
+  const identity =
+    live?.features?.daemonAccounts && live.currentAccount && live.permissions
+      ? JSON.stringify([live.currentAccount.id, [...live.permissions].sort()])
+      : null;
+  const key = runtime?.helloRejection || live ? identity : previous;
+  if (key !== previous) setPrevious(key);
+
+  if (runtime?.helloRejection) return null;
+  if (key) {
+    return <AccountDevices key={key} live={live} serverId={serverId} />;
+  }
+  if (!live || live.features?.daemonAccounts) {
     return (
-      <>
-        <PairDeviceHeaderAction serverId={serverId} />
-        <DevicesAccessSection serverId={serverId} />
-        <ConnectedHostsSection serverId={serverId} />
-        <TailscaleSection serverId={serverId} />
-        <PairDeviceRow serverId={serverId} />
-        <DaemonConfigGate serverId={serverId}>
-          <NetworkSection serverId={serverId} />
-        </DaemonConfigGate>
-      </>
+      <div
+        role="status"
+        className="p-4 text-sm text-muted-foreground"
+        data-testid="devices-access-loading"
+      >
+        {runtime?.connectionStatus === "offline"
+          ? t("workspace.terminal.hostDisconnected")
+          : t("devices.access.loading")}
+      </div>
     );
   }
-
   return (
     <>
-      <PairDeviceHeaderAction serverId={serverId} />
       <DevicesAccessSection serverId={serverId} />
+      <PairDeviceHeaderAction serverId={serverId} />
       <ConnectedClientsSection serverId={serverId} />
-      <ConnectedHostsSection serverId={serverId} />
       <TailscaleSection serverId={serverId} />
       <DaemonConfigGate serverId={serverId}>
         <NetworkSection serverId={serverId} />
       </DaemonConfigGate>
+      <ConnectedHostsSection serverId={serverId} />
     </>
+  );
+}
+
+function AccountDevices({
+  serverId,
+  live,
+}: {
+  serverId: string;
+  live: ReturnType<typeof useDevicesHandshake>;
+}) {
+  const manage = live && canManageAccess(live.permissions);
+  const manageHost = live && canManageDaemon(live.permissions);
+  return (
+    <DevicesAccessControlSection serverId={serverId} serverInfo={live} isOnline={Boolean(live)}>
+      {manage || manageHost ? <TailscaleSection serverId={serverId} /> : null}
+      {manage ? (
+        <>
+          <DaemonConfigGate serverId={serverId}>
+            <NetworkSection serverId={serverId} />
+          </DaemonConfigGate>
+          <ConnectedHostsSection serverId={serverId} />
+        </>
+      ) : null}
+    </DevicesAccessControlSection>
   );
 }
 
@@ -834,35 +872,5 @@ function AppendSystemPromptCard({ serverId }: { serverId: string }) {
         </AdaptiveModalSheet>
       ) : null}
     </>
-  );
-}
-
-function PairDeviceRow({ serverId }: { serverId: string }) {
-  const { t } = useTranslation();
-  const theme = useThemeObject();
-  const [isModalOpen, setIsModalOpen] = useState(false);
-
-  const handleOpen = useCallback(() => setIsModalOpen(true), []);
-  const handleClose = useCallback(() => setIsModalOpen(false), []);
-
-  return (
-    <ItemGroup>
-      <Item asChild variant="outline" className="w-full text-left">
-        <button type="button" onClick={handleOpen} data-testid="host-page-pair-device-row">
-          <ItemContent>
-            <ItemTitle>{t("settings.host.pairDevices.rowTitle")}</ItemTitle>
-            <ItemDescription>{t("settings.host.pairDevices.rowHint")}</ItemDescription>
-          </ItemContent>
-          <ChevronRight size={theme.iconSize.sm} color={theme.colors.foregroundMuted} />
-        </button>
-      </Item>
-
-      <PairDeviceModal
-        serverId={serverId}
-        visible={isModalOpen}
-        onClose={handleClose}
-        testID="host-page-pair-device-card"
-      />
-    </ItemGroup>
   );
 }

@@ -553,3 +553,23 @@ test("retires a listed device invitation when its target account disappears", as
   model.applyDirectory({ accounts: [owner], invitations: [invitation] });
   expect(model.getState()).toMatchObject({ outcome: "inactive", link: "" });
 });
+
+test("losing the directory abandons an unanswered create and never replays it", async () => {
+  const createInvitation = vi.fn().mockResolvedValue(created());
+  const model = openInviteForm(seed(), { createInvitation });
+  model.setAudience("other");
+  model.setName("Tablet");
+  const first = model.submit();
+  model.applyDirectory(null);
+  await first;
+  expect(model.getState()).toMatchObject({
+    step: "form",
+    name: "Tablet",
+    canSubmit: false,
+    submitError: { kind: "interrupted" },
+  });
+  model.applyDirectory(pending);
+  model.applyEndpoints(endpoints());
+  expect(model.getState()).toMatchObject({ step: "form", canSubmit: true, name: "Tablet" });
+  expect(createInvitation).toHaveBeenCalledTimes(1);
+});
