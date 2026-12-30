@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"maps"
 	"slices"
 	"strings"
 )
@@ -61,22 +62,8 @@ func (r *agentRun) writeNative(frame result) bool {
 }
 func (r *agentRun) nativeAnswer(p, response result) result {
 	allow := response["behavior"] == "allow"
-	answers := result{}
-	if allow {
-		raw := object(object(response["updatedInput"])["answers"])
-		for _, q := range array(p["questions"]) {
-			v := object(q)
-			label := str(v["question"])
-			answer := str(raw[str(v["header"])])
-			if answer == "" {
-				answer = str(raw[label])
-			}
-			if strings.TrimSpace(answer) == "" || label == "" {
-				return nil
-			}
-			answers[label] = answer
-		}
-	}
+	raw := object(object(response["updatedInput"])["answers"])
+	questions := array(p["questions"])
 	switch r.client.protocol {
 	case "opencode":
 		id := str(p["request"])
@@ -84,9 +71,30 @@ func (r *agentRun) nativeAnswer(p, response result) result {
 			if !allow {
 				return result{"path": "/question/" + id + "/reject", "body": result{}}
 			}
-			var values [][]string
-			for _, v := range array(p["questions"]) {
-				values = append(values, []string{str(answers[str(object(v)["question"])])})
+			// OpenCode expects one array per question, including skipped questions.
+			values := make([][]string, 0, len(questions))
+			answered := false
+			for _, v := range questions {
+				header := str(object(v)["header"])
+				key := strings.TrimSpace(header)
+				if key == "" || strings.TrimSpace(str(object(v)["question"])) == "" {
+					return nil
+				}
+				answer := str(raw[key])
+				if answer == "" {
+					answer = str(raw[header])
+				}
+				parts := []string{}
+				for entry := range strings.SplitSeq(answer, ",") {
+					if value := strings.TrimSpace(entry); value != "" {
+						parts = append(parts, value)
+						answered = true
+					}
+				}
+				values = append(values, parts)
+			}
+			if !answered {
+				return nil
 			}
 			return result{"path": "/question/" + id + "/reply", "body": result{"answers": values}}
 		}
@@ -99,10 +107,35 @@ func (r *agentRun) nativeAnswer(p, response result) result {
 		choice := result{"behavior": "deny", "message": "Denied by user"}
 		if allow {
 			input := object(p["input"])
-			if len(answers) > 0 {
-				input = combineProvider(input, result{"answers": answers})
+			if p["name"] == "AskUserQuestion" {
+				answers := result{}
+				for _, item := range questions {
+					q := object(item)
+					text, header := str(q["question"]), str(q["header"])
+					answer := str(raw[text])
+					if strings.TrimSpace(answer) == "" && strings.TrimSpace(header) != "" {
+						answer = str(raw[header])
+					}
+					if strings.TrimSpace(text) != "" && strings.TrimSpace(answer) != "" {
+						answers[text] = answer
+					}
+				}
+				if len(answers) == 0 {
+					return nil
+				}
+				input = maps.Clone(input)
+				input["answers"] = answers
 			}
 			choice = result{"behavior": "allow", "updatedInput": input}
+		} else if p["name"] == "AskUserQuestion" {
+			message, ok := response["message"].(string)
+			if !ok {
+				message = "Permission request denied"
+			}
+			choice["message"] = message
+			if interrupt, ok := response["interrupt"].(bool); ok {
+				choice["interrupt"] = interrupt
+			}
 		}
 		return result{"type": "control_response", "response": result{"subtype": "success", "request_id": p["request"], "response": choice}}
 	case "pi", "omp":
@@ -116,8 +149,14 @@ func (r *agentRun) nativeAnswer(p, response result) result {
 				return frame
 			}
 			q := object(array(p["questions"])[0])
-			answer := answers[str(q["question"])]
-			if !slices.Contains(array(object(p["input"])["options"]), answer) {
+			answer := str(raw[str(q["header"])])
+			if answer == "" {
+				answer = str(raw[str(q["question"])])
+			}
+			if strings.TrimSpace(answer) == "" {
+				return nil
+			}
+			if !slices.Contains(array(object(p["input"])["options"]), any(answer)) {
 				return nil
 			}
 			frame["value"] = answer

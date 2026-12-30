@@ -57,6 +57,12 @@ func serveOpenCode() {
 					switch text {
 					case "exit":
 						os.Exit(1)
+					case "free text":
+						send("question.asked", obj{"id": "que_1", "questions": []obj{{"header": " Note ", "question": "Any notes?"}}})
+						continue
+					case "questions":
+						send("question.asked", obj{"id": "que_1", "questions": questions("multiple")})
+						continue
 					case "permission":
 						send("permission.asked", obj{"id": "per_1", "permission": "edit", "patterns": []string{"note.txt"}, "metadata": obj{}})
 						continue
@@ -87,6 +93,15 @@ func serveOpenCode() {
 			w.WriteHeader(204)
 		case "POST /session/ses_local/abort":
 			events <- "abort"
+			fmt.Fprint(w, "true")
+		case "POST /question/que_1/reply":
+			var body obj
+			json.NewDecoder(r.Body).Decode(&body)
+			raw, _ := json.Marshal(body["answers"])
+			events <- string(raw)
+			fmt.Fprint(w, "true")
+		case "POST /question/que_1/reject":
+			events <- "Denied"
 			fmt.Fprint(w, "true")
 		case "POST /permission/per_1/reply":
 			var body obj

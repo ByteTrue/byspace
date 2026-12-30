@@ -33,6 +33,22 @@ func serveClaude() {
 			enc.Encode(obj{"type": "control_response", "response": obj{"subtype": "success", "request_id": m["request_id"], "response": obj{"commands": []obj{{"name": "example", "description": "Example"}}, "models": []obj{{"value": "fast", "displayName": "Fast"}}}}})
 		case "control_response":
 			response := m["response"].(obj)
+			if response["request_id"] == "ask" {
+				choice := response["response"].(obj)
+				if choice["behavior"] == "deny" {
+					finish(choice["message"].(string))
+					continue
+				}
+				input := choice["updatedInput"].(obj)
+				for _, question := range input["questions"].([]any) {
+					if _, ok := question.(obj)["allowOther"]; ok {
+						return
+					}
+				}
+				raw, _ := json.Marshal(input["answers"])
+				finish(string(raw))
+				continue
+			}
 			if response["request_id"] != "request" || response["response"].(obj)["behavior"] != "deny" {
 				return
 			}
@@ -50,6 +66,9 @@ func serveClaude() {
 				continue
 			case "exit":
 				return
+			case "questions":
+				enc.Encode(obj{"type": "control_request", "request_id": "ask", "request": obj{"subtype": "can_use_tool", "tool_name": "AskUserQuestion", "input": obj{"questions": questions("multiSelect")}, "tool_use_id": "test"}})
+				continue
 			case "permission":
 				enc.Encode(obj{"type": "control_request", "request_id": "request", "request": obj{"subtype": "can_use_tool", "tool_name": "Write", "input": obj{"file_path": "note.txt"}, "tool_use_id": "test"}})
 				continue

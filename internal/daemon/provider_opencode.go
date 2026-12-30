@@ -224,7 +224,20 @@ func (r *agentRun) acceptOpenCode(m codexMessage) bool {
 			return true
 		}
 		if m.Method == "question.asked" {
-			return r.nativePermission(str(p["id"]), "Question", result{}, array(p["questions"]), "question")
+			var questions []any
+			for _, item := range array(p["questions"]) {
+				q := object(item)
+				options := array(q["options"])
+				if options == nil {
+					options = []any{}
+				}
+				form := result{"header": q["header"], "question": q["question"], "options": options, "allowOther": true}
+				if q["multiple"] == true {
+					form["multiSelect"] = true
+				}
+				questions = append(questions, form)
+			}
+			return r.nativePermission(str(p["id"]), "Question", result{}, questions, "question")
 		}
 		return r.nativePermission(str(p["id"]), str(p["permission"]), result{"patterns": p["patterns"], "metadata": p["metadata"]}, nil, "permission")
 	case "session.error":
