@@ -182,7 +182,6 @@ func (a *access) changed() {
 		}
 	}
 	a.revokeSchedules()
-	a.narrowAgentTools()
 	for p := range a.peers {
 		ok := p.private || p.credential == "" && a.password != ""
 		for _, c := range a.data.Credentials {
@@ -221,6 +220,7 @@ func (a *access) changed() {
 			}
 		}
 	}
+	a.narrowAgentTools()
 	a.clientsChanged()
 }
 

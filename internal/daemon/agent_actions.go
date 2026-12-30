@@ -164,6 +164,7 @@ func (a *access) agentAction(p *peer, r agentRead, raw []byte, batch func(result
 			return
 		}
 		if different {
+			a.settleWatches()
 			reply(s, "")
 			return
 		}

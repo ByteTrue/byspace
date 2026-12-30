@@ -209,6 +209,7 @@ func (a *access) archiveChildren(parent result) error {
 				run.agent["labels"] = labels
 			}
 		} else {
+			a.releaseIdle(id)
 			if e = a.hold(id, true); e != nil {
 				return e
 			}

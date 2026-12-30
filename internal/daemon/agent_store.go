@@ -75,6 +75,17 @@ func (a *access) persistAgent(s, item result, register bool, retireFrom int, imp
 	if e = tx.QueryRow("SELECT coalesce(max(seq),0)+1 FROM agent_directory").Scan(&seq); e != nil {
 		return e
 	}
+	// Outgoing grants belong to this provider session. Revoke them atomically
+	// with archive or switch, leaving inbound observers to receive completion.
+	if s["archivedAt"] != nil || item["type"] == "provider_switch" {
+		if _, e = tx.Exec("DELETE FROM agent_watches WHERE subscriber=?", s["id"]); e != nil {
+			return e
+		}
+		if _, e = tx.Exec("DELETE FROM host_watches WHERE parent=?", s["id"]); e != nil {
+			return e
+		}
+		s["waitingOn"], s["localWaitingOn"] = 0, 0
+	}
 	raw, e := json.Marshal(s)
 	if e != nil {
 		return e

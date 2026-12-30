@@ -18,10 +18,22 @@ func (a *access) providerSettings() result {
 				row[k] = value
 			}
 		}
-		if cfg["byspaceTools"] != nil {
-			row["paseoTools"] = cfg["byspaceTools"]
-		}
 		out[id] = row
+	}
+	// Tool policy is hot-reloadable. Other CLI edits, including executables
+	// and environment, must not change the running provider until restart.
+	if a.relay.live != nil {
+		raw, _ := a.relay.live.Value("agents.providers")
+		for id, v := range object(raw) {
+			policy := object(v)["byspaceTools"]
+			if policy == nil || out[id] == nil && !registeredProvider(id) {
+				continue
+			}
+			if out[id] == nil {
+				out[id] = result{}
+			}
+			object(out[id])["paseoTools"] = policy
+		}
 	}
 	return out
 }

@@ -465,3 +465,42 @@ func TestAgentReadOnlyProviderDirectory(t *testing.T) {
 		t.Fatal(models)
 	}
 }
+
+func TestAgentWatchDoesNotFollowProvider(t *testing.T) {
+	_, a, b, parent := conversation(t, "complete")
+	waitAgentTool(t, a, parent, "idle")
+	rpc(t, a, record{"type": "set_daemon_config_request", "config": record{"providers": record{"codex-next": record{"extends": "codex", "label": "Alternate", "enabled": true}}}}, "set_daemon_config_response")
+	message(t, a, parent, "spawn", toolPrompt("create_agent", record{"provider": "codex/isolated", "initialPrompt": "wait for approval"}), "queue")
+	answerTool(t, b, parent, "allow")
+	child := settledToolResult(t, a, parent)["agentId"].(string)
+	waitAgentTool(t, b, child, "permission")
+	sw := record{"type": "agent.provider.switch.request", "agentId": parent, "provider": "codex-next", "modeId": "read-only"}
+	changed := rpc(t, a, sw, "agent.provider.switch.response")
+	if changed["accepted"] != true || changed["agent"].(record)["waitingOn"] != float64(0) {
+		t.Fatal("stale grant after provider change", changed["error"])
+	}
+	message(t, a, parent, "subscriptions", toolPrompt("list_agent_subscriptions", record{}), "queue")
+	answerTool(t, b, parent, "allow")
+	if list := settledToolResult(t, a, parent)["subscriptions"].([]any); len(list) != 0 {
+		t.Fatal(list)
+	}
+}
+
+func TestAgentHotPolicyDoesNotReviveApproval(t *testing.T) {
+	f, a, b, id := conversation(t, toolPrompt("list_profiles", record{}))
+	waitAgentTool(t, b, id, "permission")
+	for _, v := range []string{"false", "true"} {
+		f.ok("daemon", "config", "set", "agents.providers.codex.byspaceTools.enabled", v)
+		f.ok("daemon", "reload")
+		providers := rpc(t, a, record{"type": "get_daemon_config_request"}, "get_daemon_config_response")["config"].(record)["providers"].(record)
+		codex, _ := providers["codex"].(record)
+		policy, _ := codex["paseoTools"].(record)
+		if policy["enabled"] != (v == "true") {
+			t.Fatal("stale policy", policy)
+		}
+	}
+	answerTool(t, b, id, "allow")
+	if last := waitAgentTool(t, a, id, "idle")["lastMessage"].(string); !strings.Contains(last, "no longer allowed") {
+		t.Fatal(last)
+	}
+}
