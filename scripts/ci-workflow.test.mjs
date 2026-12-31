@@ -1050,49 +1050,27 @@ test("macOS jobs use latest runners while preserving release architectures", () 
   assert.match(release, /runner: macos-26-intel\n\s+electron_arch: x64/);
 });
 
-test("Nix desktop packaging resolves the workspace-local builder", () => {
-  const source = readFileSync(new URL("nix/desktop-package.nix", repoRoot), "utf8");
-  const invocation = source.match(/^\s+([^\n]*electron-builder) \\\n/m)?.[1];
-  assert.ok(invocation, "Nix invokes the desktop packaging tool");
-  const directory = mkdtempSync(join(tmpdir(), "nix-builder-resolution-"));
-  try {
-    const desktop = join(directory, "packages/desktop");
-    mkdirSync(join(desktop, "node_modules/.bin"), { recursive: true });
-    mkdirSync(join(desktop, "node_modules/electron-builder"));
-    writeFileSync(
-      join(desktop, "node_modules/electron-builder/package.json"),
-      JSON.stringify({
-        name: "electron-builder",
-        version: "1.0.0",
-        bin: { "electron-builder": "../.bin/electron-builder" },
-      }),
-    );
-    writeFileSync(
-      join(directory, "package.json"),
-      JSON.stringify({ private: true, workspaces: ["packages/desktop"] }),
-    );
-    writeFileSync(
-      join(desktop, "package.json"),
-      JSON.stringify({
-        name: "desktop-fixture",
-        private: true,
-        devDependencies: { "electron-builder": "1.0.0" },
-      }),
-    );
-    writeFileSync(
-      join(desktop, "node_modules/.bin/electron-builder"),
-      '#!/bin/sh\nprintf "workspace-builder\\n"\n',
-      { mode: 0o755 },
-    );
-    const result = spawnSync("sh", ["-c", `${invocation} --version`], {
-      cwd: desktop,
-      encoding: "utf8",
-    });
-    assert.equal(result.status, 0, result.stderr);
-    assert.equal(result.stdout.trim(), "workspace-builder");
-  } finally {
-    rmSync(directory, { recursive: true, force: true });
-  }
+test("desktop packaging resolves the workspace Expo CLI and builds the Go binary", () => {
+  const root = JSON.parse(readFileSync(new URL("package.json", repoRoot), "utf8"));
+  const lock = JSON.parse(readFileSync(new URL("package-lock.json", repoRoot), "utf8"));
+  const exporter = readFileSync(new URL("internal/desktop/export.mjs", repoRoot), "utf8");
+  const scripts = root.scripts;
+  assert.equal(scripts.build, "npm run build:desktop");
+  assert.equal(
+    scripts["build:desktop"],
+    "npm run build:web && npm run build:desktop-assets && npm run build:wails",
+  );
+  assert.match(scripts["build:web"], /go generate \.\/internal\/web$/);
+  assert.equal(scripts["build:desktop-assets"], "cd internal/desktop && node export.mjs");
+  const cli = exporter.match(/"(\.\.\/\.\.\/node_modules\/expo\/[^"]+)"/)?.[1];
+  assert.ok(cli);
+  const bin = lock.packages["node_modules/expo"].bin.expo;
+  assert.equal(
+    new URL(cli, new URL("packages/app/", repoRoot)).href,
+    new URL(bin, new URL("node_modules/expo/", repoRoot)).href,
+  );
+  assert.match(scripts["build:wails"], /^go build -tags desktop,production .*\.\/cmd\/byspace$/);
+  assert.equal(lock.packages["node_modules/electron-builder"], undefined);
 });
 
 test("GitHub Actions are pinned to full commit SHAs", () => {

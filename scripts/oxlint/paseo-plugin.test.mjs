@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const oxlintBin = path.join(repoRoot, "node_modules/.bin/oxlint");
+const oxlintBin = path.join(repoRoot, "node_modules/oxlint/bin/oxlint");
 const pluginPath = path.join(repoRoot, "scripts/oxlint/paseo-plugin.mjs");
 
 function lint(source, rule = "paseo/no-raw-pressable", options, filename = "probe.tsx") {
@@ -24,10 +24,11 @@ function lintWithConfig(source, config, filename) {
     writeFileSync(path.join(dir, ".oxlintrc.json"), config);
     mkdirSync(path.dirname(path.join(dir, filename)), { recursive: true });
     writeFileSync(path.join(dir, filename), source);
-    const result = spawnSync(oxlintBin, ["-c", ".oxlintrc.json", filename], {
+    const result = spawnSync(process.execPath, [oxlintBin, "-c", ".oxlintrc.json", filename], {
       cwd: dir,
       encoding: "utf8",
     });
+    if (result.error) throw result.error;
     return { failed: result.status !== 0, output: result.stdout + result.stderr };
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -171,14 +172,14 @@ test("sync IO exceptions allow only named APIs in the named server module", () =
     source,
     "paseo/no-sync-io",
     options,
-    "packages/server/src/server/startup.ts",
+    "packages/plugin/src/server/startup.ts",
   );
   assert.equal(allowed.failed, false, allowed.output);
   const otherFile = lint(
     source,
     "paseo/no-sync-io",
     options,
-    "packages/server/src/server/session.ts",
+    "packages/plugin/src/server/session.ts",
   );
   assert.equal(otherFile.failed, true, otherFile.output);
   assert.match(otherFile.output, /Synchronous Node IO/);
@@ -186,24 +187,33 @@ test("sync IO exceptions allow only named APIs in the named server module", () =
     'import fs from "node:fs"; export const read = fs.statSync;',
     "paseo/no-sync-io",
     options,
-    "packages/server/src/server/startup.ts",
+    "packages/plugin/src/server/startup.ts",
   );
   assert.equal(otherApi.failed, true, otherApi.output);
   assert.match(otherApi.output, /Synchronous Node IO/);
 });
 
-test("repository config guards request paths while allowing startup APIs and test fixtures", () => {
+test("repository config guards plugin process imports and allows ordinary Node filesystem APIs", () => {
   const config = readFileSync(path.join(repoRoot, ".oxlintrc.json"), "utf8").replace(
     '"./scripts/oxlint/paseo-plugin.mjs"',
     JSON.stringify(pluginPath),
   );
   const source = 'import { existsSync } from "node:fs"; export const probe = existsSync;';
-  const request = lintWithConfig(source, config, "packages/server/src/server/probe.ts");
-  assert.equal(request.failed, true, request.output);
-  assert.match(request.output, /Synchronous Node IO/);
   for (const filename of [
-    "packages/server/src/server/config.ts",
-    "packages/server/src/server/probe.test.ts",
+    "packages/plugin/src/server/acp-internal/probe.ts",
+    "plugins/example-provider/server/probe.ts",
+  ]) {
+    const request = lintWithConfig(
+      'import { spawn } from "node:child_process"; export {spawn};',
+      config,
+      filename,
+    );
+    assert.equal(request.failed, true, request.output);
+    assert.match(request.output, /plugin server process helpers/);
+  }
+  for (const filename of [
+    "packages/plugin/src/server/config.ts",
+    "packages/plugin/src/server/probe.test.ts",
     "packages/app/src/probe.ts",
   ]) {
     const result = lintWithConfig(source, config, filename);
@@ -216,7 +226,7 @@ test("sync IO exceptions must be removed when a module stops using the API", () 
     'import { readFile } from "node:fs/promises"; export const read = readFile;',
     "paseo/no-sync-io",
     { allow: { "server/startup.ts": ["readFileSync"] } },
-    "packages/server/src/server/startup.ts",
+    "packages/plugin/src/server/startup.ts",
   );
   assert.equal(result.failed, true, result.output);
   assert.match(result.output, /Remove the unused sync IO exception for readFileSync/);
@@ -330,8 +340,8 @@ for (const source of [
     const result = lint(source, "paseo/no-raw-temp-fs", undefined, "probe.test.ts");
     assert.equal(result.failed, true, result.output);
     assert.match(result.output, /no-raw-temp-fs/);
-    assert.match(result.output, /createTempDir/);
-    assert.match(result.output, /test-utils\/temp-dir\.ts/);
+    assert.match(result.output, /realpath normalization/);
+    assert.match(result.output, /retrying cleanup/);
   });
 }
 
@@ -363,7 +373,7 @@ test("no-raw-temp-fs allowlist grants only named APIs in named files and detects
     source,
     "paseo/no-raw-temp-fs",
     options,
-    "packages/server/src/server/legacy.test.ts",
+    "packages/plugin/src/server/legacy.test.ts",
   );
   assert.equal(allowed.failed, false, allowed.output);
 
@@ -371,7 +381,7 @@ test("no-raw-temp-fs allowlist grants only named APIs in named files and detects
     'import { mkdtempSync, rmSync } from "node:fs"; const d = mkdtempSync("/tmp/a-"); rmSync(d, { recursive: true });',
     "paseo/no-raw-temp-fs",
     options,
-    "packages/server/src/server/legacy.test.ts",
+    "packages/plugin/src/server/legacy.test.ts",
   );
   assert.equal(otherApi.failed, true, otherApi.output);
   assert.match(otherApi.output, /no-raw-temp-fs/);
@@ -380,7 +390,7 @@ test("no-raw-temp-fs allowlist grants only named APIs in named files and detects
     source,
     "paseo/no-raw-temp-fs",
     options,
-    "packages/server/src/server/new.test.ts",
+    "packages/plugin/src/server/new.test.ts",
   );
   assert.equal(otherFile.failed, true, otherFile.output);
 
@@ -388,7 +398,7 @@ test("no-raw-temp-fs allowlist grants only named APIs in named files and detects
     'import { unlinkSync } from "node:fs"; unlinkSync("/tmp/a");',
     "paseo/no-raw-temp-fs",
     options,
-    "packages/server/src/server/legacy.test.ts",
+    "packages/plugin/src/server/legacy.test.ts",
   );
   assert.equal(unused.failed, true, unused.output);
   assert.match(unused.output, /Remove the unused raw temp fs exception for mkdtempSync/);
@@ -418,8 +428,8 @@ for (const source of [
     const result = lint(source, "paseo/no-raw-pid-liveness-assert", undefined, "probe.test.ts");
     assert.equal(result.failed, true, result.output);
     assert.match(result.output, /no-raw-pid-liveness-assert/);
-    assert.match(result.output, /waitForProcessExit/);
-    assert.match(result.output, /test-utils\/process-probe\.ts/);
+    assert.match(result.output, /Windows PID reuse/);
+    assert.match(result.output, /child process exit event/);
   });
 }
 
@@ -449,7 +459,7 @@ test("no-raw-pid-liveness-assert allowlist permits only named files and detects 
     source,
     "paseo/no-raw-pid-liveness-assert",
     options,
-    "packages/server/src/server/legacy.test.ts",
+    "packages/plugin/src/server/legacy.test.ts",
   );
   assert.equal(allowed.failed, false, allowed.output);
 
@@ -457,7 +467,7 @@ test("no-raw-pid-liveness-assert allowlist permits only named files and detects 
     source,
     "paseo/no-raw-pid-liveness-assert",
     options,
-    "packages/server/src/server/new.test.ts",
+    "packages/plugin/src/server/new.test.ts",
   );
   assert.equal(otherFile.failed, true, otherFile.output);
 
@@ -465,7 +475,7 @@ test("no-raw-pid-liveness-assert allowlist permits only named files and detects 
     'await waitForProcessExit({ kind: "tcp", port: 1234 });',
     "paseo/no-raw-pid-liveness-assert",
     options,
-    "packages/server/src/server/legacy.test.ts",
+    "packages/plugin/src/server/legacy.test.ts",
   );
   assert.equal(unused.failed, true, unused.output);
   assert.match(unused.output, /Remove the unused raw PID liveness exception/);
@@ -514,7 +524,7 @@ test("require-poll-timeout allowlist permits only named files and detects unused
     source,
     "paseo/require-poll-timeout",
     options,
-    "packages/server/src/server/legacy.test.ts",
+    "packages/plugin/src/server/legacy.test.ts",
   );
   assert.equal(allowed.failed, false, allowed.output);
 
@@ -522,7 +532,7 @@ test("require-poll-timeout allowlist permits only named files and detects unused
     source,
     "paseo/require-poll-timeout",
     options,
-    "packages/server/src/server/new.test.ts",
+    "packages/plugin/src/server/new.test.ts",
   );
   assert.equal(otherFile.failed, true, otherFile.output);
 
@@ -530,17 +540,26 @@ test("require-poll-timeout allowlist permits only named files and detects unused
     "await expect.poll(() => ready, { timeout: 10_000 }).toBe(true);",
     "paseo/require-poll-timeout",
     options,
-    "packages/server/src/server/legacy.test.ts",
+    "packages/plugin/src/server/legacy.test.ts",
   );
   assert.equal(unused.failed, true, unused.output);
   assert.match(unused.output, /Remove the unused expect\.poll timeout exception/);
 });
 
-test("repository config enforces server test flake guardrails on server tests only", () => {
-  const config = readFileSync(path.join(repoRoot, ".oxlintrc.json"), "utf8").replace(
-    '"./scripts/oxlint/paseo-plugin.mjs"',
-    JSON.stringify(pluginPath),
-  );
+test("scoped test rules apply to matching test fixtures only", () => {
+  const config = JSON.stringify({
+    jsPlugins: [pluginPath],
+    overrides: [
+      {
+        files: ["packages/plugin/src/server/**/*.test.ts"],
+        rules: {
+          "paseo/no-raw-temp-fs": "error",
+          "paseo/no-raw-pid-liveness-assert": "error",
+          "paseo/require-poll-timeout": "error",
+        },
+      },
+    ],
+  });
   const badTempFs = 'import { mkdtemp } from "node:fs/promises";\nawait mkdtemp("/tmp/a-");\n';
   const badPidAssert = "expect(isProcessAlive(123)).toBe(false);\n";
   const badPoll = "await expect.poll(() => true).toBe(true);\n";
@@ -548,7 +567,7 @@ test("repository config enforces server test flake guardrails on server tests on
   const rejectedTemp = lintWithConfig(
     badTempFs,
     config,
-    "packages/server/src/server/new-probe.test.ts",
+    "packages/plugin/src/server/new-probe.test.ts",
   );
   assert.equal(rejectedTemp.failed, true, rejectedTemp.output);
   assert.match(rejectedTemp.output, /no-raw-temp-fs/);
@@ -556,7 +575,7 @@ test("repository config enforces server test flake guardrails on server tests on
   const rejectedPid = lintWithConfig(
     badPidAssert,
     config,
-    "packages/server/src/server/new-probe.test.ts",
+    "packages/plugin/src/server/new-probe.test.ts",
   );
   assert.equal(rejectedPid.failed, true, rejectedPid.output);
   assert.match(rejectedPid.output, /no-raw-pid-liveness-assert/);
@@ -564,13 +583,13 @@ test("repository config enforces server test flake guardrails on server tests on
   const rejectedPoll = lintWithConfig(
     badPoll,
     config,
-    "packages/server/src/server/new-probe.test.ts",
+    "packages/plugin/src/server/new-probe.test.ts",
   );
   assert.equal(rejectedPoll.failed, true, rejectedPoll.output);
   assert.match(rejectedPoll.output, /require-poll-timeout/);
 
   for (const [source, filename] of [
-    [badTempFs, "packages/server/src/test-utils/temp-helper.ts"],
+    [badTempFs, "packages/plugin/src/test-utils/temp-helper.ts"],
     [badPoll, "packages/app/src/probe.test.ts"],
   ]) {
     const allowed = lintWithConfig(source, config, filename);

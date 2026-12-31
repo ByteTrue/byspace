@@ -86,12 +86,11 @@ const FALSE_EQUALITY_MATCHERS = new Set(["toBe", "toEqual", "toStrictEqual"]);
 
 export const NO_RAW_TEMP_FS_MESSAGE =
   "Raw temp filesystem call ({{name}}) is banned in server tests because Windows cleanup requires " +
-  "realpath normalization and EBUSY/ENOTEMPTY retries. Use createTempDir, createTempDirSync, " +
-  "removeTempDir, or removeTempDirSync from packages/server/src/test-utils/temp-dir.ts.";
+  "realpath normalization and EBUSY/ENOTEMPTY retries. Use a shared fixture with retrying cleanup.";
 
 export const NO_RAW_PID_LIVENESS_ASSERT_MESSAGE =
   "Raw PID liveness exit assertions and polls fail under immediate Windows PID reuse. Use " +
-  "waitForProcessExit from packages/server/src/test-utils/process-probe.ts instead.";
+  "the child process exit event instead.";
 
 export const REQUIRE_POLL_TIMEOUT_MESSAGE =
   "Vitest's default expect.poll timeout is 1,000ms, which is too short for loaded Windows CI. " +
@@ -132,13 +131,13 @@ function staticMemberName(memberNode) {
   return propertyName(memberNode.property);
 }
 
-function getServerRelativePath(context) {
+function getPluginRelativePath(context) {
   const filename = context.filename.replaceAll("\\", "/");
-  return filename.split("/packages/server/src/")[1];
+  return filename.split("/packages/plugin/src/")[1];
 }
 
 function createApiAllowlistTracker(context, label) {
-  const relativeFile = getServerRelativePath(context);
+  const relativeFile = getPluginRelativePath(context);
   const allowed = new Set(context.options[0]?.allow?.[relativeFile] ?? []);
   const unused = new Set(allowed);
   return {
@@ -155,7 +154,7 @@ function createApiAllowlistTracker(context, label) {
   };
 }
 
-function createFileAllowlistTracker(context, label, relativeFile = getServerRelativePath(context)) {
+function createFileAllowlistTracker(context, label, relativeFile = getPluginRelativePath(context)) {
   const isAllowed =
     relativeFile !== null &&
     relativeFile !== undefined &&

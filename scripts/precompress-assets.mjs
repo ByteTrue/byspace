@@ -6,9 +6,8 @@ import { pipeline } from "node:stream/promises";
 import { constants as zlibConstants, createBrotliCompress, createGzip } from "node:zlib";
 import { isMainModule } from "./is-main-module.mjs";
 
-// The daemon web server (packages/server/src/server/web-ui.ts) serves `<asset>.br` / `<asset>.gz`
-// beside an asset when the client sends Accept-Encoding. Both the standalone daemon web UI and the
-// desktop app's app-dist run this over the web export before it is packaged.
+// internal/web/prepare.mjs compresses both Expo exports before Go embeds them.
+// The web and desktop asset handlers can stream identity responses from gzip.
 export const COMPRESS_EXTENSIONS = new Set([".html", ".js", ".css", ".json", ".svg", ".map"]);
 
 export function parseBrotliQualityEnv(raw) {
