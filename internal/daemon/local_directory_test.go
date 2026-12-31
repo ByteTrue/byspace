@@ -246,8 +246,8 @@ func TestLocalArchiveList(t *testing.T) {
 		t.Fatal(err)
 	}
 	first := localRead(t, d, `{"type":"workspace.archive.list.request","query":"同名","limit":1}`)
-	second := localRead(t, d, `{"type":"workspace.archive.list.request","query":"同名","limit":1,"before":{"archivedAt":"2026","workspaceId":"b"}}`)
-	if first["hasMore"] != true || second["hasMore"] != false || first["workspaces"].([]result)[0]["workspaceId"] != "b" || second["workspaces"].([]result)[0]["workspaceId"] != "a" {
+	second := localRead(t, d, `{"type":"workspace.archive.list.request","query":"同名","limit":1,"before":{"archivedAt":"2026","workspaceId":"a"}}`)
+	if first["hasMore"] != true || second["hasMore"] != false || first["workspaces"].([]result)[0]["workspaceId"] != "a" || second["workspaces"].([]result)[0]["workspaceId"] != "b" {
 		t.Fatal(first, second)
 	}
 }

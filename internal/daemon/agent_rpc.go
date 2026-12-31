@@ -189,6 +189,10 @@ func (a *access) agentFrame(p *peer, raw []byte) bool {
 		}
 	case "agent.detach.request", "agent.config.apply.request", "set_agent_mode_request", "set_agent_model_request", "set_agent_thinking_request", "agent.provider.switch.request", "update_agent_request", "archive_agent_request", "delete_agent_request", "agent.unarchive.request":
 		a.agentAction(p, r, raw, nil)
+		switch r.Type {
+		case "archive_agent_request", "delete_agent_request", "agent.unarchive.request", "update_agent_request":
+			a.refreshArchiveViews()
+		}
 		return true
 	case "fetch_agent_history_request", "fetch_agents_request":
 		out, err = a.agentList(r)

@@ -11,7 +11,7 @@ export function buildBugReportUrl(appVersion: string | null): string {
   const url = new URL(BUG_REPORT_FORM);
   url.searchParams.set("template", "bug-report.yml");
   if (appVersion) {
-    url.searchParams.set("byspace-version", appVersion);
+    url.searchParams.set("paseo-version", appVersion);
   }
   return url.toString();
 }

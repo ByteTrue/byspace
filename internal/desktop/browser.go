@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf16"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 type profile struct {
@@ -131,7 +133,7 @@ func (h *Host) profileCommand(cmd string, args json.RawMessage) (any, error) {
 			return fail("invalid")
 		}
 		for j, q := range list {
-			if i != j && strings.EqualFold(q.Name, p.Name) {
+			if i != j && strings.EqualFold(norm.NFC.String(q.Name), norm.NFC.String(p.Name)) {
 				return fail("duplicate")
 			}
 		}

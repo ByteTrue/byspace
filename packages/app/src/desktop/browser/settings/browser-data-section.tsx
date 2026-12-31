@@ -410,8 +410,13 @@ export function BrowserDataSection() {
             : {}),
         });
         toast.show(t("settings.general.browserData.success"), { variant: "success" });
-      } catch {
-        toast.error(t("settings.general.browserData.error"));
+      } catch (cause) {
+        // Keep actionable host rejections. Do not display native filesystem paths.
+        const reason = cause instanceof Error ? cause.message.trim() : "";
+        const safeReason =
+          reason === "Unknown browser profile" ||
+          reason === "Close this profile's browser tabs in all windows before clearing data";
+        toast.error(safeReason ? reason : t("settings.general.browserData.error"));
       } finally {
         actionInFlightRef.current = false;
         setClearingSlug(null);

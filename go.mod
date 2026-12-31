@@ -27,4 +27,5 @@ require (
 	github.com/go-ole/go-ole v1.3.0 // indirect
 	github.com/ncruces/go-sqlite3 v0.33.3
 	golang.org/x/mod v0.41.0
+	golang.org/x/text v0.43.0
 )

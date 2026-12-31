@@ -94,6 +94,10 @@ func (a *access) directoryFrame(p *peer, raw []byte) bool {
 	if json.Unmarshal(raw, &hdr) != nil {
 		return false
 	}
+	if hdr.Type == "workspace.archive.sync.request" || hdr.Type == "agent.archive.sync.request" {
+		a.archiveRequest(p, hdr.Type, hdr.RequestID, raw)
+		return true
+	}
 	permission, ok := directoryPermissions[hdr.Type]
 	// Project history is available only through the existing private desktop pipe.
 	if hdr.Type == "project.suggestions.request" && p.private && p.account == "owner" {
@@ -309,6 +313,10 @@ func (a *access) directory(p *peer, r directoryRequest) (result, error) {
 		}
 	}
 	a.publishWorkspaces(d.changes)
+	switch r.Type {
+	case "archive_workspace_request", "workspace.archive.undo.request", "workspace.recovery.restore.request", "project.remove.request", "project.rename.request", "paseo_worktree_archive_request":
+		a.refreshArchiveViews()
+	}
 	for _, event := range d.events {
 		for peer := range a.peers {
 			if a.caller(peer).can("workspace.read") {

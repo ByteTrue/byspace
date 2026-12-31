@@ -208,10 +208,10 @@ func (d *directoryTx) archiveList(r directoryRequest) (result, error) {
 		args = append(args, r.WorkspaceID)
 	}
 	if r.Before != nil {
-		query += " AND (w.archived,w.id)<(?,?)"
-		args = append(args, r.Before.ArchivedAt, r.Before.WorkspaceID)
+		query += " AND (w.archived<? OR (w.archived=? AND w.id>?))"
+		args = append(args, r.Before.ArchivedAt, r.Before.ArchivedAt, r.Before.WorkspaceID)
 	}
-	rows, err := d.Query(query+" ORDER BY w.archived DESC,w.id DESC", args...)
+	rows, err := d.Query(query+" ORDER BY w.archived DESC,w.id ASC", args...)
 	if err != nil {
 		return nil, err
 	}

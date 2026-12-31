@@ -43,6 +43,7 @@ type peer struct {
 	terminalViews              map[string]terminalRequest
 	private                    bool
 	workspaceViews             map[string]*workspaceView
+	archiveViews               map[string]*archiveView
 	lastInfo                   result
 	proven                     *credential
 	events                     map[string][]string
@@ -98,6 +99,7 @@ func (a *access) serverInfo(p *peer) result {
 		"permissions": current.Permissions, "currentAccount": current.summary(),
 		"currentCredentialId": credentialID,
 		"features": result{
+			"archiveHeads":        a.localArchiveReader(p),
 			"projectSuggestions":  p.private && p.account == "owner" && current.can("workspace.read"),
 			"pushTokenRevocation": true, "pushNotificationPreferences": true,
 			"gitUnavailable": gitErr != nil,
