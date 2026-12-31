@@ -32,6 +32,21 @@ func installedFileVersion(id, path string) string {
 			return ""
 		}
 	}
+	if id == "codex" || id == "opencode" {
+		if !strings.EqualFold(filepath.Base(path), id+".cmd") {
+			return ""
+		}
+		pkg := "@openai/codex"
+		if id == "opencode" {
+			pkg = "@opencode/cli"
+		}
+		root, err := os.OpenRoot(filepath.Dir(path))
+		if err != nil {
+			return ""
+		}
+		defer root.Close()
+		return manifestVersion(readInstallationMetadata(root, "node_modules/"+pkg+"/package.json", 65536), pkg)
+	}
 	if id == "pi" && strings.EqualFold(filepath.Base(path), "pi.cmd") {
 		return piInstallationVersion(filepath.Dir(path))
 	}
@@ -41,7 +56,7 @@ func installedFileVersion(id, path string) string {
 	return windowsProductVersion(path)
 }
 
-func readPiMetadata(root *os.Root, name string, limit int64) []byte {
+func readInstallationMetadata(root *os.Root, name string, limit int64) []byte {
 	st, err := safeEntry(root, name)
 	if err != nil || !st.Mode().IsRegular() || st.Size() > limit {
 		return nil
@@ -70,7 +85,7 @@ func piInstallationVersion(bin string) string {
 		return ""
 	}
 	defer root.Close()
-	data := readPiMetadata(root, manifest, 65536)
+	data := readInstallationMetadata(root, manifest, 65536)
 	var current string
 	if data == nil {
 		// Managed Pi's bin/pi-launcher.js selects install/releases/<version>.
@@ -84,14 +99,22 @@ func piInstallationVersion(bin string) string {
 			return ""
 		}
 		defer parent.Close()
-		current = strings.TrimSpace(string(readPiMetadata(parent, "install/current-version", 66)))
+		current = strings.TrimSpace(string(readInstallationMetadata(parent, "install/current-version", 66)))
 		if len(current) > 64 || !packageRelease.MatchString(current) {
 			return ""
 		}
-		data = readPiMetadata(parent, "install/releases/"+current+"/"+manifest, 65536)
+		data = readInstallationMetadata(parent, "install/releases/"+current+"/"+manifest, 65536)
 	}
+	version := manifestVersion(data, pkg)
+	if current != "" && version != current {
+		return ""
+	}
+	return version
+}
+
+func manifestVersion(data []byte, pkg string) string {
 	var info struct{ Name, Version string }
-	if json.Unmarshal(data, &info) != nil || info.Name != pkg || len(info.Version) > 64 || !packageRelease.MatchString(info.Version) || current != "" && info.Version != current {
+	if json.Unmarshal(data, &info) != nil || info.Name != pkg || len(info.Version) > 64 || !packageRelease.MatchString(info.Version) {
 		return ""
 	}
 	return info.Version

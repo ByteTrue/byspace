@@ -261,7 +261,17 @@ func (a *access) codexModels() ([]result, error) {
 }
 
 func (a *access) providerVersion(id string) string {
-	if id != "pi" && id != "antigravity" {
+	if id == "codex" {
+		if !a.codexInstance(id) {
+			return ""
+		}
+		path, err := exec.LookPath(id)
+		if err != nil {
+			return ""
+		}
+		return installedFileVersion(id, path)
+	}
+	if id != "pi" && id != "antigravity" && id != "opencode" {
 		return ""
 	}
 	tool, cfg, ok := a.resolveTool(id)

@@ -71,3 +71,20 @@ func TestWindowsPiManagedMetadata(t *testing.T) {
 	write("bin/"+pkg, manifest)
 	check("1.2.3")
 }
+
+func TestWindowsNpmManifestVersion(t *testing.T) {
+	const codex = "@openai/codex"
+	const opencode = "@opencode/cli"
+	for _, tc := range []struct{ pkg, data, want string }{
+		{codex, `{"name":"@openai/codex","version":"0.180.0"}`, "0.180.0"},
+		{opencode, `{"name":"@opencode/cli","version":"2.7.0"}`, "2.7.0"},
+		{opencode, `{"name":"@openai/codex","version":"0.180.0"}`, ""},
+		{codex, `{"name":"@openai/codex","version":"latest"}`, ""},
+		{codex, `{"name":"@openai/codex","version":"0.180.0-` + strings.Repeat("a", 64) + `"}`, ""},
+		{opencode, `{"name":"@opencode/cli"`, ""},
+	} {
+		if got := manifestVersion([]byte(tc.data), tc.pkg); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.pkg, got, tc.want)
+		}
+	}
+}
