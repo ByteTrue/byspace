@@ -38,7 +38,12 @@ export function readBlocker(
   if (reportsMissingCli(entry)) return { kind: "notInstalled" };
   if (entry.status === "error" || entry.status === "unavailable") {
     if (missingSecret !== null) return { kind: "secretRequired", field: missingSecret };
-    return { kind: "failing", message: entry.error?.trim() || null };
+    const message = entry.error?.trim() || null;
+    if (entry.provider === "codex" && message === "Disabled or unsupported Codex configuration") {
+      // Disabled entries returned above. The enabled configuration was rejected.
+      return { kind: "failing", message: "Unsupported Codex configuration" };
+    }
+    return { kind: "failing", message };
   }
   return null;
 }

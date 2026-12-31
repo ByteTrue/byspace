@@ -126,17 +126,8 @@ func (a *access) providerFrame(p *peer, raw []byte) bool {
 			}
 			out["installation"], out["error"] = nil, nil
 			if url != "" {
-				installed := "installed"
-				if selected["status"] == "unavailable" {
-					installed = "not_installed"
-				}
-				inspection := result{"status": installed}
-				if installed == "installed" && p.localConnection() && p.account == "owner" {
-					if version := a.providerVersion(r.Provider); version != "" {
-						inspection["version"] = version
-					}
-				}
-				out["installation"] = result{"inspection": inspection, "installUrl": url, "updateUrl": url, "canUpdate": installed == "installed" && a.canUpdateTool(p, r.Provider)}
+				inspection := a.installationInspection(r.Provider, selected, entry, p.localConnection() && p.account == "owner")
+				out["installation"] = result{"inspection": inspection, "installUrl": url, "updateUrl": url, "canUpdate": selected["status"] != "unavailable" && a.canUpdateTool(p, r.Provider)}
 			}
 		case "provider.installation.update.subscribe.request":
 			out["update"], out["error"] = a.sessions.updates[r.Provider], nil
@@ -260,9 +251,29 @@ func (a *access) codexModels() ([]result, error) {
 	return nil, errors.New("Codex model list exceeds page limit")
 }
 
+// The built-in Codex CLI lookup precedes the runtime configuration checks.
+// Keep the snapshot and update eligibility tied to the selected runtime row.
+func (a *access) installationInspection(id string, selected, codexCLI result, showVersion bool) result {
+	source := selected
+	if id == "codex" {
+		source = codexCLI
+	}
+	if source["status"] == "unavailable" {
+		return result{"status": "not_installed"}
+	}
+	inspection := result{"status": "installed"}
+	if showVersion {
+		if version := a.providerVersion(id); version != "" {
+			inspection["version"] = version
+		}
+	}
+	return inspection
+}
+
 func (a *access) providerVersion(id string) string {
 	if id == "codex" {
-		if !a.codexInstance(id) {
+		cfg := object(a.sessions.instances[id])
+		if cfg["command"] != nil || cfg["env"] != nil {
 			return ""
 		}
 		path, err := exec.LookPath(id)

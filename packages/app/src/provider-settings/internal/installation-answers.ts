@@ -17,7 +17,7 @@ export interface InstallationSubject {
   serverId: string;
   provider: string;
   /** The provider in the host's snapshot, or null until it arrives. */
-  entry: Pick<ProviderSnapshotEntry, "instanceSettings"> | null;
+  entry: Pick<ProviderSnapshotEntry, "instanceSettings" | "status"> | null;
   /** The host advertises `providerInstallation`. */
   supported: boolean;
 }
@@ -94,7 +94,7 @@ export function updateCheckQuery(
       if (result.error) throw new Error(result.error);
       return result.updateCheck;
     },
-    enabled: asksAboutInstallation(subject) && isInstalled(installation),
+    enabled: asksAboutInstallation(subject) && canCheckUpdates(subject, installation),
     dataShape: "value" as const,
     staleTimeMs: "untilInvalidated" as const,
   };
@@ -102,7 +102,12 @@ export function updateCheckQuery(
 
 type Answer<Data> = Pick<QueryObserverResult<Data>, "data" | "error" | "fetchStatus" | "status">;
 
-function isInstalled(installation: ProviderInstallationState): boolean {
+function canCheckUpdates(
+  subject: InstallationSubject,
+  installation: ProviderInstallationState,
+): boolean {
+  // Static evidence of the built-in CLI does not enable checks for a blocked configuration.
+  if (subject.provider === "codex" && subject.entry?.status === "unavailable") return false;
   return (
     installation.status === "ready" && installation.installation?.inspection?.status === "installed"
   );
@@ -148,7 +153,7 @@ function readUpdatesMeanwhile(
   subject: InstallationSubject,
   installation: ProviderInstallationState,
 ): ProviderUpdatesState {
-  if (!isInstalled(installation)) return { status: "hidden" };
+  if (!canCheckUpdates(subject, installation)) return { status: "hidden" };
   const key = updateCheckQueryKey(subject.serverId, subject.provider);
   const last = readLastSuccess(queryClient, key, isConclusive);
   return last ? { status: "ready", updateCheck: last.data } : { status: "loading" };
@@ -187,7 +192,7 @@ export function readUpdates(
   installation: ProviderInstallationState,
   query: Answer<ProviderInstallationUpdateCheck | null>,
 ): ProviderUpdatesState {
-  if (!isInstalled(installation)) return { status: "hidden" };
+  if (!canCheckUpdates(subject, installation)) return { status: "hidden" };
   // Keep settled answers (including error/unknown payloads) on screen during same-key refetches.
   if (query.status === "success") return { status: "ready", updateCheck: query.data ?? null };
   if (query.status === "error") return { status: "error", message: query.error?.message ?? "" };
