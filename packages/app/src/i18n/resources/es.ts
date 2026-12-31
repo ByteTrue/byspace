@@ -3149,6 +3149,7 @@ export const es: TranslationResources = {
   },
   providerUsage: {
     checkUsage: "Consultar uso",
+    emptyExplicit: "Activar la consulta de uso no añade fuentes. Este host solo consulta las que figuran en daemon.usage.sources.",
     checkUsageHint: "Se aplica a {{host}} en todos los dispositivos",
     off: "El uso está desactivado en {{host}}.",
     turnOn: "Activar",
@@ -4266,6 +4267,10 @@ export const es: TranslationResources = {
         diagnosticReport: "Informe de diagnóstico",
         docs: "Documentación",
       },
+      codexProfile: "Perfil de Codex",
+      managedDefault: "Perfil predeterminado de BySpace",
+      managedInstance: "Perfil independiente de la instancia",
+      separateProfile: "El inicio de sesión y la configuración son independientes del perfil predeterminado de la CLI de Codex.",
       providerDetails: "Detalles del proveedor{{name}}",
       enableProvider: "Habilitar{{name}}",
       reorderProvider: "Reordenar {{name}}",

@@ -406,7 +406,9 @@ export const MutableDaemonConfigSchema = z
     app: z.object({ baseUrl: z.string() }).optional(),
     catalogRefreshTimeoutMs: z.number().int().positive().optional(),
     // COMPAT(usageSetting): added in v0.14, remove after 2027-05-01.
-    usage: z.object({ enabled: z.boolean() }).optional(),
+    usage: z
+      .object({ enabled: z.boolean(), sourcePolicy: z.literal("explicit").optional() })
+      .optional(),
     // COMPAT(legacyToolsConfig): added in v0.18.2, keep while older clients read browserTools.enabled.
     browserTools: MutableBrowserToolsConfigSchema.default({ enabled: false }),
     providers: z.record(z.string(), MutableDaemonProviderConfigSchema).default({}),
@@ -609,6 +611,7 @@ export const ProviderSnapshotEntrySchema = z.object({
   launchWrap: z.boolean().optional(),
   shownModels: z.array(z.string()).optional(),
   instanceSettings: ProviderInstanceSettingsSnapshotSchema.optional(),
+  codexProfile: z.enum(["managed-default", "managed-instance"]).optional(),
   signInCommand: z.string().optional(),
 });
 

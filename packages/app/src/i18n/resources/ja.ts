@@ -3132,6 +3132,7 @@ export const ja: TranslationResources = {
   },
   providerUsage: {
     checkUsage: "使用状況を確認",
+    emptyExplicit: "使用量チェックを有効にしても、ソースは追加されません。このホストは daemon.usage.sources に登録されたソースだけを確認します。",
     checkUsageHint: "すべてのデバイスで {{host}} に適用",
     off: "{{host}} の使用状況確認はオフです。",
     turnOn: "オンにする",
@@ -4243,6 +4244,10 @@ export const ja: TranslationResources = {
         diagnosticReport: "診断レポート",
         docs: "ドキュメント",
       },
+      codexProfile: "Codex プロファイル",
+      managedDefault: "BySpace の既定プロファイル",
+      managedInstance: "インスタンス専用プロファイル",
+      separateProfile: "ログインと設定は独立しており、Codex CLI の既定プロファイルを引き継ぎません。",
       providerDetails: "{{name}}プロバイダーの詳細",
       enableProvider: "{{name}}を有効にする",
       reorderProvider: "{{name}} を並べ替え",

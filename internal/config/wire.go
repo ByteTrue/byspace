@@ -42,7 +42,7 @@ func (l *Live) ClientSettings() map[string]any {
 		"mcp":                      object{"enabled": mcp, "injectIntoAgents": tools},
 		"tools":                    object{"enabled": tools, "groups": groups},
 		"browserTools":             object{"enabled": groups["browser"]},
-		"usage":                    object{"enabled": flag("daemon.usage.enabled", true)},
+		"usage":                    object{"enabled": flag("daemon.usage.enabled", true), "sourcePolicy": "explicit"},
 		"autoArchiveAfterMerge":    flag("daemon.autoArchiveAfterMerge", false),
 		"idleRuntimeCleanup":       flag("agents.idleRuntimeCleanup", true),
 		"resumeOnStartup":          flag("agents.resumeOnStartup", false),

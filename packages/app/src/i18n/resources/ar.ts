@@ -3165,6 +3165,7 @@ export const ar: TranslationResources = {
   },
   providerUsage: {
     checkUsage: "التحقق من الاستخدام",
+    emptyExplicit: "تفعيل التحقق من الاستخدام لا يضيف مصادر. يتحقق هذا المضيف فقط من المصادر المدرجة في daemon.usage.sources.",
     checkUsageHint: "ينطبق على {{host}} على جميع الأجهزة",
     off: "التحقق من الاستخدام متوقف على {{host}}.",
     turnOn: "تشغيل",
@@ -4300,6 +4301,10 @@ export const ar: TranslationResources = {
         diagnosticReport: "تقرير التشخيص",
         docs: "الوثائق",
       },
+      codexProfile: "ملف تعريف Codex",
+      managedDefault: "ملف BySpace الافتراضي",
+      managedInstance: "ملف مستقل لهذا المثيل",
+      separateProfile: "تسجيل الدخول والإعدادات مستقلان عن ملف التعريف الافتراضي لأداة Codex CLI.",
       providerDetails: "تفاصيل مزود{{name}}",
       enableProvider: "تمكين{{name}}",
       reorderProvider: "إعادة ترتيب {{name}}",

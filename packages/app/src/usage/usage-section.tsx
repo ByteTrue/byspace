@@ -116,7 +116,12 @@ export function UsageBody({
 
   let content: React.ReactNode;
   if (view.reports.length === 0) {
-    content = <UsageMessage text={t("providerUsage.empty")} />;
+    content = (
+      <UsageMessage
+        text={t("providerUsage.empty")}
+        hint={setting.explicitSources ? t("providerUsage.emptyExplicit") : undefined}
+      />
+    );
   } else if (visibleReports.length === 0) {
     content = (
       <View style={[settingsStyles.card, styles.emptyCard]} testID="usage-all-hidden">
@@ -142,10 +147,11 @@ export function UsageBody({
   );
 }
 
-export function UsageMessage({ text }: { text: string }) {
+export function UsageMessage({ text, hint }: { text: string; hint?: string }) {
   return (
     <View style={[settingsStyles.card, styles.emptyCard]}>
       <Text style={styles.emptyText}>{text}</Text>
+      {hint ? <Text style={styles.emptyText}>{hint}</Text> : null}
     </View>
   );
 }

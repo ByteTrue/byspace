@@ -3179,6 +3179,7 @@ export const fr: TranslationResources = {
   },
   providerUsage: {
     checkUsage: "Vérifier l’utilisation",
+    emptyExplicit: "Activer le suivi de la consommation n’ajoute aucune source. Cet hôte consulte uniquement les sources de daemon.usage.sources.",
     checkUsageHint: "S’applique à {{host}} sur tous les appareils",
     off: "L’utilisation est désactivée sur {{host}}.",
     turnOn: "Activer",
@@ -4349,6 +4350,10 @@ export const fr: TranslationResources = {
         diagnosticReport: "Rapport de diagnostic",
         docs: "Documentation",
       },
+      codexProfile: "Profil Codex",
+      managedDefault: "Profil par défaut de BySpace",
+      managedInstance: "Profil distinct de cette instance",
+      separateProfile: "La connexion et les paramètres sont indépendants du profil par défaut de la CLI Codex.",
       providerDetails: "Détails du fournisseur {{name}}",
       enableProvider: "Activer {{name}}",
       reorderProvider: "Réorganiser {{name}}",

@@ -3172,6 +3172,7 @@ export const ru: TranslationResources = {
   },
   providerUsage: {
     checkUsage: "Проверять использование",
+    emptyExplicit: "Включение проверки расхода не добавляет источники. Этот хост проверяет только источники из daemon.usage.sources.",
     checkUsageHint: "Применяется к {{host}} на всех устройствах",
     off: "Проверка использования отключена на {{host}}.",
     turnOn: "Включить",
@@ -4336,6 +4337,10 @@ export const ru: TranslationResources = {
         diagnosticReport: "Диагностический отчёт",
         docs: "Документация",
       },
+      codexProfile: "Профиль Codex",
+      managedDefault: "Стандартный профиль BySpace",
+      managedInstance: "Отдельный профиль экземпляра",
+      separateProfile: "Вход и настройки не зависят от стандартного профиля Codex CLI.",
       providerDetails: "Сведения о провайдере {{name}}",
       enableProvider: "Включить {{name}}",
       reorderProvider: "Изменить порядок {{name}}",

@@ -16,6 +16,7 @@ export function useUsageSetting(serverId: string | null) {
   const turnOn = useCallback(() => setEnabled(true), [setEnabled]);
   return {
     supported,
+    explicitSources: config?.usage?.sourcePolicy === "explicit",
     error: mutation.error,
     // COMPAT(usageSetting): added in v0.14, remove after 2027-05-01.
     enabled: !supported || (config !== null && config.usage?.enabled !== false),

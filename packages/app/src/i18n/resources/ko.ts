@@ -3123,6 +3123,7 @@ export const ko: TranslationResources = {
   },
   providerUsage: {
     checkUsage: "사용량 확인",
+    emptyExplicit: "사용량 확인을 켜도 출처가 추가되지 않습니다. 이 호스트는 daemon.usage.sources에 등록된 출처만 확인합니다.",
     checkUsageHint: "모든 기기에서 {{host}}에 적용",
     off: "{{host}}의 사용량 확인이 꺼져 있습니다.",
     turnOn: "켜기",
@@ -4269,6 +4270,10 @@ export const ko: TranslationResources = {
         diagnosticReport: "진단 보고서",
         docs: "문서",
       },
+      codexProfile: "Codex 프로필",
+      managedDefault: "BySpace 기본 프로필",
+      managedInstance: "인스턴스 전용 프로필",
+      separateProfile: "로그인과 설정은 별도로 관리되며 Codex CLI의 기본 프로필을 상속하지 않습니다.",
       providerDetails: "{{name}} 프로바이더 세부 정보",
       enableProvider: "{{name}} 활성화",
       reorderProvider: "{{name}} 순서 변경",

@@ -3081,6 +3081,7 @@ export const zhCN: TranslationResources = {
   },
   providerUsage: {
     checkUsage: "检查用量",
+    emptyExplicit: "开启“检查用量”不会添加来源。此主机只检查 daemon.usage.sources 中已登记的来源。",
     checkUsageHint: "在所有设备上应用于 {{host}}",
     off: "{{host}} 的用量检查已关闭。",
     turnOn: "开启",
@@ -4204,6 +4205,10 @@ export const zhCN: TranslationResources = {
         diagnosticReport: "诊断报告",
         docs: "文档",
       },
+      codexProfile: "Codex 配置",
+      managedDefault: "BySpace 默认独立配置",
+      managedInstance: "此实例的独立配置",
+      separateProfile: "此配置使用独立的登录状态和设置，不继承 Codex CLI 的默认配置。",
       providerDetails: "{{name}} 提供商详情",
       enableProvider: "启用 {{name}}",
       reorderProvider: "调整 {{name}} 顺序",

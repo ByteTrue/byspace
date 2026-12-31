@@ -160,6 +160,7 @@ export interface ProviderSnapshotEntry {
    * Absent when the provider declares no instance settings.
    */
   instanceSettings?: ProviderInstanceSettingsSnapshot;
+  codexProfile?: "managed-default" | "managed-instance";
   /** A line to paste into a terminal on the host to sign this instance in. Holds no secret. */
   signInCommand?: string;
 }

@@ -3113,6 +3113,7 @@ export const en = {
   },
   providerUsage: {
     checkUsage: "Check usage",
+    emptyExplicit: "Turning on “Check usage” does not add sources. This host checks only those listed in daemon.usage.sources.",
     checkUsageHint: "Applies to {{host}} on every device",
     off: "Usage is off on {{host}}.",
     turnOn: "Turn on",
@@ -4261,6 +4262,10 @@ export const en = {
         diagnosticReport: "Diagnostic report",
         docs: "Docs",
       },
+      codexProfile: "Codex profile",
+      managedDefault: "Default BySpace profile",
+      managedInstance: "Separate instance profile",
+      separateProfile: "This profile uses its own login and settings. It does not inherit the default Codex CLI profile.",
       providerDetails: "{{name}} provider details",
       enableProvider: "Enable {{name}}",
       reorderProvider: "Reorder {{name}}",

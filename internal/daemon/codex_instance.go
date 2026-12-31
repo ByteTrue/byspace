@@ -50,6 +50,15 @@ func (a *access) codexDir(id string) (string, error) {
 	dir := filepath.Join(root, id)
 	return dir, local.Prepare(dir)
 }
+
+// Only describe the profile class. Never send a home path or login state.
+func codexProfileLabel(id string) string {
+	if id == "codex" {
+		return "managed-default"
+	}
+	return "managed-instance"
+}
+
 func (a *access) instanceEntries(base result, models []result, cwd string) []result {
 	return a.orderedProviderEntries(base, models, cwd, false)
 }
@@ -78,6 +87,8 @@ func (a *access) orderedProviderEntries(base result, models []result, cwd string
 		}
 		if !a.codexInstance(id) {
 			item["status"], item["error"] = "unavailable", "Disabled or unsupported Codex configuration"
+		} else if display {
+			item["codexProfile"] = codexProfileLabel(id)
 		}
 		if choices := catalogModels(id, combineProvider(parent, cfg), models); choices != nil {
 			item["models"] = choices

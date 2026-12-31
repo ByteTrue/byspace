@@ -2,6 +2,7 @@ import { useCallback, useMemo } from "react";
 import { useIsMutating, useMutation } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { View } from "react-native";
+import { SettingsCard, SettingsRow, SettingsSection } from "@/components/settings";
 import { ProviderAuthentication } from "@/authentication";
 import { ProviderInstallationSection } from "@/components/provider-installation-section";
 import { readAcpProviderInstallGuide } from "@/hooks/use-acp-provider-catalog";
@@ -236,6 +237,7 @@ function FoundProvider({
 }: ProviderDetailProps & {
   entry: ProviderEntry;
 }) {
+  const { t } = useTranslation();
   const { installation } = detail;
   const instances = useHostFeature(serverId, "providerInstances");
   const view = readProviderView({ detail, entry, instances });
@@ -243,6 +245,18 @@ function FoundProvider({
 
   return (
     <View testID="provider-detail">
+      {entry.codexProfile ? (
+        <SettingsSection title={t("settings.providers.codexProfile")} testID="codex-profile">
+          <SettingsCard>
+            <SettingsRow
+              label={entry.codexProfile === "managed-default"
+                ? t("settings.providers.managedDefault")
+                : t("settings.providers.managedInstance")}
+              hint={t("settings.providers.separateProfile")}
+            />
+          </SettingsCard>
+        </SettingsSection>
+      ) : null}
       {instances && entry.instanceSettings ? (
         <InstanceSettings
           serverId={serverId}
