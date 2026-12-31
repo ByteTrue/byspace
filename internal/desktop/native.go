@@ -28,7 +28,9 @@ func (s *shell) menu() {
 	m.AddRole(application.ViewMenu)
 	m.AddRole(application.WindowMenu)
 	if runtime.GOOS == "windows" {
-		newWindow.SetAccelerator("Ctrl+Shift+n")
+		// preload.js handles this key and suppresses repeats and shortcut capture.
+		// Use the Win32 menu hint column without registering a second handler.
+		newWindow.SetLabel("New Window\tCtrl+Shift+N")
 		// The workspace owns Ctrl+W for closing the current tab. Keep the
 		// native Close action available from Window without stealing that key.
 		if closeItem := m.FindByRole(application.CloseWindow); closeItem != nil {
