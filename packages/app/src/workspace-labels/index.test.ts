@@ -278,8 +278,10 @@ describe("workspace label projection", () => {
       },
     ]);
 
+    model.setQuery("rgen");
     model.edit({ name: "Urgent", color: "red" });
     expect(model.snapshot()).toMatchObject({
+      query: "",
       draft: { name: "Urgent", draftName: "Urgent", color: "red" },
       dirty: false,
     });

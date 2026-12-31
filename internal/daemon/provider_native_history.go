@@ -71,7 +71,16 @@ func (o *openCodeConnection) history(handle string) (result, []historyItem, erro
 
 // Scan only the provider's private transcript tree. Client handles are
 // identities matched against validated records, never paths to open.
-func localToolHistory(ctx context.Context, home, provider, cwd, handle string) (result, []historyItem, string, error) {
+// Show all passes a snapshot of active directory keys to the same bounded scan.
+func localToolHistory(ctx context.Context, home, provider, cwd, handle string, scope map[string]bool) (result, []historyItem, string, error) {
+	if scope != nil && (provider != "pi" || handle != "" || cwd != "") {
+		return nil, nil, "", errors.New("Invalid history scope")
+	}
+	if provider == "pi" {
+		if st, err := os.Lstat(home); err == nil && !st.IsDir() {
+			return nil, nil, "", errors.New("Provider history inaccessible")
+		}
+	}
 	base := filepath.Join("."+provider, "agent", "sessions")
 	if provider == "claude" {
 		base = filepath.Join(".claude", "projects")
@@ -126,7 +135,16 @@ func localToolHistory(ctx context.Context, home, provider, cwd, handle string) (
 		if e != nil || !os.SameFile(info, st) || !singleFileLink(f, st) {
 			return nil
 		}
-		id, title, items := transcriptMessages(f, provider, cwd)
+		rowCwd := cwd
+		id, title, items := transcriptMessages(f, provider, func(path string) bool {
+			if scope != nil {
+				if !scope[path] {
+					return false
+				}
+				rowCwd = path
+			}
+			return path != "" && path == rowCwd
+		})
 		if id == "" || len(items) == 0 {
 			return nil
 		}
@@ -142,7 +160,31 @@ func localToolHistory(ctx context.Context, home, provider, cwd, handle string) (
 				file = filepath.Join(home, name)
 			}
 		}
-		rows = append(rows, result{"id": id, "title": title, "cwd": cwd, "preview": items[0].text, "updatedAt": float64(st.ModTime().Unix())})
+		entry := result{"id": id, "title": title, "cwd": rowCwd, "preview": items[0].text, "updatedAt": float64(st.ModTime().Unix())}
+		if provider == "pi" {
+			first, last := "", ""
+			for _, item := range items {
+				if item.kind == "user_message" {
+					if first == "" {
+						first = item.text
+					}
+					last = item.text
+				}
+			}
+			preview := func(s string) string {
+				s = strings.Join(strings.Fields(s), " ")
+				n := 0
+				for i := range s {
+					if n == 160 {
+						return s[:i]
+					}
+					n++
+				}
+				return s
+			}
+			entry["firstPreview"], entry["lastPreview"] = preview(first), preview(last)
+		}
+		rows = append(rows, entry)
 		return nil
 	})
 	if e != nil {
@@ -155,7 +197,7 @@ func localToolHistory(ctx context.Context, home, provider, cwd, handle string) (
 	return result{"data": rows}, found, file, nil
 }
 
-func transcriptMessages(f *os.File, provider, cwd string) (string, string, []historyItem) {
+func transcriptMessages(f *os.File, provider string, matches func(string) bool) (string, string, []historyItem) {
 	var title string
 	scan := bufio.NewScanner(f)
 	scan.Buffer(make([]byte, 65536), 16<<20)
@@ -171,7 +213,7 @@ func transcriptMessages(f *os.File, provider, cwd string) (string, string, []his
 			if row["type"] != "user" && row["type"] != "assistant" || row["isSidechain"] == true {
 				continue
 			}
-			if row["cwd"] != cwd || str(row["sessionId"]) == "" || id != "" && row["sessionId"] != id {
+			if !matches(str(row["cwd"])) || str(row["sessionId"]) == "" || id != "" && row["sessionId"] != id {
 				return "", "", nil
 			}
 			id = str(row["sessionId"])
@@ -184,7 +226,7 @@ func transcriptMessages(f *os.File, provider, cwd string) (string, string, []his
 			}
 		}
 		if row["type"] == "session" {
-			if row["cwd"] != cwd || id != "" {
+			if !matches(str(row["cwd"])) || id != "" {
 				return "", "", nil
 			}
 			id = str(row["id"])

@@ -2,8 +2,11 @@ package daemon
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -24,7 +27,7 @@ func TestPiImportTitle(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, cwd := range []string{"local", "other"} {
-		list, _, _, err := localToolHistory(context.Background(), home, "pi", cwd, "")
+		list, _, _, err := localToolHistory(context.Background(), home, "pi", cwd, "", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -38,6 +41,59 @@ func TestPiImportTitle(t *testing.T) {
 		if len(rows) != 1 || object(rows[0])["title"] != "Explicit name" || object(rows[0])["preview"] != "First prompt" {
 			t.Fatal(rows)
 		}
+	}
+}
+
+func TestPiListingScope(t *testing.T) {
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	a := &access{db: db}
+	if _, err = db.Exec("CREATE TABLE workspaces(cwd TEXT, archived TEXT); INSERT INTO workspaces VALUES('current',NULL),('current',NULL),('other',NULL),('closed','2025')"); err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	dir := filepath.Join(home, ".pi", "agent", "sessions", "synthetic")
+	if err = os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, cwd := range []string{"current", "other", "closed", "unknown"} {
+		header, _ := json.Marshal(result{"type": "session", "cwd": cwd, "id": cwd})
+		last, _ := json.Marshal(result{"type": "message", "id": "last", "parentId": "first", "message": result{"role": "user", "content": strings.Repeat("花", 170)}})
+		body := string(header) + "\n" + `{"type":"message","id":"first","message":{"role":"user","content":"Green   house"}}` + "\n" + string(last)
+		if err = os.WriteFile(filepath.Join(dir, cwd+".jsonl"), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	scope, err := a.activeHistoryDirs("")
+	if err != nil || len(scope) != 2 || !scope["current"] || !scope["other"] {
+		t.Fatal(scope, err)
+	}
+	list, items, file, err := localToolHistory(context.Background(), home, "pi", "", "", scope)
+	if err != nil || len(array(list["data"])) != 2 || len(items) != 0 || file != "" {
+		t.Fatal(list, err)
+	}
+	for _, entry := range array(list["data"]) {
+		row := object(entry)
+		if !scope[str(row["cwd"])] || row["id"] != row["cwd"] || row["firstPreview"] != "Green house" || row["lastPreview"] != strings.Repeat("花", 160) {
+			t.Fatal(row)
+		}
+	}
+	if _, _, _, err = localToolHistory(context.Background(), home, "pi", "", "current", scope); err == nil {
+		t.Fatal("scope accepted for import")
+	}
+	if _, _, _, err = localToolHistory(context.Background(), home, "claude", "", "", scope); err == nil {
+		t.Fatal("scope accepted for another provider")
+	}
+	if _, err = db.Exec("UPDATE workspaces SET archived='2026' WHERE cwd='other'"); err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := a.activeHistoryDirs("")
+	if err != nil || fresh["other"] || !fresh["current"] {
+		t.Fatal(fresh, err)
 	}
 }
 

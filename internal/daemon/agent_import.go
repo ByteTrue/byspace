@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"net"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -57,6 +59,29 @@ func (a *access) imported(provider, thread string) bool {
 	var n int
 	return a.db.QueryRow(`SELECT count(*) FROM agents WHERE json_extract(snapshot,'$.provider')=? AND json_extract(snapshot,'$.persistence.sessionId')=?`, provider, thread).Scan(&n) != nil || n != 0
 }
+
+// Snapshot only existing workspace directory keys. No filesystem discovery.
+// Refresh this set after a scan so a workspace archived meanwhile stays hidden.
+func (a *access) activeHistoryDirs(cwd string) (map[string]bool, error) {
+	rows, err := a.db.Query("SELECT DISTINCT cwd FROM workspaces WHERE archived IS NULL AND cwd<>'' AND (?='' OR cwd=?) LIMIT 8193", cwd, cwd)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	dirs := map[string]bool{}
+	for rows.Next() {
+		var cwd string
+		if err := rows.Scan(&cwd); err != nil {
+			return nil, err
+		}
+		if len(dirs) >= 8192 {
+			return nil, errors.New("Too many active workspaces")
+		}
+		dirs[cwd] = true
+	}
+	return dirs, rows.Err()
+}
+
 func (a *access) providerHistory(p *peer, r agentRead, raw []byte) {
 	var req struct {
 		Provider, ProviderID, SessionID, ProviderHandleID, Cwd, WorkspaceID, Since string
@@ -84,13 +109,6 @@ func (a *access) providerHistory(p *peer, r agentRead, raw []byte) {
 		}
 		reply("fetch_recent_provider_sessions_response", result{"entries": []result{}, "providerErrors": []result{{"provider": provider, "message": reason}}})
 	}
-	// Only an existing authorized workspace can identify an import root. Never
-	// launch a provider in a caller-supplied, unregistered working directory.
-	var workspace string
-	if req.NewWorkspace || a.db.QueryRow("SELECT id FROM workspaces WHERE cwd=? AND archived IS NULL AND (?='' OR id=?) ORDER BY seq DESC LIMIT 1", req.Cwd, req.WorkspaceID, req.WorkspaceID).Scan(&workspace) != nil {
-		fail("Select an active workspace for provider history")
-		return
-	}
 	provider, thread := req.ProviderID, req.ProviderHandleID
 	if provider == "" {
 		provider = req.Provider
@@ -113,6 +131,40 @@ func (a *access) providerHistory(p *peer, r agentRead, raw []byte) {
 		}
 		fail(err.Error())
 	}
+	// Limit offline listings to the local owner on the desktop or direct loopback.
+	// Imports always require the original exact workspace and launch checks.
+	localPeer := p.private || p.ws != nil && p.ws.link == nil && p.ws.Conn != nil && net.ParseIP(sourceIP(p.ws.RemoteAddr().String())).IsLoopback()
+	localList := !importing && localPeer && p.account == a.data.Accounts[0].ID && a.caller(p).can("workspace.write") && !req.NewWorkspace && thread == ""
+	all := localList && req.Cwd == "" && req.WorkspaceID == "" && len(req.Providers) == 1
+	staticPi := localList && provider == "pi" && custom && tool.id == "pi"
+	var workspace string
+	var scope map[string]bool
+	if all && staticPi {
+		var err error
+		scope, err = a.activeHistoryDirs("")
+		if err != nil || len(scope) == 0 {
+			fail("Select an active workspace for provider history")
+			return
+		}
+	} else if req.NewWorkspace || a.db.QueryRow("SELECT id FROM workspaces WHERE cwd=? AND archived IS NULL AND (?='' OR id=?) ORDER BY seq DESC LIMIT 1", req.Cwd, req.WorkspaceID, req.WorkspaceID).Scan(&workspace) != nil {
+		// Show all fans out by provider. A missing default CLI has no rows.
+		// Never start an installed provider without an explicit workspace.
+		if all && !configured {
+			if provider == "codex" {
+				if _, err := exec.LookPath("codex"); errors.Is(err, exec.ErrNotFound) {
+					reportListingError(missingProviderCLI("Codex"))
+					return
+				}
+			} else if custom && provider == tool.id && cfg["enabled"] != false {
+				if _, err := a.toolPath(provider, tool, cfg); emptyDefaultListing(err, configured, false) {
+					reportListingError(err)
+					return
+				}
+			}
+		}
+		fail("Select an active workspace for provider history")
+		return
+	}
 	if importing && ((!custom && !agentUUID.MatchString(thread)) || thread == "" || len(thread) > 1024 || a.imported(provider, thread)) {
 		fail("Invalid or already imported thread")
 		return
@@ -127,7 +179,7 @@ func (a *access) providerHistory(p *peer, r agentRead, raw []byte) {
 		label = tool.label
 		var e error
 		launch, e = a.providerLaunch(provider)
-		if e != nil {
+		if e != nil && !(staticPi && emptyDefaultListing(e, configured, importing)) {
 			reportListingError(e)
 			return
 		}
@@ -156,7 +208,7 @@ func (a *access) providerHistory(p *peer, r agentRead, raw []byte) {
 		var items []historyItem
 		var list result
 		if localHistory {
-			list, items, nativeHandle, err = localToolHistory(ctx, toolHome(a.home, provider), tool.id, req.Cwd, thread)
+			list, items, nativeHandle, err = localToolHistory(ctx, toolHome(a.home, provider), tool.id, req.Cwd, thread, scope)
 		} else if err == nil {
 			if c.openCode != nil {
 				list, items, err = c.openCode.history(thread)
@@ -183,25 +235,41 @@ func (a *access) providerHistory(p *peer, r agentRead, raw []byte) {
 			return
 		}
 		if !importing {
+			var active map[string]bool
+			if staticPi {
+				active, err = a.activeHistoryDirs(req.Cwd)
+				if err != nil {
+					fail("Cannot verify active workspaces")
+					return
+				}
+			}
 			entries := []result{}
 			filtered := 0
 			query := normalizeSearch(r.Query)
 			for _, entry := range array(list["data"]) {
 				t := object(entry)
 				id := str(t["id"])
-				if t["cwd"] != req.Cwd || id == "" || !custom && !agentUUID.MatchString(id) {
+				cwd := str(t["cwd"])
+				if (scope == nil && cwd != req.Cwd) || (staticPi && !active[cwd]) {
+					continue
+				}
+				if id == "" || !custom && !agentUUID.MatchString(id) {
 					continue
 				}
 				if a.imported(provider, id) {
 					filtered++
 					continue
 				}
-				text := str(t["preview"])
+				text, last := str(t["preview"]), ""
+				if staticPi {
+					text, last = str(t["firstPreview"]), str(t["lastPreview"])
+				}
 				title := str(t["title"])
 				if title == "" {
 					title = text
 				}
-				if !strings.Contains(normalizeSearch(title), query) && !strings.Contains(normalizeSearch(text), query) {
+				matches := func(s string) bool { return strings.Contains(normalizeSearch(s), query) }
+				if !matches(title) && !matches(text) && !(staticPi && (matches(last) || matches(filepath.Base(cwd)))) {
 					continue
 				}
 				stamp, _ := t["updatedAt"].(float64)
@@ -209,7 +277,7 @@ func (a *access) providerHistory(p *peer, r agentRead, raw []byte) {
 				if req.Since != "" && at < req.Since {
 					continue
 				}
-				entries = append(entries, result{"providerId": provider, "providerLabel": label, "providerHandleId": id, "cwd": req.Cwd, "title": nullable(title), "firstPromptPreview": nullable(text), "lastPromptPreview": nil, "lastActivityAt": at})
+				entries = append(entries, result{"providerId": provider, "providerLabel": label, "providerHandleId": id, "cwd": cwd, "title": nullable(title), "firstPromptPreview": nullable(text), "lastPromptPreview": nullable(last), "lastActivityAt": at})
 			}
 			if r.Limit > 0 && len(entries) > r.Limit {
 				entries = entries[:r.Limit]

@@ -85,7 +85,7 @@ for (const scenario of preferencesOnly ? ["git"] : usageOnly ? ["usage"] : scena
             ["codex", "usage"],
             ["opencode", "acp"],
           ]
-        : process.argv.includes("--empty-import")
+        : process.argv.includes("--empty-import") || process.argv.includes("--static-pi")
           ? []
           : [["pi", "acp"]];
     for (const [name, fixture] of tools) {
@@ -585,6 +585,27 @@ for (const scenario of preferencesOnly ? ["git"] : usageOnly ? ["usage"] : scena
         await expect(urgent).toHaveAttribute("aria-checked", "false");
         await page.keyboard.press("Escape");
         console.log("PASS create, reload and remove workspace label");
+        if (!feedback) {
+          await click("sidebar-display-preferences-menu");
+          await click("sidebar-display-label-filter");
+          await click("sidebar-label-manage");
+          const search = ui("workspace-label-manager-search");
+          await search.fill("rgen");
+          await ui("workspace-label-manager-label-Urgent").hover();
+          await click("workspace-label-manager-edit-Urgent");
+          await ui("workspace-label-manager-name").fill("Priority");
+          await click("workspace-label-manager-save");
+          await expect(search).toHaveValue("");
+          try {
+            await expect(ui("workspace-label-manager-label-Priority")).toBeVisible();
+          } finally {
+            await shot("label-rename");
+          }
+          await page.reload();
+          await toggle.waitFor();
+          console.log("PASS filtered label rename returns to unfiltered manager");
+          if (process.argv.includes("--label-manager")) continue;
+        }
         await archiveRow();
         if (feedback) hold = "workspace.archive.undo.request";
         await page.getByRole("button", { name: /^Undo/ }).click();
@@ -733,6 +754,11 @@ for (const scenario of preferencesOnly ? ["git"] : usageOnly ? ["usage"] : scena
           },
         },
       ];
+      if (process.argv.includes("--static-pi")) {
+        const { staticPi } = await import("./static-pi.mjs");
+        await staticPi({ page, ui, click, root, home, sandbox, cli, sessions, transcript });
+        continue;
+      }
       writeFileSync(
         path.join(sessions, "fixture.jsonl"),
         transcript.map((row) => JSON.stringify(row)).join("\n") + "\n",

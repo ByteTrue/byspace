@@ -186,6 +186,8 @@ export class WorkspaceLabelManagerModel extends ObservableModel {
   /** Open the edit view on a label, seeded with what that label currently is. */
   edit(label: WorkspaceLabelDefinition): void {
     if (this.operation) return;
+    // Editing unmounts the search field. Its replacement starts empty on return.
+    this.query = "";
     this.draft = { name: label.name, draftName: label.name, color: label.color };
     this.error = null;
     this.commit();
