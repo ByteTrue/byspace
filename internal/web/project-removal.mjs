@@ -50,7 +50,7 @@ export async function checkRemoval({ page, click, cli, root, home, entry, trees 
   };
   await expect(project).toBeVisible();
   unchanged();
-  await shot(page, kind + "-before");
+  await shot(kind + "-before");
   if (trees) {
     let prompted = false;
     page.once("dialog", async (d) => {
@@ -64,7 +64,7 @@ export async function checkRemoval({ page, click, cli, root, home, entry, trees 
     await expect(notice).toBeVisible();
     await expect(notice).toContainText(entry.name);
     expect(prompted).toBe(false);
-    await shot(page, kind + "-blocked");
+    await shot(kind + "-blocked");
     await page.reload();
     await expect(project).toBeVisible();
     unchanged();
@@ -78,7 +78,7 @@ export async function checkRemoval({ page, click, cli, root, home, entry, trees 
   if (entry) expect(preview).toContain("archive 1 workspace");
   expect(preview).toContain("Remove project?");
   unchanged();
-  await shot(page, kind + "-cancel");
+  await shot(kind + "-cancel");
   expect(await confirm(true)).toBe(preview);
   await expect.poll(() => cli("project", "ls").projects.length).toBe(0);
   await expect(project).toBeHidden();
@@ -99,6 +99,6 @@ export async function checkRemoval({ page, click, cli, root, home, entry, trees 
     db.close();
   }
   preserved();
-  await shot(page, kind + "-removed");
+  await shot(kind + "-removed");
   console.log("PASS", kind, "cancel, confirm, reload, exact archive count, file retained");
 }
