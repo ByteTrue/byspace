@@ -21,6 +21,7 @@
     "typecheck": "tsgo --noEmit",
     "test": "node ./scripts/run-tests.mjs",
     "test:browser": "node ./scripts/run-tests.mjs --project browser",
+    "test:browser:components": "cross-env BYSPACE_LOCAL_COMPONENTS=1 node ./scripts/run-tests.mjs --project browser --reporter=verbose",
     "test:e2e": "node ../../internal/web/workspace.mjs",
     "build": "npm run build:web",
     "build:web": "npm --prefix ../.. run build:app-deps && expo export --platform web",

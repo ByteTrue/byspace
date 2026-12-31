@@ -4,6 +4,7 @@ import { I18nextProvider } from "react-i18next";
 import { View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { afterEach, describe, expect, it } from "vitest";
+import { userEvent } from "vitest/browser";
 import type { SidebarWorkspaceEntry } from "@/hooks/use-sidebar-workspaces-list";
 import { i18n } from "@/i18n/i18next";
 import { CompactViewportContext } from "@/shell-layout/viewport-context";
@@ -53,6 +54,43 @@ function makeWorkspace(): SidebarWorkspaceEntry {
 }
 
 describe("SidebarWorkspaceRowFrame", () => {
+  it("suppresses hover while the row menu is open and restores it on re-entry", async () => {
+    await act(async () => {
+      root.render(
+        <CompactViewportContext.Provider value={true}>
+          <SidebarWorkspaceRowFrame workspace={makeWorkspace()}>
+            {({ isHovered, hoverHandlers, contextMenuOpen, onContextMenuOpenChange }) => (
+              <View testID="hover-row" {...hoverHandlers}>
+                <button
+                  aria-expanded={contextMenuOpen}
+                  data-hovered={isHovered}
+                  onClick={() => onContextMenuOpenChange(!contextMenuOpen)}
+                >
+                  Row menu
+                </button>
+              </View>
+            )}
+          </SidebarWorkspaceRowFrame>
+          <button type="button">Outside</button>
+        </CompactViewportContext.Provider>,
+      );
+    });
+    const [toggle, outside] = container.querySelectorAll("button");
+    await act(async () => userEvent.hover(toggle));
+    expect(toggle.dataset.hovered).toBe("true");
+    await act(async () => userEvent.click(toggle));
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(toggle.dataset.hovered).toBe("false");
+    await act(async () => userEvent.hover(outside));
+    await act(async () => userEvent.hover(toggle));
+    expect(toggle.dataset.hovered).toBe("false");
+    await act(async () => userEvent.click(toggle));
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => userEvent.hover(outside));
+    await act(async () => userEvent.hover(toggle));
+    expect(toggle.dataset.hovered).toBe("true");
+  });
+
   it("ignores touch pointerenter/pointerleave events and bypasses WorkspaceHoverCard when compact", async () => {
     const workspace = makeWorkspace();
     const states: boolean[] = [];

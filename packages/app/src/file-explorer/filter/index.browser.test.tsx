@@ -52,10 +52,12 @@ describe("FileFilterField cross-host isolation", () => {
         throw new Error("Expected both filter inputs to mount");
       }
 
-      await userEvent.click(inputA);
-      await userEvent.type(inputA, "alpha");
-      await userEvent.click(inputB);
-      await userEvent.type(inputB, "beta");
+      await act(async () => {
+        await userEvent.click(inputA);
+        await userEvent.type(inputA, "alpha");
+        await userEvent.click(inputB);
+        await userEvent.type(inputB, "beta");
+      });
 
       await expect
         .poll(() => container.querySelector('[data-testid="query-a"]')?.textContent)
@@ -64,6 +66,22 @@ describe("FileFilterField cross-host isolation", () => {
         .poll(() => container.querySelector('[data-testid="query-b"]')?.textContent)
         .toBe("beta");
 
+      const clear = container.querySelector<HTMLElement>(
+        '[data-testid="pane-a"] [data-testid="files-filter-clear"]',
+      );
+      if (!clear) throw new Error("Expected a clear button for pane A");
+      await act(async () => {
+        await userEvent.click(clear);
+      });
+      expect(inputA.value).toBe("");
+      expect(inputB.value).toBe("beta");
+      expect(container.querySelector('[data-testid="query-a"]')?.textContent).toBe("");
+      expect(container.querySelector('[data-testid="query-b"]')?.textContent).toBe("beta");
+
+      await act(async () => {
+        await userEvent.type(inputA, "again");
+      });
+      expect(inputA.value).toBe("again");
       await act(async () => {
         clearFileFilter(hostA);
       });

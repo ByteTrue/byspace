@@ -28,6 +28,10 @@ function lucideIconStub(file) {
   };
 }`;
 
+// A scoped entry for local component checks. Keep the regular browser suite
+// intact, including the fixtures needed by the transport tests.
+const localComponents = process.env.BYSPACE_LOCAL_COMPONENTS === "1";
+
 export default defineConfig({
   ...(process.env.PASEO_VITEST_CACHE_DIR ? { cacheDir: process.env.PASEO_VITEST_CACHE_DIR } : {}),
   plugins: [
@@ -213,25 +217,36 @@ export default defineConfig({
         test: {
           name: "browser",
           fileParallelism: false,
-          include: ["src/**/*.browser.{test,spec}.{ts,tsx}"],
-          setupFiles: [path.resolve(__dirname, "vitest.browser.setup.ts")],
+          include: localComponents
+            ? [
+                "src/file-explorer/filter/index.browser.test.tsx",
+                "src/components/sidebar/sidebar-workspace-row-content.browser.test.tsx",
+              ]
+            : ["src/**/*.browser.{test,spec}.{ts,tsx}"],
+          setupFiles: localComponents ? [] : [path.resolve(__dirname, "vitest.browser.setup.ts")],
           browser: {
             enabled: true,
-            provider: playwright({
-              launchOptions: {
-                args: [
-                  // Exercise real WebGL glyph rendering on GPU-less CI runners.
-                  "--enable-unsafe-swiftshader",
-                ],
-              },
-            }),
+            // Windows can bind localhost to ::1 while Chromium connects over IPv4.
+            api: { host: "127.0.0.1" },
+            provider: localComponents
+              ? playwright()
+              : playwright({
+                  launchOptions: {
+                    args: [
+                      // Exercise real WebGL glyph rendering on GPU-less CI runners.
+                      "--enable-unsafe-swiftshader",
+                    ],
+                  },
+                }),
             headless: true,
             viewport: { width: 1280, height: 800 },
             connectTimeout: 180_000,
             instances: [{ browser: "chromium" }],
             screenshotDirectory: ".vitest-screenshots",
           },
-          globalSetup: path.resolve(__dirname, "src/runtime/websocket-test-global-setup.ts"),
+          globalSetup: localComponents
+            ? []
+            : path.resolve(__dirname, "src/runtime/websocket-test-global-setup.ts"),
         },
       },
     ],
