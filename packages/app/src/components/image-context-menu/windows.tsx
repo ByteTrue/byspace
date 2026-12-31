@@ -1,3 +1,4 @@
+import { originalPreview } from "@/desktop/attachments/preview-image";
 import { useEffect, useState } from "react";
 import { isWeb } from "@/constants/platform";
 import { usePointerCapabilities } from "@/hooks/pointer-capabilities";
@@ -5,13 +6,13 @@ import { getDesktopWindowChromeMode } from "@/desktop/host";
 import { saveBrowserBlob } from "@/utils/save-local-file";
 import { ImageMenuSurface } from "./index";
 
-type ImageAction = (action: "copy" | "save", png: Blob) => Promise<void>;
+type ImageAction = (action: "copy" | "save", blob: Blob, fileName?: string) => Promise<void>;
 
-const deliver: ImageAction = async (action, png) => {
+const deliver: ImageAction = async (action, blob, fileName) => {
   if (action === "copy") {
-    await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
   } else {
-    saveBrowserBlob(png, "image.png");
+    saveBrowserBlob(blob, fileName ?? "image-snapshot.png");
   }
 };
 
@@ -46,14 +47,20 @@ function eligible(image: HTMLImageElement) {
 interface ImageSelection {
   image: HTMLImageElement;
   source: string;
+  original: ReturnType<typeof originalPreview>;
   x: number;
   y: number;
 }
 
 // Only the already decoded frame. Never fetch or navigate to the source URL.
-async function pixels({ image, source }: ImageSelection) {
+function checkSelection({ image, source }: ImageSelection) {
   if (!navigator.userActivation?.isActive) throw new Error("Image action requires user input");
   if (!eligible(image) || image.currentSrc !== source) throw new Error("Image changed");
+}
+
+async function pixels(selection: ImageSelection) {
+  checkSelection(selection);
+  const { image } = selection;
   const canvas = document.createElement("canvas");
   canvas.width = image.naturalWidth;
   canvas.height = image.naturalHeight;
@@ -87,7 +94,13 @@ export function RenderedImageMenu({ onAction }: { onAction: ImageAction }) {
       )
         return;
       event.preventDefault();
-      setSelection({ image, source: image.currentSrc, x: event.clientX, y: event.clientY });
+      setSelection({
+        image,
+        source: image.currentSrc,
+        original: originalPreview(image.currentSrc),
+        x: event.clientX,
+        y: event.clientY,
+      });
     }
     document.addEventListener("contextmenu", open);
     return () => document.removeEventListener("contextmenu", open);
@@ -99,7 +112,14 @@ export function RenderedImageMenu({ onAction }: { onAction: ImageAction }) {
       anchorRect={{ x: selection.x, y: selection.y, width: 0, height: 0 }}
       onClose={() => setSelection(null)}
       onCopy={async () => onAction("copy", await pixels(selection))}
-      onSave={async () => onAction("save", await pixels(selection))}
+      snapshot={!selection.original}
+      onSave={async () => {
+        if (selection.original) {
+          checkSelection(selection);
+          return onAction("save", selection.original.blob(), selection.original.name);
+        }
+        return onAction("save", await pixels(selection), "image-snapshot.png");
+      }}
     />
   );
 }

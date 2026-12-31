@@ -655,6 +655,7 @@ export const es: TranslationResources = {
     imageActions: {
       copyImage: "Copiar imagen",
       saveImageAs: "Guardar imagen como…",
+      saveSnapshot: "Guardar captura PNG como…",
       imageCopiedLabel: "Imagen",
       copyFailed: "No se pudo copiar la imagen",
       saveFailed: "No se pudo guardar la imagen",

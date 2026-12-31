@@ -651,6 +651,7 @@ export const zhCN: TranslationResources = {
     imageActions: {
       copyImage: "复制图片",
       saveImageAs: "图片另存为…",
+      saveSnapshot: "另存 PNG 快照…",
       imageCopiedLabel: "图片",
       copyFailed: "无法复制图片",
       saveFailed: "无法保存图片",

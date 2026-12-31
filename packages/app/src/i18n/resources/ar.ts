@@ -659,6 +659,7 @@ export const ar: TranslationResources = {
     imageActions: {
       copyImage: "نسخ الصورة",
       saveImageAs: "حفظ الصورة باسم…",
+      saveSnapshot: "حفظ لقطة PNG باسم…",
       imageCopiedLabel: "الصورة",
       copyFailed: "تعذر نسخ الصورة",
       saveFailed: "تعذر حفظ الصورة",

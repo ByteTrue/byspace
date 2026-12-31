@@ -1,3 +1,4 @@
+import { createPreviewObjectUrl, releasePreviewObjectUrl } from "./preview-image";
 import type { AttachmentMetadata } from "@/attachments/types";
 import { fileUriToPath } from "@/attachments/utils";
 import { invokeDesktopCommand } from "@/desktop/electron/invoke";
@@ -37,11 +38,11 @@ export function createBrowserObjectUrlMinter(): ObjectUrlMinter {
       const buffer = new ArrayBuffer(bytes.byteLength);
       new Uint8Array(buffer).set(bytes);
       const blob = new Blob([buffer], { type: mimeType });
-      return URL.createObjectURL(blob);
+      return createPreviewObjectUrl(blob, bytes);
     },
     revoke(url) {
       if (typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
-        URL.revokeObjectURL(url);
+        releasePreviewObjectUrl(url);
       }
     },
   };

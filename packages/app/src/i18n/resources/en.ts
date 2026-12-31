@@ -650,6 +650,7 @@ export const en = {
     imageActions: {
       copyImage: "Copy Image",
       saveImageAs: "Save Image As…",
+      saveSnapshot: "Save PNG Snapshot As…",
       imageCopiedLabel: "Image",
       copyFailed: "Couldn't copy image",
       saveFailed: "Couldn't save image",

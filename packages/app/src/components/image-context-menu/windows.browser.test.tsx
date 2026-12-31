@@ -1,3 +1,4 @@
+import { createBrowserObjectUrlMinter } from "@/desktop/attachments/desktop-preview-url";
 import { EnrichedMarkdownText, preloadMarkdownParser } from "react-native-enriched-markdown";
 import { WEB_RENDERERS } from "@/components/markdown/renderers.web";
 import React from "react";
@@ -5,7 +6,7 @@ import { PortalProvider } from "@gorhom/portal";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, render } from "@testing-library/react";
 import { I18nextProvider } from "react-i18next";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { userEvent } from "vitest/browser";
 import { CoreRegistriesProvider } from "@/core-actions/testing";
 import { ToastApiProvider } from "@/contexts/toast-api-context";
@@ -25,7 +26,7 @@ async function mount({ browser = false, markdown = false } = {}) {
   const context = canvas.getContext("2d")!;
   context.fillStyle = "red";
   context.fillRect(0, 0, 3, 2);
-  const action = vi.fn(async (_kind: string, _blob: Blob) => {});
+  const action = vi.fn(async (_kind: string, _blob: Blob, _name?: string) => {});
   const toast = { show: () => () => {}, copied: vi.fn(), error: vi.fn() };
   const view = render(
     <QueryClientProvider client={new QueryClient()}>
@@ -138,4 +139,95 @@ it("accepts a same-origin object URL and dismisses on an outside click", async (
   } finally {
     URL.revokeObjectURL(src);
   }
+});
+
+// A 1x1 GIF89a with two frames (black, white) and a comment block.
+const animatedGif =
+  "R0lGODlhAQABAIAAAAAAAP///yH+A2FiYwAh+QQACgAAACwAAAAAAQABAAACAkQBACH5BAAKAAAALAAAAAABAAEAAAICTAEAOw==";
+
+async function saveIntent(src: string, snapshot = false) {
+  const { view, image, action } = await mount();
+  image.src = src;
+  await image.decode();
+  await rightClick(image);
+  const item = await view.findByTestId("image-context-menu-save");
+  expect(item.textContent).toContain(snapshot ? "Save PNG Snapshot" : "Save Image As");
+  await act(async () => {
+    await userEvent.click(item);
+  });
+  await expect.poll(() => action.mock.calls.length).toBe(1);
+  const [intent, blob, name] = action.mock.calls[0]!;
+  expect(intent).toBe("save");
+  return { blob, name };
+}
+
+describe.each(["data", "blob"])("%s image source", (source) => {
+  it.each(["png", "jpeg", "webp", "gif"])(
+    "saves original %s bytes and extension",
+    async (format) => {
+      const type = "image/" + format;
+      const canvas = document.createElement("canvas");
+      canvas.width = 3;
+      canvas.height = 2;
+      const uri =
+        format === "gif" ? "data:image/gif;base64," + animatedGif : canvas.toDataURL(type);
+      const bytes = Uint8Array.from(atob(uri.split(",")[1]!), (c) => c.charCodeAt(0));
+      const minter = createBrowserObjectUrlMinter();
+      const src =
+        source === "data" ? uri : minter.tryCreate({ mimeType: type, base64: uri.split(",")[1]! })!;
+      try {
+        const { blob, name } = await saveIntent(src);
+        expect(blob.type).toBe(type);
+        expect(new Uint8Array(await blob.arrayBuffer())).toEqual(bytes);
+        expect(name).toBe("image." + (format === "jpeg" ? "jpg" : format));
+        if (format === "gif") {
+          const decoder = new ImageDecoder({ type, data: await blob.arrayBuffer() });
+          try {
+            await decoder.tracks.ready;
+            expect(decoder.tracks.selectedTrack?.frameCount).toBe(2);
+            const second = await decoder.decode({ frameIndex: 1 });
+            second.image.close();
+          } finally {
+            decoder.close();
+          }
+        }
+      } finally {
+        if (source === "blob") minter.revoke(src);
+      }
+    },
+  );
+});
+
+it("does not save a preview released after the menu opened", async () => {
+  const minter = createBrowserObjectUrlMinter();
+  const src = minter.tryCreate({ mimeType: "image/gif", base64: animatedGif })!;
+  const { view, image, action, toast } = await mount();
+  image.src = src;
+  await image.decode();
+  await rightClick(image);
+  const item = await view.findByTestId("image-context-menu-save");
+  minter.revoke(src);
+  await act(async () => {
+    await userEvent.click(item);
+  });
+  await expect.poll(() => toast.error.mock.calls.length).toBe(1);
+  expect(action).not.toHaveBeenCalled();
+});
+
+it("labels an untracked Blob as a PNG snapshot", async () => {
+  const src = URL.createObjectURL(
+    new Blob([Uint8Array.from(atob(animatedGif), (c) => c.charCodeAt(0))], { type: "image/gif" }),
+  );
+  try {
+    const { blob, name } = await saveIntent(src, true);
+    expect(blob.type).toBe("image/png");
+    expect(name).toBe("image-snapshot.png");
+  } finally {
+    URL.revokeObjectURL(src);
+  }
+});
+it("labels a mismatched data MIME as a PNG snapshot", async () => {
+  const { blob, name } = await saveIntent("data:image/png;base64," + animatedGif, true);
+  expect(blob.type).toBe("image/png");
+  expect(name).toBe("image-snapshot.png");
 });

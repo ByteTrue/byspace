@@ -653,6 +653,7 @@ export const ptBR: TranslationResources = {
     imageActions: {
       copyImage: "Copiar imagem",
       saveImageAs: "Salvar imagem como…",
+      saveSnapshot: "Salvar captura PNG como…",
       imageCopiedLabel: "Imagem",
       copyFailed: "Não foi possível copiar a imagem",
       saveFailed: "Não foi possível salvar a imagem",

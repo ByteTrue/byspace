@@ -101,7 +101,9 @@ export function ImageMenuSurface({
   testID = "image-context-menu",
   onCopy,
   onSave,
+  snapshot = false,
 }: Omit<ImageContextMenuProps, "uri" | "suggestedFileName"> & {
+  snapshot?: boolean;
   onCopy: () => Promise<void>;
   onSave: () => Promise<unknown>;
 }): ReactElement {
@@ -153,7 +155,9 @@ export function ImageMenuSurface({
           {t("workspace.imageActions.copyImage")}
         </ContextMenuItem>
         <ContextMenuItem leading={saveIcon} onSelect={handleSave} testID={`${testID}-save`}>
-          {t("workspace.imageActions.saveImageAs")}
+          {snapshot
+            ? t("workspace.imageActions.saveSnapshot")
+            : t("workspace.imageActions.saveImageAs")}
         </ContextMenuItem>
       </ContextMenuContent>
     </ContextMenu>

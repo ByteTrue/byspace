@@ -652,6 +652,7 @@ export const ko: TranslationResources = {
     imageActions: {
       copyImage: "이미지 복사",
       saveImageAs: "이미지를 다른 이름으로 저장…",
+      saveSnapshot: "PNG 스냅샷을 다른 이름으로 저장…",
       imageCopiedLabel: "이미지",
       copyFailed: "이미지를 복사할 수 없습니다",
       saveFailed: "이미지를 저장할 수 없습니다",

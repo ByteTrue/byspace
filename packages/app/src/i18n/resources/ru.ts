@@ -659,6 +659,7 @@ export const ru: TranslationResources = {
     imageActions: {
       copyImage: "Копировать изображение",
       saveImageAs: "Сохранить изображение как…",
+      saveSnapshot: "Сохранить снимок PNG как…",
       imageCopiedLabel: "Изображение",
       copyFailed: "Не удалось скопировать изображение",
       saveFailed: "Не удалось сохранить изображение",

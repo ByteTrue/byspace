@@ -654,6 +654,7 @@ export const ja: TranslationResources = {
     imageActions: {
       copyImage: "画像をコピー",
       saveImageAs: "名前を付けて画像を保存…",
+      saveSnapshot: "PNG スナップショットを別名で保存…",
       imageCopiedLabel: "画像",
       copyFailed: "画像をコピーできませんでした",
       saveFailed: "画像を保存できませんでした",
