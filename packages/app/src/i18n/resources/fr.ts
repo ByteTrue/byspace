@@ -813,9 +813,12 @@ export const fr: TranslationResources = {
         cancelSelector: "Annuler la sélection d’élément",
         annotateElement: "Annoter l’élément",
         visiblePageConfirmation:
-          "Copier une capture de la page visible dans le presse-papiers ? Cette vue ne permet ni le recadrage par élément ni les annotations.",
+          "Capturer la page visible pour la modifier localement ? Seul le bouton Copier modifie le presse-papiers.",
+        screenshotCrop: "Recadrer",
+        screenshotBox: "Cadre rouge",
+        screenshotUndo: "Annuler la modification",
         visiblePageFailed: "Impossible de capturer la page visible.",
-        copyVisiblePage: "Copier la partie visible de la page dans le presse-papiers",
+        copyVisiblePage: "Modifier la capture",
         inspectInSafari:
           "Pour inspecter cette page, sélectionnez-la dans le menu Développement de Safari.",
         devToolsFailed: "Impossible d’ouvrir les outils de développement",

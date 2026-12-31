@@ -809,9 +809,12 @@ export const ptBR: TranslationResources = {
         cancelSelector: "Cancelar seletor de elemento",
         annotateElement: "Anotar elemento",
         visiblePageConfirmation:
-          "Copiar uma captura da página visível para a área de transferência? Esta visualização não permite recortar elementos nem adicionar anotações.",
+          "Capturar a página visível para edição local? Só Copiar altera a área de transferência.",
+        screenshotCrop: "Recortar",
+        screenshotBox: "Moldura vermelha",
+        screenshotUndo: "Desfazer",
         visiblePageFailed: "Não foi possível capturar a página visível.",
-        copyVisiblePage: "Copiar a página visível para a área de transferência",
+        copyVisiblePage: "Editar captura",
         inspectInSafari:
           "Selecione esta página no menu Desenvolvedor do Safari para inspecioná-la.",
         devToolsFailed: "Não foi possível abrir as ferramentas de desenvolvimento",

@@ -1,3 +1,4 @@
+import { editScreenshot } from "./screenshot-editor";
 import { captureMode, copyVisiblePage } from "./capture";
 import { DEFAULT_BROWSER_PROFILE_SLUG, useBrowserProfileCatalog } from "../profiles";
 import { ProfileSelector } from "./profile-selector.electron";
@@ -1594,6 +1595,8 @@ export function BrowserPane({
     startElementSelector("annotate");
   }, [cancelElementSelector, selectorActive, startElementSelector]);
 
+  const editorRef = useRef<AbortController | null>(null);
+  useEffect(() => () => editorRef.current?.abort(), [browserId, isPresented]);
   const screenshotLabel =
     screenshotMode === "page"
       ? t("workspace.browser.controls.copyVisiblePage")
@@ -1611,21 +1614,41 @@ export function BrowserPane({
     const ask = desktop?.dialog?.ask;
     const id = browserIdRef.current;
     if (screenshotMode === "page" && capture && ask) {
+      if (editorRef.current) return;
+      const editor = new AbortController();
+      editorRef.current = editor;
       void copyVisiblePage(
         () =>
           ask(t("workspace.browser.controls.visiblePageConfirmation"), {
             title: "BySpace",
-            okLabel: t("common.actions.copy"),
+            okLabel: screenshotLabel,
             cancelLabel: t("common.actions.cancel"),
           }),
-        () => capture(id),
+        () => (editor.signal.aborted ? Promise.resolve("") : capture(id)),
         async (data) => {
           const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
           await navigator.clipboard.write([
-            new ClipboardItem({ "image/png": new Blob([bytes], { type: "image/png" }) }),
+            new ClipboardItem({
+              "image/png": new Blob([bytes], { type: "image/png" }),
+            }),
           ]);
         },
+        (png) =>
+          editScreenshot(
+            png,
+            {
+              title: screenshotLabel,
+              crop: t("workspace.browser.controls.screenshotCrop"),
+              box: t("workspace.browser.controls.screenshotBox"),
+              undo: t("workspace.browser.controls.screenshotUndo"),
+              copy: t("common.actions.copy"),
+              cancel: t("common.actions.cancel"),
+            },
+            editor.signal,
+          ),
       ).then((status) => {
+        editorRef.current = null;
+        if (editor.signal.aborted) return;
         if (status === "copied")
           toastRef.current?.show(t("workspace.browser.controls.screenshotCopied"), {
             variant: "success",
@@ -1636,7 +1659,15 @@ export function BrowserPane({
           toastRef.current?.error(t("workspace.browser.controls.screenshotFailed"));
       });
     }
-  }, [cancelElementSelector, selectorActive, startElementSelector, desktop, screenshotMode, t]);
+  }, [
+    cancelElementSelector,
+    selectorActive,
+    startElementSelector,
+    desktop,
+    screenshotMode,
+    screenshotLabel,
+    t,
+  ]);
 
   const handleOpenDevTools = useCallback(() => {
     const currentBrowserId = browserIdRef.current;
