@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"time"
 
@@ -155,28 +156,38 @@ func (g *windowGeometry) bind(s *shell, win *application.WebviewWindow) {
 		}
 	}
 	var once sync.Once
-	// Screen.GetAll is populated during App.Run, after the launch window is
-	// constructed. Restore normal bounds before applying maximization.
+	// Windows has already applied geometry before showing. Other platforms
+	// construct their launch window before the screen list is populated.
 	shown := func(*application.WindowEvent) {
 		once.Do(func() {
-			state, ok := g.load(s.app.Screen.GetAll())
-			if ok {
-				if state.X != nil && state.Y != nil {
-					win.SetBounds(application.Rect{X: *state.X, Y: *state.Y, Width: state.Width, Height: state.Height})
-				} else {
-					win.SetSize(state.Width, state.Height)
-					win.Center()
+			if runtime.GOOS == "windows" {
+				bounds := win.Bounds()
+				g.mu.Lock()
+				if g.latest.Width == 0 {
+					g.latest = normalState(bounds)
 				}
+				g.ready = true
+				g.mu.Unlock()
 			} else {
-				state = normalState(win.Bounds())
+				state, ok := g.load(s.app.Screen.GetAll())
+				if ok {
+					if state.X != nil && state.Y != nil {
+						win.SetBounds(application.Rect{X: *state.X, Y: *state.Y, Width: state.Width, Height: state.Height})
+					} else {
+						win.SetSize(state.Width, state.Height)
+						win.Center()
+					}
+				} else {
+					state = normalState(win.Bounds())
+				}
+				if state.Maximized {
+					win.Maximise()
+				}
+				g.mu.Lock()
+				g.latest = state
+				g.ready = true
+				g.mu.Unlock()
 			}
-			if state.Maximized {
-				win.Maximise()
-			}
-			g.mu.Lock()
-			g.latest = state
-			g.ready = true
-			g.mu.Unlock()
 			if warning := s.host.preferenceWarning; warning != "" {
 				dialog := s.app.Dialog.Warning().AttachToWindow(win).SetTitle("BySpace").SetMessage(warning)
 				dialog.AddButton("OK").SetAsDefault()

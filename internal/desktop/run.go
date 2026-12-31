@@ -84,7 +84,14 @@ func Run(ctx context.Context, home string, target fields) error {
 		},
 	})
 	s.menu()
-	s.openWindow("", target, s.geometry)
+	if runtime.GOOS == "windows" {
+		// Wails populates Screen and Env while starting the platform app.
+		s.app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
+			s.openWindow("", target, s.geometry)
+		})
+	} else {
+		s.openWindow("", target, s.geometry)
+	}
 	done := context.AfterFunc(ctx, s.app.Quit)
 	defer done()
 	return s.app.Run()
@@ -101,10 +108,48 @@ func (s *shell) open(project string, target fields) {
 	s.openWindow(project, target, launchGeometry(s.host.home, false))
 }
 
-func (s *shell) openWindow(project string, target fields, geometry *windowGeometry) {
+func (s *shell) startupOptions(geometry *windowGeometry, screens []*application.Screen, dark bool) application.WebviewWindowOptions {
 	// Wails only attaches the Windows application menu to a framed window.
 	opts := application.WebviewWindowOptions{Title: "BySpace", URL: "/", Width: 1200, Height: 800, MinWidth: minWindowWidth, MinHeight: minWindowHeight, Frameless: runtime.GOOS == "linux", UseApplicationMenu: true, EnableFileDrop: true}
-	win := s.app.Window.NewWithOptions(opts)
+	if runtime.GOOS == "windows" {
+		opts.BackgroundColour = s.host.startupColor(dark)
+		if geometry != nil && len(screens) > 0 {
+			if state, ok := geometry.load(screens); ok {
+				geometry.mu.Lock()
+				geometry.latest = state
+				geometry.mu.Unlock()
+				opts.Width, opts.Height = state.Width, state.Height
+				if state.X != nil && state.Y != nil {
+					opts.InitialPosition = application.WindowXY
+					opts.X, opts.Y = *state.X, *state.Y
+				}
+				// Wails 3.2 applies StartState before positioning. Place the hidden
+				// normal window first so restoring from maximized keeps its bounds.
+				opts.Hidden = state.Maximized
+			}
+		}
+	}
+	return opts
+}
+
+func (s *shell) openWindow(project string, target fields, geometry *windowGeometry) {
+	var screens []*application.Screen
+	dark := false
+	if runtime.GOOS == "windows" {
+		screens = s.app.Screen.GetAll()
+		dark = s.app.Env.IsDarkMode()
+	}
+	opts := s.startupOptions(geometry, screens, dark)
+	primary := runtime.GOOS == "windows" && geometry != nil
+	var win *application.WebviewWindow
+	if primary {
+		// The event loop is already running. Register handlers before Run
+		// so the initial show and runtime-ready events cannot be missed.
+		win = application.NewWindow(opts)
+		s.app.Window.Add(win)
+	} else {
+		win = s.app.Window.NewWithOptions(opts)
+	}
 	if geometry != nil {
 		geometry.bind(s, win)
 	}
@@ -162,6 +207,17 @@ func (s *shell) openWindow(project string, target fields, geometry *windowGeomet
 		s.windows.Delete(win.ID())
 		go v.session.Close()
 	})
+	if primary {
+		runLaunchWindow(win, opts.Hidden)
+	}
+}
+
+func runLaunchWindow(win application.Window, restoreMaximized bool) {
+	win.Run()
+	if restoreMaximized {
+		win.Maximise()
+		win.Show()
+	}
 }
 
 func (s *shell) handle(win application.Window, raw string, origin *application.OriginInfo) {
@@ -208,9 +264,9 @@ func (s *shell) handle(win application.Window, raw string, origin *application.O
 
 func (s *shell) invoke(win application.Window, v *view, origin *application.OriginInfo, cmd string, args json.RawMessage) (any, error) {
 	var a struct {
-		PendingOpenProjectPath, Title, DefaultPath, Message, OkLabel, CancelLabel, URL, BackgroundColor string
-		Enabled, Directory, Multiple, CreateDirectory                                                   bool
-		Filters                                                                                         []struct {
+		PendingOpenProjectPath, Title, DefaultPath, Message, OkLabel, CancelLabel, URL string
+		Enabled, Directory, Multiple, CreateDirectory                                  bool
+		Filters                                                                        []struct {
 			Name       string
 			Extensions []string
 		}
@@ -258,8 +314,15 @@ func (s *shell) invoke(win application.Window, v *view, origin *application.Orig
 	case "isFullscreen":
 		return win.IsFullscreen(), nil
 	case "updateChrome":
-		if c, err := strconv.ParseUint(strings.TrimPrefix(a.BackgroundColor, "#"), 16, 32); err == nil && len(a.BackgroundColor) == 7 {
-			win.SetBackgroundColour(application.NewRGB(uint8(c>>16), uint8(c>>8), uint8(c)))
+		var chrome startupChrome
+		if err := json.Unmarshal(args, &chrome); err != nil {
+			return nil, err
+		}
+		if rgb, ok := opaqueRGB(chrome.BackgroundColor); ok {
+			win.SetBackgroundColour(rgb)
+			if runtime.GOOS == "windows" {
+				return nil, s.host.rememberChrome(chrome)
+			}
 		}
 	case "openDialog":
 		d := s.app.Dialog.OpenFile().AttachToWindow(win).SetTitle(a.Title).CanChooseFiles(!a.Directory).CanChooseDirectories(a.Directory).CanCreateDirectories(a.CreateDirectory)

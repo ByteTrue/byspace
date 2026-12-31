@@ -17,7 +17,9 @@ import (
 
 type editor struct{ id, label, exe string }
 
-func (s *shell) menu() {
+func (s *shell) menu() { s.app.Menu.Set(s.desktopMenu()) }
+
+func (s *shell) desktopMenu() *application.Menu {
 	m := application.NewMenu()
 	if runtime.GOOS == "darwin" {
 		m.AddRole(application.AppMenu)
@@ -31,13 +33,21 @@ func (s *shell) menu() {
 		// preload.js handles this key and suppresses repeats and shortcut capture.
 		// Use the Win32 menu hint column without registering a second handler.
 		newWindow.SetLabel("New Window\tCtrl+Shift+N")
+		// Wails dispatches native accelerators before the recorder sees keydown.
+		// Keep clickable menu roles, but handle these keys in each window's preload.
+		for role, hint := range map[application.Role]string{application.ZoomIn: "Ctrl+=", application.ZoomOut: "Ctrl+-", application.ResetZoom: "Ctrl+0"} {
+			if item := m.FindByRole(role); item != nil {
+				item.RemoveAccelerator()
+				item.SetLabel(item.Label() + "\t" + hint)
+			}
+		}
 		// The workspace owns Ctrl+W for closing the current tab. Keep the
 		// native Close action available from Window without stealing that key.
 		if closeItem := m.FindByRole(application.CloseWindow); closeItem != nil {
 			closeItem.RemoveAccelerator()
 		}
 	}
-	s.app.Menu.Set(m)
+	return m
 }
 
 func (s *shell) edit(win application.Window, command string, args json.RawMessage) (any, error) {

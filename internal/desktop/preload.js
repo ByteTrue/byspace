@@ -72,6 +72,9 @@
     setBadgeCount: (count) => invoke("setBadgeCount", { count }),
     onResized: (callback) => on("resized", callback),
   };
+  // The runtime's default Window is bound to this webview. Never look up a
+  // window by name, notification data, or the active desktop window.
+  const currentWindow = async () => (await import("/wails/runtime.js")).Window;
   let capturing = false;
   window.addEventListener("keydown", (e) => {
     if (
@@ -82,6 +85,25 @@
       e.altKey
     )
       return;
+    if (platform === "windows" && e.isTrusted && !e.metaKey) {
+      const zoom =
+        e.key === "+" || (!e.shiftKey && e.key === "=")
+          ? "ZoomIn"
+          : !e.shiftKey && e.key === "-"
+          ? "ZoomOut"
+          : !e.shiftKey && e.key === "0"
+          ? "ZoomReset"
+          : null;
+      if (zoom) {
+        e.preventDefault();
+        void currentWindow()
+          .then((win) => {
+            if (!capturing) return win[zoom]();
+          })
+          .catch(() => console.warn("Window zoom unavailable"));
+        return;
+      }
+    }
     if (e.key.toLowerCase() === "n" && e.shiftKey) {
       e.preventDefault();
       if (!e.repeat) void invoke("openNew");
@@ -337,11 +359,25 @@
         });
         notification.addEventListener(
           "click",
-          () => {
-            window.focus();
+          async (event) => {
+            if (platform === "windows") {
+              if (!event.isTrusted) return;
+              try {
+                const win = await currentWindow();
+                if (await win.IsMinimised()) await win.UnMinimise();
+                await win.Focus();
+              } catch {
+                window.focus();
+              }
+            } else {
+              window.focus();
+            }
             const target = notification.data;
             if (target && typeof target === "object" && Object.keys(target).length) {
-              window.__byspaceReply({ event: "notification-click", value: { data: target } });
+              window.__byspaceReply({
+                event: "notification-click",
+                value: { data: target },
+              });
             }
           },
           { once: true },

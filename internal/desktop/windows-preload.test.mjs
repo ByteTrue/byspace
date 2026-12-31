@@ -8,24 +8,37 @@ const source = readFileSync(new URL("preload.js", import.meta.url), "utf8").repl
   "windows",
 );
 
-function desktop() {
+function desktop(runtime = {}, Notification) {
   const messages = [];
   const handlers = {};
   function addEventListener(event, callback) {
     handlers[event] = callback;
   }
   const window = {
+    focus() {},
+    Notification,
     addEventListener,
     chrome: {
       webview: {
         postMessage(value) {
-          messages.push(JSON.parse(value).command);
+          const { command, id } = JSON.parse(value);
+          messages.push(command);
+          if (command === "get_desktop_settings") {
+            queueMicrotask(() =>
+              window.__byspaceReply({
+                id,
+                value: { notifications: { playSound: false } },
+              }),
+            );
+          }
         },
       },
     },
   };
   window.top = window;
-  runInNewContext(source, {
+  runInNewContext(source.replace('import("/wails/runtime.js")', "Promise.resolve(runtime)"), {
+    runtime,
+    Notification,
     window,
     document: { addEventListener },
     location: { origin: "http://wails.localhost" },
@@ -69,4 +82,84 @@ test("Ctrl+Shift+N opens one window even with Caps Lock and key repeat", async (
   await host.menu.setCapturingShortcut(true);
   assert.equal(keydown(), false);
   assert.deepEqual(messages, ["openNew", "openNew"]);
+});
+
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+test("Windows zoom keys follow capture in the sending window only", async () => {
+  const calls = [];
+  const a = desktop({
+    Window: {
+      ZoomIn: () => calls.push("in"),
+      ZoomOut: () => calls.push("out"),
+      ZoomReset: () => calls.push("reset"),
+    },
+  });
+  const b = desktop({ Window: { ZoomIn: () => calls.push("other") } });
+  const key = (key) => ({ key, shiftKey: false, isTrusted: true });
+  await a.host.menu.setCapturingShortcut(true);
+  for (const k of ["=", "-", "0"]) assert.equal(a.keydown(key(k)), false);
+  assert.equal(b.keydown(key("=")), true);
+  await a.host.menu.setCapturingShortcut(false);
+  for (const k of ["=", "-", "0"]) assert.equal(a.keydown(key(k)), true);
+  for (const modifier of [
+    { key: "p" },
+    { altKey: true },
+    { metaKey: true },
+    { isTrusted: false },
+    { isComposing: true },
+    { defaultPrevented: true },
+    { ctrlKey: false },
+    { shiftKey: true },
+  ]) {
+    assert.equal(a.keydown({ ...key("="), ...modifier }), false);
+  }
+  await settle();
+  assert.deepEqual(calls, ["other", "in", "out", "reset"]);
+  assert.deepEqual(a.messages, []);
+});
+
+test("Windows notification restores only its originating window on trusted click", async () => {
+  const calls = [];
+  const shown = [];
+  class Notice {
+    static permission = "granted";
+    constructor(title, options) {
+      this.data = options.data;
+      shown.push(this);
+    }
+    addEventListener(type, fn, options) {
+      assert.equal(type, "click");
+      assert.equal(options.once, true);
+      this.click = fn;
+    }
+  }
+  let minimized = true;
+  const a = desktop(
+    {
+      Window: {
+        IsMinimised: () => minimized,
+        UnMinimise: () => calls.push("restore"),
+        Focus: () => calls.push("focus"),
+      },
+    },
+    Notice,
+  );
+  const b = desktop({ Window: { Focus: () => calls.push("other") } }, Notice);
+  b.host.events.on("notification-click", () => assert.fail("wrong window"));
+  a.host.events.on("notification-click", ({ data }) => calls.push(data.name));
+  for (const [trusted, name] of [
+    [false, "synthetic"],
+    [true, "first"],
+    [true, "second"],
+  ]) {
+    await a.host.notification.sendNotification({
+      title: "Sample",
+      data: { name },
+    });
+    shown.at(-1).click({ isTrusted: trusted });
+    await settle();
+    if (trusted) minimized = false;
+  }
+  assert.deepEqual(calls, ["restore", "focus", "first", "focus", "second"]);
 });
