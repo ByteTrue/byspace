@@ -88,6 +88,7 @@ func (a *access) serverInfo(p *peer) result {
 		"permissions": current.Permissions, "currentAccount": current.summary(),
 		"currentCredentialId": credentialID,
 		"features": result{
+			"projectSuggestions":  p.private && p.account == "owner" && current.can("workspace.read"),
 			"pushTokenRevocation": true, "pushNotificationPreferences": true,
 			"speechSettings": true, "mcpServer": true, "mcpServerOAuth": true,
 			"liveHeartbeats": true, "backgroundAgents": true, "providerSubagents": true, "providerSubagentArchive": true, "agentDetach": true, "daemonToolsConfig": true, "skillManagement": true, "agentProfiles": true, "metadataGenerationInstructions": true, "defaultSystemPrompt": true,

@@ -1731,6 +1731,8 @@ export const ja: TranslationResources = {
         archived: "ワークスペースをアーカイブしました",
         archivedCount: "{{count}}件のワークスペースをアーカイブしました",
         undoArchive: "元に戻す",
+        restoring: "復元中です。再読み込みせずにお待ちください。",
+        undoConfirmed: "アーカイブを取り消しました",
         undoArchiveFailed: "アーカイブを元に戻せませんでした",
         archivedDirectoryLeftBehind:
           "ワークスペースをアーカイブしました。フォルダーはディスクに残っています: {{path}}",

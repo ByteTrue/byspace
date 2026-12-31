@@ -1719,6 +1719,8 @@ export const zhCN: TranslationResources = {
         archived: "工作区已归档",
         archivedCount: "已归档 {{count}} 个工作区",
         undoArchive: "撤销",
+        restoring: "正在恢复，请稍后再刷新。",
+        undoConfirmed: "已撤销归档",
         undoArchiveFailed: "无法撤销归档",
         archivedDirectoryLeftBehind: "工作区已归档。其文件夹仍在磁盘上：{{path}}",
       },

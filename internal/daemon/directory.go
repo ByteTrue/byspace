@@ -12,9 +12,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 type directoryRequest struct {
+	Providers           []string
+	Since               string
 	IncludeBackground   bool
 	BaseRef             string
 	CustomName          json.RawMessage
@@ -92,6 +95,10 @@ func (a *access) directoryFrame(p *peer, raw []byte) bool {
 		return false
 	}
 	permission, ok := directoryPermissions[hdr.Type]
+	// Project history is available only through the existing private desktop pipe.
+	if hdr.Type == "project.suggestions.request" && p.private && p.account == "owner" {
+		permission, ok = "workspace.read", true
+	}
 	if !ok {
 		return false
 	}
@@ -158,6 +165,12 @@ type directoryTx struct {
 }
 
 func (a *access) directory(p *peer, r directoryRequest) (result, error) {
+	if r.Type == "project.suggestions.request" {
+		if p == nil || !p.private || p.account != "owner" || !a.caller(p).can("workspace.read") {
+			return nil, denied
+		}
+		return a.localProjectSuggestions(r, time.Now())
+	}
 	if len(a.cleaningTree) > 0 && directoryPermissions[r.Type] == "workspace.manage" {
 		return nil, errors.New("cleanup_in_progress: Wait for worktree cleanup")
 	}

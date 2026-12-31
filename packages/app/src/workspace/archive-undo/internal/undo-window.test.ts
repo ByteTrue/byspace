@@ -246,11 +246,14 @@ describe("archiveWorkspaceWithUndo", () => {
       row: storedWorkspace("a"),
       undoRequested: host.undoRequested("a"),
       toast: toast.shownTestID,
-    }).toEqual({ row: workspace("a"), undoRequested: true, toast: null });
+    }).toEqual({ row: workspace("a"), undoRequested: true, toast: "workspace-undo-pending" });
 
     host.finishArchive("a", { canceled: true, error: "Workspace archive was undone" });
     await archive;
+    expect(toast.shownMessage).toBe("Restoring… Wait before reloading.");
     host.finishUndo("a");
+    await expect.poll(() => toast.shownTestID).toBe("workspace-undo-confirmed");
+    expect(toast.shownMessage).toBe("Archive undone");
     toast.timeOut();
 
     expect({ committed, errors: toast.errors, row: storedWorkspace("a") }).toEqual({
@@ -258,6 +261,20 @@ describe("archiveWorkspaceWithUndo", () => {
       errors: [],
       row: workspace("a"),
     });
+  });
+
+  it("a late confirmation does not replace a newer toast", async () => {
+    const host = createClient();
+    const toast = createToastHost();
+    const archive = startArchive({ host, toast, workspaceId: "a", committed: [] });
+    host.finishArchive("a");
+    await archive;
+    expect(undoLatestWorkspaceArchive()).toBe(true);
+    expect(toast.shownTestID).toBe("workspace-undo-pending");
+    toast.api.show("Another action", { testID: "newer" });
+    host.finishUndo("a");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(toast.shownTestID).toBe("newer");
   });
 
   it("does not claim Cmd+Z when no archive can be undone", async () => {
@@ -375,7 +392,7 @@ describe("archiveWorkspacesWithUndo", () => {
       b: workspace("b"),
       undoA: true,
       undoB: true,
-      toast: null,
+      toast: "workspace-undo-pending",
     });
 
     host.finishArchive("a", { canceled: true });

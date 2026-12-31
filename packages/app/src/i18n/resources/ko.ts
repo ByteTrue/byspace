@@ -1728,6 +1728,8 @@ export const ko: TranslationResources = {
         archived: "워크스페이스를 보관했습니다",
         archivedCount: "워크스페이스 {{count}}개를 보관했습니다",
         undoArchive: "실행 취소",
+        restoring: "복원 중입니다. 새로 고침하지 말고 기다려 주세요.",
+        undoConfirmed: "보관을 취소했습니다",
         undoArchiveFailed: "보관을 취소하지 못했습니다",
         archivedDirectoryLeftBehind:
           "워크스페이스를 보관했습니다. 폴더가 아직 디스크에 있습니다: {{path}}",

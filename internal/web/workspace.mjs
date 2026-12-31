@@ -147,9 +147,34 @@ for (const scenario of usageOnly ? ["usage"] : scenarios) {
     await ctx.route("**/*", (r) =>
       new URL(r.request().url()).origin === origin ? r.continue() : r.abort(),
     );
-    await ctx.routeWebSocket("**/*", (s) =>
-      new URL(s.url()).origin === origin.replace("http:", "ws:") ? s.connectToServer() : s.close(),
-    );
+    // Optional timing fixture. Only delay archive/undo within this disposable host.
+    const feedback = scenario === "plain" && process.argv.includes("--archive-feedback");
+    let hold, release;
+    let missing = false;
+    const forwardHeldRequest = async () => {
+      await expect.poll(() => typeof release).toBe("function");
+      const send = release;
+      release = undefined;
+      send();
+    };
+    await ctx.routeWebSocket("**/*", (s) => {
+      if (new URL(s.url()).origin !== origin.replace("http:", "ws:")) return s.close();
+      const remote = s.connectToServer();
+      if (!feedback) return;
+      s.onMessage((data) => {
+        if (typeof data === "string" && hold && data.includes(hold)) {
+          const frame = JSON.parse(data);
+          if (frame.message?.type === hold) {
+            hold = null;
+            // Exercise the real Go refusal for a nonexistent synthetic ID.
+            if (missing) frame.message.workspaceId = "wks_missing_fixture";
+            release = () => remote.send(JSON.stringify(frame));
+            return;
+          }
+        }
+        remote.send(data);
+      });
+    });
     const page = await ctx.newPage();
     page.setDefaultTimeout(25000);
     const ui = (id) => page.getByTestId(id).filter({ visible: true }).first();
@@ -446,12 +471,25 @@ for (const scenario of usageOnly ? ["usage"] : scenarios) {
           const entry = cli("workspace", "ls").entries.find((w) => w.id === workspaceId);
           return !entry ? "absent" : entry.archivingAt ? "archiving" : "active";
         };
+        const shot = async (name) => {
+          if (process.env.BYSPACE_TEST_SHOTS)
+            await page.screenshot({
+              path: path.join(process.env.BYSPACE_TEST_SHOTS, "feedback-" + name + ".png"),
+            });
+        };
         const archiveRow = async () => {
+          if (feedback) hold = "archive_workspace_request";
           page.once("dialog", (d) => void d.accept());
           await row.hover();
           await click("sidebar-workspace-archive-button-" + key);
           await expect(row).toBeHidden();
+          if (feedback) {
+            await expect(ui("workspace-archived-toast")).toContainText("Archiving...");
+            await shot("archiving");
+            await forwardHeldRequest();
+          }
           await expect.poll(hostState).toBe("absent");
+          await expect(ui("workspace-archived-toast")).toContainText("Workspace archived");
         };
         const renameWorkspace = async () => {
           await row.hover();
@@ -495,8 +533,18 @@ for (const scenario of usageOnly ? ["usage"] : scenarios) {
         await page.keyboard.press("Escape");
         console.log("PASS create, reload and remove workspace label");
         await archiveRow();
+        if (feedback) hold = "workspace.archive.undo.request";
         await page.getByRole("button", { name: /^Undo/ }).click();
         await expect(row).toBeVisible();
+        if (feedback) {
+          await expect(ui("workspace-undo-pending")).toContainText("Restoring");
+          await expect(ui("workspace-undo-confirmed")).toBeHidden();
+          assert.equal(hostState(), "absent");
+          await shot("pending");
+          await forwardHeldRequest();
+        }
+        await expect(ui("workspace-undo-confirmed")).toHaveText("Archive undone");
+        if (feedback) await shot("confirmed");
         await expect.poll(hostState).toBe("active");
         await page.reload();
         await expect(row).toBeVisible({ timeout: 15000 });
@@ -505,6 +553,22 @@ for (const scenario of usageOnly ? ["usage"] : scenarios) {
         await expect(row).toContainText("Draft workspace");
         console.log("PASS archive, Undo and reload preserve workspace identity and files");
         await archiveRow();
+        if (feedback) {
+          missing = true;
+          hold = "workspace.archive.undo.request";
+          await page.getByRole("button", { name: /^Undo/ }).click();
+          await expect(ui("workspace-undo-pending")).toBeVisible();
+          await forwardHeldRequest();
+          await expect(
+            page.getByText("Couldn't undo the archive", { exact: true }).first(),
+          ).toBeVisible();
+          await expect(row).toBeHidden();
+          assert.equal(hostState(), "absent");
+          await shot("refused");
+          console.log(
+            "PASS held requests: archiving, restoring before Go, confirmed after Go and rejection rollback",
+          );
+        }
         const { checkArchive } = await import("./archive.mjs");
         await checkArchive({
           page,

@@ -1732,6 +1732,8 @@ export const ptBR: TranslationResources = {
         archived: "Workspace arquivado",
         archivedCount: "{{count}} workspaces arquivados",
         undoArchive: "Desfazer",
+        restoring: "Restaurando… Aguarde antes de recarregar.",
+        undoConfirmed: "Arquivamento desfeito",
         undoArchiveFailed: "Não foi possível desfazer o arquivamento",
         archivedDirectoryLeftBehind:
           "Workspace arquivado. A pasta dele continua no disco: {{path}}",

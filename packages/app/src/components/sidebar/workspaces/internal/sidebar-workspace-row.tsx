@@ -1,4 +1,5 @@
 import { sidebarMetrics, SIDEBAR_CONTENT_END_INSET } from "@/components/sidebar/sidebar-metrics";
+import { useWorkspaceArchiveUndoRunning } from "@/workspace/archive-undo";
 import { useWorkspaceRowPress } from "../../../../../modules/paseo-press-feedback";
 import { memo, useCallback, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -149,8 +150,9 @@ function SidebarWorkspaceRowBound({
   const isArchiving =
     workspace.archivingAt !== null || isHidingWorkspace || archiveController.isConfirming;
   useViewportWindowHold(rename.isRenaming || isHidingWorkspace || archiveController.isConfirming);
+  const restoring = useWorkspaceArchiveUndoRunning(workspace);
   const showArchiveIndicator =
-    workspace.archivingAt !== null || archiveController.isShowingArchiveIndicator;
+    restoring || workspace.archivingAt !== null || archiveController.isShowingArchiveIndicator;
 
   const handleArchive = useCallback(() => {
     if (isArchiving) return;
@@ -206,7 +208,9 @@ function SidebarWorkspaceRowBound({
         showArchiveIndicator={showArchiveIndicator}
         archiveLabel={t("sidebar.workspace.actions.archive")}
         archiveStatus={showArchiveIndicator ? "pending" : "idle"}
-        archivePendingLabel={t("sidebar.workspace.actions.archiving")}
+        archivePendingLabel={
+          restoring ? t("sidebar.archived.unarchiving") : t("sidebar.workspace.actions.archiving")
+        }
         onSelectWorkspace={handleSelectWorkspace}
         onArchive={handleArchive}
         onCopyBranchName={workspace.currentBranch ? handleCopyBranchName : undefined}

@@ -1759,6 +1759,8 @@ export const ru: TranslationResources = {
         archived: "Рабочее пространство архивировано",
         archivedCount: "Архивировано рабочих пространств: {{count}}",
         undoArchive: "Отменить",
+        restoring: "Восстановление… Подождите перед перезагрузкой.",
+        undoConfirmed: "Архивация отменена",
         undoArchiveFailed: "Не удалось отменить архивацию",
         archivedDirectoryLeftBehind:
           "Рабочее пространство архивировано. Его папка осталась на диске: {{path}}",

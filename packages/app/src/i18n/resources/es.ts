@@ -1736,6 +1736,8 @@ export const es: TranslationResources = {
         archived: "Espacio de trabajo archivado",
         archivedCount: "{{count}} espacios de trabajo archivados",
         undoArchive: "Deshacer",
+        restoring: "Restaurando… Espera antes de recargar.",
+        undoConfirmed: "Archivado deshecho",
         undoArchiveFailed: "No se pudo deshacer el archivado",
         archivedDirectoryLeftBehind:
           "Espacio de trabajo archivado. Su carpeta sigue en el disco: {{path}}",

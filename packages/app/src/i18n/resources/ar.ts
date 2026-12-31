@@ -1779,6 +1779,8 @@ export const ar: TranslationResources = {
         archived: "تمت أرشفة مساحة العمل",
         archivedCount: "تمت أرشفة {{count}} مساحات عمل",
         undoArchive: "تراجع",
+        restoring: "جارٍ الاستعادة… انتظر قبل إعادة التحميل.",
+        undoConfirmed: "تم التراجع عن الأرشفة",
         undoArchiveFailed: "تعذّر التراجع عن الأرشفة",
         archivedDirectoryLeftBehind: "تمت أرشفة مساحة العمل. لا يزال مجلدها على القرص: {{path}}",
       },

@@ -174,7 +174,12 @@ class UndoWindow {
     const note = this.deriveToastNote();
     const remainingCount = this.input.entries.filter((entry) => !entry.failed).length;
     this.dismissToast = this.input.toast.show(
-      <WorkspaceArchivedToast count={remainingCount} message={note.message} onUndo={this.undo} />,
+      <WorkspaceArchivedToast
+        count={remainingCount}
+        pending={this.input.entries.some((entry) => !entry.failed && !entry.archived)}
+        message={note.message}
+        onUndo={this.undo}
+      />,
       {
         variant: note.variant,
         layout: "action",
@@ -220,6 +225,9 @@ class UndoWindow {
       this.recordDirectoryLeftBehind(outcome.directoryLeftBehind);
     }
     if (this.phase === "closed") this.commitEntry(entry);
+    if (!outcome.directoryLeftBehind && isWindowActiveOnHost(this, this.input.toast)) {
+      this.renderToast({ refreshTimer: false });
+    }
   }
 
   /**
@@ -277,6 +285,15 @@ class UndoWindow {
     this.dismissToast();
     this.input.onSettled(this.input.toast);
     const undoable = this.input.entries.filter((entry) => !entry.failed);
+    const { toast } = this.input;
+    let visible = true;
+    const dismiss = toast.show(i18n.t("sidebar.workspace.toasts.restoring"), {
+      durationMs: null,
+      testID: "workspace-undo-pending",
+      onDismiss: () => {
+        visible = false;
+      },
+    });
     void (async () => {
       const results = await Promise.allSettled(
         undoable.map((entry) => undoWorkspaceArchiveOptimistically(entry)),
@@ -284,9 +301,22 @@ class UndoWindow {
       const failed = results.filter(
         (result): result is PromiseRejectedResult => result.status === "rejected",
       );
+      // A newer action may own this toast slot. Never replace its Undo button.
       if (failed.length > 0) {
-        console.warn("[workspace-archive-undo] undo failed", failed[0]?.reason);
-        this.input.toast.error(i18n.t("sidebar.workspace.toasts.undoArchiveFailed"));
+        const report = () => toast.error(i18n.t("sidebar.workspace.toasts.undoArchiveFailed"));
+        if (visible) dismiss();
+        if (toast.whenIdle) toast.whenIdle(report);
+        else report();
+      } else if (visible) {
+        dismiss();
+        if (
+          !activeWindowByHost.has(toast) &&
+          undoable.every((entry) => isWorkspaceListed(entry.workspace))
+        ) {
+          toast.show(i18n.t("sidebar.workspace.toasts.undoConfirmed"), {
+            testID: "workspace-undo-confirmed",
+          });
+        }
       }
     })();
     return true;

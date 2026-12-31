@@ -1742,6 +1742,8 @@ export const fr: TranslationResources = {
         archived: "Espace de travail archivé",
         archivedCount: "{{count}} espaces de travail archivés",
         undoArchive: "Annuler",
+        restoring: "Restauration en cours… Patientez avant de recharger.",
+        undoConfirmed: "Archivage annulé",
         undoArchiveFailed: "Impossible d’annuler l’archivage",
         archivedDirectoryLeftBehind:
           "Espace de travail archivé. Son dossier est toujours sur le disque : {{path}}",
