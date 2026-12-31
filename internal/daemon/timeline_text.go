@@ -1,10 +1,16 @@
 package daemon
 
 import (
-	"html"
-	"regexp"
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"maps"
 	"strings"
+	"unicode"
 	"unicode/utf16"
+	"unicode/utf8"
+
+	md "github.com/ByteTrue/byspace/third_party/rsc-markdown"
 )
 
 // Match the client's 120 UTF-16 unit budget without splitting a surrogate pair.
@@ -23,79 +29,168 @@ func promptPreview(text string) string {
 	return text
 }
 
-// A small, non-rendering Markdown subset for discovery. Never resolve resources.
-// Keep code literal and strip inline link destinations before matching prose.
-var (
-	inlineParts = regexp.MustCompile("`[^`\\n]+`|!?\\[[^\\]\\n]*\\]\\((?:[^()\\n]|\\([^()\\n]*\\))*\\)")
-	decoration  = regexp.MustCompile(`\*\*([^*\n]+)\*\*|__([^_\n]+)__|\*([^*\n]+)\*|~~([^~\n]+)~~`)
-	blockMarker = regexp.MustCompile(`^ {0,3}(?:#{1,6}|>|[-+*]|[0-9]{1,9}[.)])[ \t]+`)
-)
+// ECMAScript /iu uses Unicode simple folding, not lowercasing (notably for
+// final sigma, long s and dotted I). Only the timeline matcher uses this key.
+func timelineKey(text string) string {
+	fields := strings.FieldsFunc(text, func(r rune) bool {
+		return r == '\ufeff' || r != '\u0085' && unicode.IsSpace(r)
+	})
+	return strings.Map(func(r rune) rune {
+		if r < 128 {
+			if r >= 'a' && r <= 'z' {
+				return r - 'a' + 'A'
+			}
+			return r
+		}
+		key := r
+		for other := unicode.SimpleFold(r); other != r; other = unicode.SimpleFold(other) {
+			key = min(key, other)
+		}
+		return key
+	}, strings.Join(fields, " "))
+}
 
-func inlineText(text string) string {
-	if !strings.ContainsAny(text, "*~_&[`") {
+// The reference projects plain messages within a 256 KiB serialized item
+// budget. Only shorten the search copy, never the stored text or prompt index.
+func searchPrefix(item result, text string) string {
+	const budget = 256 << 10
+	meta := maps.Clone(item)
+	meta["text"] = ""
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if enc.Encode(meta) != nil {
+		return ""
+	}
+	available := budget - (buf.Len() - 1)
+	if available <= 0 {
+		return ""
+	}
+	// JSON string content bytes (excluding quotes).
+	size := func(r rune) int {
+		switch r {
+		case '"', '\\', '\b', '\f', '\n', '\r', '\t':
+			return 2
+		}
+		if r < 32 {
+			return 6
+		}
+		return utf8.RuneLen(r)
+	}
+	total := 0
+	for _, r := range text {
+		total += size(r)
+	}
+	if total <= available {
 		return text
 	}
-	var out strings.Builder
-	prose := func(s string) { out.WriteString(html.UnescapeString(decoration.ReplaceAllString(s, "$1$2$3$4"))) }
-	last := 0
-	for _, pair := range inlineParts.FindAllStringIndex(text, -1) {
-		prose(text[last:pair[0]])
-		token := text[pair[0]:pair[1]]
-		switch token[0] {
-		case '`':
-			out.WriteString(token[1 : len(token)-1])
-		case '[':
-			prose(token[1:strings.Index(token, "](")])
+	marker := func(n int) string {
+		if n < 1024 {
+			return fmt.Sprintf("…[truncated %d B]", n)
 		}
-		last = pair[1]
+		if n < 1<<20 {
+			return fmt.Sprintf("…[truncated %.1f KB]", float64(n)/1024)
+		}
+		return fmt.Sprintf("…[truncated %.1f MB]", float64(n)/(1<<20))
 	}
-	prose(text[last:])
-	return out.String()
+	suffix := marker(total)
+	if available < len(suffix) {
+		return ""
+	}
+	if strings.HasPrefix(text, "data:") {
+		return suffix
+	}
+	used := 0
+	for i, r := range text {
+		if used+size(r) > available-len(suffix) {
+			return text[:i] + marker(total-used)
+		}
+		used += size(r)
+	}
+	return text
+}
+
+// Read only the visible text nodes. No HTML output, image content, link
+// destinations, titles, or code execution. Plain angle-bracket text stays
+// visible as in markdown-it with html:false.
+func appendVisible(out *strings.Builder, nodes []md.Inline) {
+	for _, node := range nodes {
+		switch n := node.(type) {
+		case *md.Plain:
+			out.WriteString(n.Text)
+		case *md.Escaped:
+			out.WriteString(n.Text)
+		case *md.Code:
+			out.WriteString(n.Text)
+		case *md.AutoLink:
+			out.WriteString(n.Text)
+		case *md.HardBreak, *md.SoftBreak:
+			out.WriteByte('\n')
+		case *md.Strong:
+			appendVisible(out, n.Inner)
+		case *md.Emph:
+			appendVisible(out, n.Inner)
+		case *md.Link:
+			appendVisible(out, n.Inner)
+		case *md.Del:
+			// markdown-it requires two tildes for strikethrough.
+			if n.Marker == "~" {
+				out.WriteByte('~')
+			}
+			appendVisible(out, n.Inner)
+			if n.Marker == "~" {
+				out.WriteByte('~')
+			}
+		}
+	}
 }
 
 func markdownMatches(text, query string) int {
-	var block strings.Builder
-	total := 0
-	flush := func() {
-		if block.Len() > 0 {
-			total += strings.Count(normalizeSearch(block.String()), query)
-			block.Reset()
-		}
-	}
-	fence := ""
+	// The parser pads short table rows to the width of the header. Bound
+	// even the worst-case number of padded cells for a sparse message.
+	lines, width := 0, 0
 	for line := range strings.SplitSeq(text, "\n") {
-		trimmed := strings.TrimSpace(line)
-		if fence != "" {
-			if strings.HasPrefix(trimmed, fence) && strings.Trim(trimmed, fence[:1]) == "" {
-				flush()
-				fence = ""
-				continue
-			}
-		} else {
-			if trimmed == "" {
-				flush()
-				continue
-			}
-			if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
-				flush()
-				fence = trimmed[:len(trimmed)-len(strings.TrimLeft(trimmed, trimmed[:1]))]
-				continue
-			}
-			marker := blockMarker.FindString(line)
-			if marker != "" {
-				flush()
-				line = line[len(marker):]
-			}
-			line = inlineText(line)
-			if strings.HasPrefix(strings.TrimSpace(marker), "#") {
-				block.WriteString(line)
-				flush()
-				continue
+		lines++
+		width = max(width, strings.Count(line, "|")+1)
+	}
+	parser := md.Parser{Table: width <= 65536/max(1, lines), Strikethrough: true}
+	total := 0
+	count := func(s string) { total += strings.Count(timelineKey(s), query) }
+	inline := func(t *md.Text) {
+		var b strings.Builder
+		appendVisible(&b, t.Inline)
+		count(b.String())
+	}
+	var visit func([]md.Block)
+	visit = func(blocks []md.Block) {
+		for _, block := range blocks {
+			switch n := block.(type) {
+			case *md.Text:
+				inline(n)
+			case *md.Paragraph:
+				inline(n.Text)
+			case *md.Heading:
+				inline(n.Text)
+			case *md.Quote:
+				visit(n.Blocks)
+			case *md.List:
+				visit(n.Items)
+			case *md.Item:
+				visit(n.Blocks)
+			case *md.CodeBlock:
+				count(strings.Join(n.Text, "\n"))
+			case *md.Table:
+				for _, cell := range n.Header {
+					inline(cell)
+				}
+				for _, row := range n.Rows {
+					for _, cell := range row {
+						inline(cell)
+					}
+				}
 			}
 		}
-		block.WriteString(line)
-		block.WriteByte('\n')
 	}
-	flush()
+	visit(parser.Parse(text).Blocks)
 	return total
 }

@@ -53,7 +53,7 @@ func (a *access) timelineIndex(r agentRead) (result, error) {
 		return a.forkContext(r, s)
 	}
 	prompts, locations := []result{}, []result{}
-	query := normalizeSearch(r.Query)
+	query := timelineKey(r.Query)
 	out["nextCursor"] = nil
 	rows, e := a.db.Query("SELECT seq,entry FROM visible_rows WHERE agent=? AND anchor>? ORDER BY anchor", id, r.Cursor.Seq)
 	if e != nil {
@@ -84,12 +84,15 @@ func (a *access) timelineIndex(r agentRead) (result, error) {
 		if query == "" {
 			break
 		}
+		if len(raw) > 256<<10 {
+			text = searchPrefix(item, text)
+		}
 		text = strings.ReplaceAll(text, "\r", "")
 		count := 0
 		if item["type"] == "assistant_message" {
 			count = markdownMatches(text, query)
 		} else {
-			count = strings.Count(normalizeSearch(text), query)
+			count = strings.Count(timelineKey(text), query)
 		}
 		if count == 0 {
 			continue
