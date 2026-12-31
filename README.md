@@ -30,7 +30,7 @@ On Apple Silicon macOS install the Xcode command line tools. On Linux x86-64 ins
 
 The development commands share `.dev/byspace-home` and initially use `127.0.0.1:6868`. Web development explicitly enables the UI and disables Relay. Run the executable directly with `--help` for normal use. A new regular installation uses `~/.byspace` and port 6867 with Web and Relay off. Do not point it at an upstream installation. See also the [Docker guide](public-docs/server/docker.md).
 
-After Go-only edits, run `npm run build:wails` (desktop) or `npm run build:go` (headless) to reuse the exports. Rebuild fully after Expo changes. Run `npm run test:entry` after building. `npm test` runs `npm run test:go` (`go test ./...`) followed by `npm run test:workspaces` (JavaScript workspaces). Check the headless entry separately with `go test -tags headless ./cmd/byspace -run TestHeadlessEntryPoint`.
+After Go-only edits, run `npm run build:wails` (desktop) or `npm run build:go` (headless) to reuse the exports. Rebuild fully after Expo changes. Run `npm run test:entry` after building. `npm test` runs `npm run test:go` (`go test ./cmd/... ./internal/... ./third_party/...`) followed by `npm run test:workspaces` (JavaScript workspaces). Check the headless entry separately with `go test -tags headless ./cmd/byspace -run TestHeadlessEntryPoint`.
 
 ## Attribution
 
