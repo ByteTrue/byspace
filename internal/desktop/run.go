@@ -94,7 +94,8 @@ func post(win application.Window, msg fields) {
 }
 
 func (s *shell) open(project string, target fields) {
-	opts := application.WebviewWindowOptions{Title: "BySpace", URL: "/", Width: 1280, Height: 820, MinWidth: 480, MinHeight: 380, Frameless: runtime.GOOS != "darwin", UseApplicationMenu: true, EnableFileDrop: true}
+	// Wails only attaches the Windows application menu to a framed window.
+	opts := application.WebviewWindowOptions{Title: "BySpace", URL: "/", Width: 1280, Height: 820, MinWidth: 480, MinHeight: 380, Frameless: runtime.GOOS == "linux", UseApplicationMenu: true, EnableFileDrop: true}
 	var bounds application.Rect
 	b, _ := os.ReadFile(filepath.Join(s.host.home, "window.json"))
 	if json.Unmarshal(b, &bounds) == nil && bounds.Width >= 480 && bounds.Height >= 380 {

@@ -82,13 +82,14 @@
       e.altKey
     )
       return;
-    if (e.key === "N" && e.shiftKey) {
+    if (e.key.toLowerCase() === "n" && e.shiftKey && !e.repeat) {
       e.preventDefault();
       void invoke("openNew");
     }
   });
   document.addEventListener("mousedown", (e) => {
-    if (e.button !== 0 || !e.target.closest("[data-window-drag-region]")) return;
+    if (platform === "windows" || e.button !== 0 || !e.target.closest("[data-window-drag-region]"))
+      return;
     if (e.detail === 2) void current.toggleMaximize();
     else sendNative("wails:drag");
   });
@@ -310,7 +311,7 @@
     browser,
     webUtils: { prepareDrop, getPathForFile: (file) => droppedPaths.get(file) ?? "" },
     platform: webkit ? platform : "win32",
-    windowChromeMode: { darwin: "native-mac", linux: "custom-linux" }[platform] ?? "custom-windows",
+    windowChromeMode: { darwin: "native-mac", linux: "custom-linux" }[platform] ?? "native-windows",
     invoke,
     events: { on },
     window: { getCurrentWindow: () => current, openNew: action("openNew") },

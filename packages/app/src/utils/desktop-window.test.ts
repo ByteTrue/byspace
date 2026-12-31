@@ -23,6 +23,16 @@ describe("window chrome", () => {
     });
   });
 
+  it("leaves the Wails content area clear below the Windows menu bar", () => {
+    expect(
+      resolveWindowChromeObstruction({
+        mode: "native-windows",
+        isFullscreen: false,
+        topBand: null,
+      }),
+    ).toEqual({ topLeft: null, topRight: null });
+  });
+
   it("places native controls in their physical top corner", () => {
     expect(
       resolveWindowChromeObstruction({ mode: "native-mac", isFullscreen: false, topBand: null }),
