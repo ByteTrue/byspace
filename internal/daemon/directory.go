@@ -48,7 +48,7 @@ type directoryRequest struct {
 		Limit  int
 		Cursor string
 	}
-	Sort []struct{ Key, Direction string }
+	Sort []workspaceSort
 
 	Type, RequestID, Cwd, Query, ParentPath, Name, MatchMode string
 	IncludeFiles                                             bool
@@ -206,6 +206,14 @@ func (a *access) directory(p *peer, r directoryRequest) (result, error) {
 	}()
 	out, err := d.run(r)
 	if err != nil {
+		// Return the typed failure without committing a partially registered project.
+		if r.Type == "project.create_directory.request" && out["errorCode"] == "registration_failed" {
+			return out, nil
+		}
+		if r.Type == "project.add.request" && out != nil {
+			out["error"] = "Failed to add project"
+			return out, nil
+		}
 		return nil, err
 	}
 	if r.Type == "paseo_worktree_archive_request" && out["success"] != true {
@@ -373,27 +381,51 @@ func (d *directoryTx) run(r directoryRequest) (result, error) {
 		out := result{"project": nil, "error": nil, "errorCode": nil}
 		if r.Type == "project.create_directory.request" {
 			out["directoryPath"] = nil
-			parent := expand(r.ParentPath)
-			if !filepath.IsLocal(r.Name) || filepath.Base(r.Name) != r.Name || strings.TrimSpace(r.Name) == "" || r.Name == "." || strings.ContainsAny(r.Name, "/\\:") {
+			parent := expand(strings.TrimSpace(r.ParentPath))
+			if !filepath.IsLocal(r.Name) || filepath.Base(r.Name) != r.Name || strings.TrimSpace(r.Name) == "" || r.Name != strings.TrimSpace(r.Name) || strings.ContainsRune(r.Name, 0) || r.Name == "." || strings.ContainsAny(r.Name, "/\\:") {
 				out["error"], out["errorCode"] = "Invalid folder name", "invalid_name"
 				return out, nil
 			}
-			if !isDir(parent) {
+			if info, e := os.Stat(parent); e != nil || !info.IsDir() {
 				out["error"], out["errorCode"] = "Parent directory not found", "parent_directory_not_found"
+				if errors.Is(e, os.ErrPermission) {
+					out["error"], out["errorCode"] = "Permission denied reading parent directory", "permission_denied"
+				}
 				return out, nil
 			}
 			path = filepath.Join(parent, r.Name)
+			out["directoryPath"] = path
 			if err := os.Mkdir(path, 0755); err != nil {
 				code := "filesystem_error"
 				if errors.Is(err, os.ErrExist) {
 					code = "directory_exists"
+				} else if errors.Is(err, os.ErrNotExist) {
+					code = "parent_directory_not_found"
 				} else if errors.Is(err, os.ErrPermission) {
 					code = "permission_denied"
 				}
 				out["error"], out["errorCode"] = err.Error(), code
 				return out, nil
 			}
-			out["directoryPath"] = path
+			// Only roll back the empty directory created by this request.
+			created, statErr := os.Lstat(path)
+			var project result
+			var e error
+			if statErr == nil && created.IsDir() {
+				project, e = d.project(path)
+			} else {
+				e = errors.New("new project directory unavailable")
+			}
+			if e != nil {
+				out["errorCode"] = "registration_failed"
+				out["error"] = "Failed to register project. Directory retained."
+				if current, stat := os.Lstat(path); stat == nil && statErr == nil && current.IsDir() && os.SameFile(created, current) && os.Remove(path) == nil {
+					out["error"] = "Failed to register project"
+				}
+				return out, e
+			}
+			out["project"] = project
+			return out, nil
 		}
 		if !isDir(path) {
 			out["error"], out["errorCode"] = "Directory not found: "+path, "directory_not_found"

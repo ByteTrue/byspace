@@ -4,13 +4,10 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -38,11 +35,13 @@ func decodeWorkspace(data []byte, dst *result) error {
 	return nil
 }
 
+var errWorkspaceNotFound = errors.New("workspace_not_found: Workspace not found")
+
 func (d *directoryTx) loadWorkspace(id string) (result, error) {
 	var b []byte
 	err := d.QueryRow("SELECT descriptor FROM workspaces WHERE id=? AND archived IS NULL", id).Scan(&b)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, errors.New("workspace_not_found: Workspace not found")
+		return nil, errWorkspaceNotFound
 	}
 	if err != nil {
 		return nil, err
@@ -94,6 +93,12 @@ func (d *directoryTx) workspace(r directoryRequest) (result, error) {
 			return result{"workspace": nil, "error": err.Error()}, nil
 		}
 		return result{"workspace": w, "error": nil}, nil
+	}
+	if errors.Is(err, errWorkspaceNotFound) {
+		field := map[string]string{"workspace.title.set.request": "title", "workspace.pin.set.request": "pinnedAt", "workspace.metadata.update.request": "metadata"}[r.Type]
+		if field != "" {
+			return result{"workspaceId": r.WorkspaceID, "accepted": false, field: nil, "error": "Workspace not found"}, nil
+		}
 	}
 	if err != nil {
 		return nil, err
@@ -282,7 +287,9 @@ func (d *directoryTx) workspaces(r directoryRequest) (result, error) {
 	}
 	sync["removals"] = removals
 	if r.Page.Cursor == "" {
-		rows, err = d.Query("SELECT descriptor FROM projects WHERE NOT EXISTS(SELECT 1 FROM workspaces WHERE project=projects.id AND archived IS NULL)")
+		rows, err = d.Query(`SELECT descriptor FROM projects WHERE (?='' OR id=?) AND NOT EXISTS(
+ SELECT 1 FROM workspaces WHERE project=projects.id AND archived IS NULL AND (? OR coalesce(json_extract(descriptor,'$.background'),0)=0))`,
+			strings.TrimSpace(r.Filter.ProjectID), strings.TrimSpace(r.Filter.ProjectID), r.Filter.IncludeBackground)
 		if err != nil {
 			return nil, err
 		}
@@ -302,39 +309,10 @@ func (d *directoryTx) workspaces(r directoryRequest) (result, error) {
 			return nil, err
 		}
 	}
-	slices.SortStableFunc(entries, func(a, b result) int {
-		for _, s := range r.Sort {
-			k := map[string]string{"name": "name", "project_id": "projectId", "activity_at": "activityAt", "status_priority": "status"}[s.Key]
-			n := strings.Compare(fmt.Sprint(a[k]), fmt.Sprint(b[k]))
-			if n != 0 {
-				if s.Direction == "desc" {
-					return -n
-				}
-				return n
-			}
-		}
-		return 0
-	})
-	total := len(entries)
-	start := 0
-	if r.Page.Cursor != "" {
-		start, err = strconv.Atoi(r.Page.Cursor)
-		if err != nil || start < 0 || start > total {
-			return nil, errors.New("invalid_cursor: Invalid page cursor")
-		}
+	if r.Sync != nil {
+		return result{"entries": entries, "emptyProjects": empty, "sync": sync, "pageInfo": result{"totalCount": len(entries), "hasMore": false, "nextCursor": nil, "prevCursor": nil}}, nil
 	}
-	end := total
-	if r.Page.Limit > 0 && r.Page.Limit <= 200 {
-		end = min(total, start+r.Page.Limit)
-	}
-	page := result{"totalCount": total, "hasMore": end < total, "nextCursor": nil, "prevCursor": nil}
-	if end < total {
-		page["nextCursor"] = strconv.Itoa(end)
-	}
-	if start > 0 {
-		page["prevCursor"] = strconv.Itoa(max(0, start-r.Page.Limit))
-	}
-	return result{"entries": entries[start:end], "pageInfo": page, "emptyProjects": empty, "sync": sync}, nil
+	return workspacePage(r, entries, empty)
 }
 
 type workspaceFilter struct {
@@ -343,19 +321,20 @@ type workspaceFilter struct {
 }
 
 func (f workspaceFilter) matches(w result) bool {
-	if f.ProjectID != "" && w["projectId"] != f.ProjectID || f.Cwd != "" && w["workspaceDirectory"] != expand(f.Cwd) || !f.IncludeBackground && w["background"] == true {
+	if id := strings.TrimSpace(f.ProjectID); id != "" && w["projectId"] != id {
 		return false
 	}
-	q := strings.ToLower(strings.TrimSpace(f.Query))
-	if q == "" || q == w["id"] {
-		return true
-	}
-	for _, k := range []string{"name", "projectDisplayName", "branch", "labels", "status"} {
-		if w[k] != nil && strings.Contains(strings.ToLower(fmt.Sprint(w[k])), q) {
-			return true
+	if cwd := strings.TrimSpace(f.Cwd); cwd != "" {
+		root := expand(cwd)
+		rel, err := filepath.Rel(root, str(w["workspaceDirectory"]))
+		if root == "" || err != nil || !filepath.IsLocal(rel) {
+			return false
 		}
 	}
-	return false
+	if !f.IncludeBackground && w["background"] == true {
+		return false
+	}
+	return workspaceMatchClass(w, f.Query) != historyMiss
 }
 
 type workspaceView struct {

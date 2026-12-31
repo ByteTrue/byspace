@@ -69,6 +69,19 @@ func (a *access) agentList(r agentRead) (result, error) {
 	if e = rows.Err(); e != nil {
 		return nil, e
 	}
+	if r.Type == "fetch_agent_history_request" {
+		// The passive history UI uses time order. Leave live status ranking alone.
+		supported := true
+		for _, s := range r.Sort {
+			if !slices.Contains([]string{"created_at", "updated_at", "archived_at", "title"}, s.Key) {
+				supported = false
+				break
+			}
+		}
+		if supported {
+			return passiveHistoryPage(r, entries)
+		}
+	}
 	if len(r.Sort) > 0 {
 		slices.SortStableFunc(entries, func(l, h result) int {
 			for _, k := range r.Sort {

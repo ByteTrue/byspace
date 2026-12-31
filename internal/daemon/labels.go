@@ -15,6 +15,9 @@ func validColor(value string) bool {
 
 func (d *directoryTx) labels(r directoryRequest) (result, error) {
 	if r.Type == "workspace.label.list.request" {
+		if delta, err := d.labelDelta(r); err != nil || delta != nil {
+			return delta, err
+		}
 		rows, err := d.Query("SELECT name,color FROM workspace_labels ORDER BY rowid")
 		if err != nil {
 			return nil, err
@@ -66,7 +69,10 @@ func (d *directoryTx) labels(r directoryRequest) (result, error) {
 			}
 		}
 		labels, _ := w["labels"].([]any)
-		i := slices.Index(labels, any(name))
+		if labels == nil {
+			labels = []any{}
+		}
+		i := slices.IndexFunc(labels, func(x any) bool { return strings.ToLower(normalizeLabel(str(x))) == key })
 		if i < 0 && r.Assigned {
 			labels = append(labels, name)
 		} else if i >= 0 && !r.Assigned {
@@ -91,6 +97,7 @@ func (d *directoryTx) labels(r directoryRequest) (result, error) {
 	replacement := ""
 	inspect := r.Type == "workspace.label.delete.inspect.request"
 	if r.Type == "workspace.label.update.request" {
+		originalColor := color
 		replacement = name
 		if r.NewName != nil {
 			replacement = normalizeLabel(*r.NewName)
@@ -103,6 +110,9 @@ func (d *directoryTx) labels(r directoryRequest) (result, error) {
 				return nil, errors.New("invalid_color: Invalid label color")
 			}
 			color = r.Color
+		}
+		if replacement == name && (r.Color == "" || r.Color == originalColor) {
+			return result{"label": result{"name": name, "color": color}, "affectedWorkspaceCount": 0}, nil
 		}
 		newKey := strings.ToLower(replacement)
 		if newKey != key {
@@ -141,52 +151,81 @@ func (d *directoryTx) publishLabel() error {
 	}
 	d.labelHead++
 	d.labelEvent["generation"], d.labelEvent["seq"] = d.generation, d.labelHead
+	if err := d.recordLabelChange(); err != nil {
+		return err
+	}
 	_, err := d.Exec("UPDATE directory_state SET label_head=?", d.labelHead)
 	return err
 }
 
-// Only matching rows enter memory. Archived assignments change atomically
-// with the catalog, without being reintroduced into the active directory.
+// Match the protocol's normalized label key even for older mixed-case assignments.
+// Close the read cursor before updating rows in the same table.
 func (d *directoryTx) rewriteLabels(name, replacement string, inspect bool) (int, error) {
-	rows, err := d.Query(`SELECT descriptor,archived FROM workspaces WHERE EXISTS(SELECT 1 FROM json_each(descriptor,'$.labels') WHERE value=?)`, name)
+	rows, err := d.Query(`SELECT id,archived,json_extract(descriptor,'$.labels') FROM workspaces WHERE json_array_length(descriptor,'$.labels')>0`)
 	if err != nil {
 		return 0, err
 	}
 	defer rows.Close()
+	type edit struct {
+		id       string
+		archived bool
+		labels   []string
+	}
+	var edits []edit
+	key := strings.ToLower(normalizeLabel(name))
 	count := 0
 	for rows.Next() {
-		count++
-		if inspect {
+		var id string
+		var archived sql.NullString
+		var b []byte
+		if err = rows.Scan(&id, &archived, &b); err != nil {
+			return 0, err
+		}
+		var labels []string
+		if err = json.Unmarshal(b, &labels); err != nil {
+			return 0, err
+		}
+		next := labels[:0]
+		changed := false
+		for _, label := range labels {
+			if strings.ToLower(normalizeLabel(label)) != key {
+				next = append(next, label)
+				continue
+			}
+			changed = true
+			if replacement != "" {
+				next = append(next, replacement)
+			}
+		}
+		if !changed {
 			continue
 		}
-		var b []byte
-		var archived sql.NullString
-		if err = rows.Scan(&b, &archived); err != nil {
-			return 0, err
+		count++
+		if !inspect {
+			edits = append(edits, edit{id, archived.Valid, next})
 		}
-		var w result
-		if err = json.Unmarshal(b, &w); err != nil {
-			return 0, err
-		}
-		labels := w["labels"].([]any)
-		i := slices.Index(labels, any(name))
-		if replacement == "" {
-			labels = slices.Delete(labels, i, i+1)
-		} else {
-			labels[i] = replacement
-		}
-		w["labels"] = labels
-		if archived.Valid {
-			raw, e := json.Marshal(w)
+	}
+	if err = rows.Err(); err != nil {
+		return 0, err
+	}
+	for _, item := range edits {
+		if item.archived {
+			raw, e := json.Marshal(item.labels)
 			if e != nil {
 				return 0, e
 			}
-			if _, err = d.Exec("UPDATE workspaces SET descriptor=? WHERE id=?", string(raw), w["id"]); err != nil {
-				return 0, err
+			_, err = d.Exec("UPDATE workspaces SET descriptor=json_set(descriptor,'$.labels',json(?),'$.updatedAt',?) WHERE id=? AND archived IS NOT NULL", string(raw), nowISO(), item.id)
+		} else {
+			w, e := d.loadWorkspace(item.id)
+			if e != nil {
+				return 0, e
 			}
-		} else if err = d.storeWorkspace(w, nil); err != nil {
+			w["labels"] = item.labels
+			err = d.storeWorkspace(w, nil)
+		}
+		if err != nil {
 			return 0, err
 		}
 	}
-	return count, rows.Err()
+	return count, nil
 }
