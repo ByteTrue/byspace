@@ -9,7 +9,9 @@ import (
 	"image/png"
 	"io/fs"
 	"net/http"
+	"os"
 	"path"
+	"slices"
 	"strings"
 )
 
@@ -31,10 +33,16 @@ func (d *directoryTx) projectIcon(r directoryRequest) (result, error) {
 	}
 	if err := d.QueryRow(query, key).Scan(&id, &root, &desc); err != nil {
 		if r.Type == "project_icon_request" && d.QueryRow("SELECT cwd FROM workspaces WHERE cwd=? AND archived IS NULL", key).Scan(&root) == nil {
-			out["icon"] = d.a.automaticIcon(root)
+			out["icon"] = d.a.automaticIcon(root, false)
 			return out, nil
 		}
 		out["error"] = "Project not found"
+		return out, nil
+	}
+	// The legacy cwd request only resolves local files. The exact registered
+	// root match above is still required before examining a project directory.
+	if r.Type == "project_icon_request" {
+		out["icon"] = d.a.automaticIcon(root, true)
 		return out, nil
 	}
 	if r.Type != "project.icon.set.request" {
@@ -42,7 +50,7 @@ func (d *directoryTx) projectIcon(r directoryRequest) (result, error) {
 		if d.QueryRow("SELECT data,mime FROM project_icons WHERE project=?", id).Scan(&icon.Data, &icon.MIME) == nil {
 			out["icon"] = icon
 		} else {
-			out["icon"] = d.a.automaticIcon(root)
+			out["icon"] = d.a.automaticIcon(root, true)
 		}
 		return out, nil
 	}
@@ -200,43 +208,149 @@ func projectIconPNGFrame(b []byte) []byte {
 	return best
 }
 
-func (a *access) automaticIcon(cwd string) *avatar {
-	root, e := a.openWorkspaceRoot(cwd)
-	if e != nil {
+var iconPriorityDirs = []string{"public", "static", "priv/static", "assets", "images", "img"}
+var iconPatterns = []string{
+	"favicon.svg", "favicon.png", "favicon-*.svg", "favicon-*.png", "favico.svg", "favico.png",
+	"icon.svg", "icon.png", "app-icon.svg", "app-icon.png", "apple-touch-icon*.png", "icon-*.png",
+	"android-chrome-*.png", "safari-pinned-tab.svg", "mstile-*.png", "logo.svg", "logo.png", "favicon.ico", "favico.ico",
+}
+
+// Read a bounded directory snapshot under the same project root. Check every
+// component before opening and verify the opened directory's identity.
+func iconEntries(root *os.Root, dir string) []fs.DirEntry {
+	st, err := safeEntry(root, dir)
+	if err != nil || !st.IsDir() {
+		return nil
+	}
+	f, err := root.Open(dir)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	actual, err := f.Stat()
+	if err != nil || !os.SameFile(st, actual) {
+		return nil
+	}
+	entries, err := f.ReadDir(512)
+	if err != nil {
+		return nil
+	}
+	slices.SortFunc(entries, func(a, b fs.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
+	return entries
+}
+
+func iconPackage(entry fs.DirEntry) bool {
+	name := strings.ToLower(entry.Name())
+	if !entry.IsDir() || strings.HasPrefix(name, ".") {
+		return false
+	}
+	switch name {
+	case "node_modules", "dist", "build", "coverage", "vendor", "src", "lib", "test", "tests", "__tests__":
+		return false
+	}
+	return true
+}
+
+func (a *access) automaticIcon(cwd string, registeredProject bool) *avatar {
+	root, err := a.openWorkspaceRoot(cwd)
+	if err != nil {
 		return nil
 	}
 	defer root.Close()
-	for _, dir := range []string{"public", "static", "priv/static", "assets", "images", "img", "."} {
-		if _, e := safeEntry(root, dir); e != nil {
-			continue
+	// No recursive walk. Only registered projects get the package pass.
+	remaining := 32
+	search := func(dir string) *avatar {
+		if remaining == 0 {
+			return nil
 		}
-		entries, e := fs.ReadDir(root.FS(), dir)
-		if e != nil {
-			continue
-		}
-		for _, pattern := range []string{"favicon.svg", "favicon.png", "favicon-*.svg", "favicon-*.png", "favico.svg", "favico.png", "icon.svg", "icon.png", "app-icon.svg", "app-icon.png", "apple-touch-icon*.png", "icon-*.png", "android-chrome-*.png", "safari-pinned-tab.svg", "mstile-*.png", "logo.svg", "logo.png", "favicon.ico", "favico.ico"} {
+		entries := iconEntries(root, dir)
+		for _, pattern := range iconPatterns {
 			for _, entry := range entries {
-				if ok, _ := path.Match(pattern, entry.Name()); !ok {
+				if ok, _ := path.Match(pattern, entry.Name()); !ok || !entry.Type().IsRegular() {
 					continue
 				}
+				if remaining == 0 {
+					return nil
+				}
+				remaining--
 				_, b, e := readEntry(root, path.Join(dir, entry.Name()), 32<<10)
 				if e != nil {
 					continue
 				}
-				mime := http.DetectContentType(b)
-				if mime == "image/x-icon" {
-					if frame := projectIconPNGFrame(b); frame != nil {
-						b, mime = frame, "image/png"
-					}
+				if icon := automaticImage(entry.Name(), b); icon != nil {
+					return icon
 				}
-				if path.Ext(pattern) == ".svg" && strings.Contains(string(b), "<svg") {
-					mime = "image/svg+xml"
+			}
+		}
+		return nil
+	}
+	priority := func(base string) *avatar {
+		for _, dir := range iconPriorityDirs {
+			if icon := search(path.Join(base, dir)); icon != nil {
+				return icon
+			}
+		}
+		return nil
+	}
+	if icon := priority("."); icon != nil {
+		return icon
+	}
+	if registeredProject {
+		packages := 16
+		for _, parent := range []string{"packages", "apps"} {
+			for _, entry := range iconEntries(root, parent) {
+				if packages == 0 || remaining == 0 {
+					break
 				}
-				if strings.HasPrefix(mime, "image/") {
-					return &avatar{Data: base64.StdEncoding.EncodeToString(b), MIME: mime}
+				if !iconPackage(entry) {
+					continue
+				}
+				packages--
+				base := path.Join(parent, entry.Name())
+				if icon := priority(base); icon != nil {
+					return icon
+				}
+				if icon := search(base); icon != nil {
+					return icon
 				}
 			}
 		}
 	}
-	return nil
+	return search(".")
+}
+
+func automaticImage(name string, b []byte) *avatar {
+	mime := http.DetectContentType(b)
+	switch {
+	case mime == "image/x-icon":
+		b = projectIconPNGFrame(b)
+		if b == nil {
+			return nil
+		}
+		// The selected PNG was decoded and checked against the ICO directory.
+		// Its actual sides still must be equal, even for a valid ICO entry.
+		cfg, err := png.DecodeConfig(bytes.NewReader(b))
+		if err != nil || cfg.Width != cfg.Height {
+			return nil
+		}
+		mime = "image/png"
+	case mime == "image/webp":
+		width, height, ok := projectWebPSize(b)
+		if !ok || width != height || width < 1 || width > maxProjectIconSide {
+			return nil
+		}
+	case mime == "image/png" || mime == "image/jpeg" || mime == "image/gif":
+		cfg, _, err := image.DecodeConfig(bytes.NewReader(b))
+		if err != nil || cfg.Width != cfg.Height || cfg.Width < 1 || cfg.Width > maxProjectIconSide {
+			return nil
+		}
+		if _, _, err = image.Decode(bytes.NewReader(b)); err != nil {
+			return nil
+		}
+	case path.Ext(name) == ".svg" && strings.Contains(string(b), "<svg"):
+		mime = "image/svg+xml"
+	default:
+		return nil
+	}
+	return &avatar{Data: base64.StdEncoding.EncodeToString(b), MIME: mime}
 }
