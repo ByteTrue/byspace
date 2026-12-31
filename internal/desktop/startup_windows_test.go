@@ -112,3 +112,22 @@ func TestLocalWindowStartupColor(t *testing.T) {
 		}
 	}
 }
+
+func TestLocalWindowZoomCapture(t *testing.T) {
+	s := &shell{}
+	a := bindWindowZoom(s.desktopMenu(), func(string) { t.Error("unexpected zoom") })
+	b := bindWindowZoom(s.desktopMenu(), func(string) { t.Error("unexpected zoom") })
+	defer a.menu.Destroy()
+	defer b.menu.Destroy()
+	for _, enabled := range []bool{true, true, false, true, false} {
+		a.capture(enabled)
+		for _, role := range []application.Role{application.ZoomIn, application.ZoomOut, application.ResetZoom} {
+			if a.menu.FindByRole(role).Enabled() == enabled || !b.menu.FindByRole(role).Enabled() {
+				t.Fatalf("recording=%t role=%v", enabled, role)
+			}
+		}
+		if !a.menu.FindByRole(application.Reload).Enabled() {
+			t.Fatal("unrelated menu disabled")
+		}
+	}
+}

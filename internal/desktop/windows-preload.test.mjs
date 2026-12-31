@@ -10,6 +10,7 @@ const source = readFileSync(new URL("preload.js", import.meta.url), "utf8").repl
 
 function desktop(runtime = {}, Notification) {
   const messages = [];
+  const captureStates = [];
   const handlers = {};
   function addEventListener(event, callback) {
     handlers[event] = callback;
@@ -23,6 +24,10 @@ function desktop(runtime = {}, Notification) {
         postMessage(value) {
           const { command, id } = JSON.parse(value);
           messages.push(command);
+          if (command === "setCapturingShortcut") {
+            captureStates.push(JSON.parse(value).args.enabled);
+            queueMicrotask(() => window.__byspaceReply({ id, value: null }));
+          }
           if (command === "get_desktop_settings") {
             queueMicrotask(() =>
               window.__byspaceReply({
@@ -56,7 +61,8 @@ function desktop(runtime = {}, Notification) {
     });
     return prevented;
   };
-  return { host: window.paseoDesktop, messages, keydown, handlers };
+  const menuClick = (value) => window.__byspaceReply({ event: "desktop-zoom", value });
+  return { host: window.paseoDesktop, messages, keydown, handlers, menuClick, captureStates };
 }
 
 test("Windows leaves caption drag and menus to Wails", () => {
@@ -81,7 +87,7 @@ test("Ctrl+Shift+N opens one window even with Caps Lock and key repeat", async (
     assert.equal(keydown(event), false);
   await host.menu.setCapturingShortcut(true);
   assert.equal(keydown(), false);
-  assert.deepEqual(messages, ["openNew", "openNew"]);
+  assert.deepEqual(messages, ["openNew", "openNew", "setCapturingShortcut"]);
 });
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -90,12 +96,11 @@ test("Windows zoom keys follow capture in the sending window only", async () => 
   const calls = [];
   const a = desktop({
     Window: {
-      ZoomIn: () => calls.push("in"),
-      ZoomOut: () => calls.push("out"),
-      ZoomReset: () => calls.push("reset"),
+      GetZoom: () => 1,
+      SetZoom: (value) => calls.push(value),
     },
   });
-  const b = desktop({ Window: { ZoomIn: () => calls.push("other") } });
+  const b = desktop({ Window: { GetZoom: () => 1, SetZoom: () => calls.push("other") } });
   const key = (key) => ({ key, shiftKey: false, isTrusted: true });
   await a.host.menu.setCapturingShortcut(true);
   for (const k of ["=", "-", "0"]) assert.equal(a.keydown(key(k)), false);
@@ -115,8 +120,12 @@ test("Windows zoom keys follow capture in the sending window only", async () => 
     assert.equal(a.keydown({ ...key("="), ...modifier }), false);
   }
   await settle();
-  assert.deepEqual(calls, ["other", "in", "out", "reset"]);
-  assert.deepEqual(a.messages, []);
+  assert.deepEqual(calls, ["other", Math.sqrt(1.2), 1 / Math.sqrt(1.2), 1]);
+  assert.deepEqual(a.messages, ["setCapturingShortcut", "setCapturingShortcut"]);
+  a.handlers.pageshow();
+  await settle();
+  assert.deepEqual(a.captureStates, [true, false, false]);
+  assert.deepEqual(b.captureStates, []);
 });
 
 test("Windows notification restores only its originating window on trusted click", async () => {
@@ -162,4 +171,33 @@ test("Windows notification restores only its originating window on trusted click
     if (trusted) minimized = false;
   }
   assert.deepEqual(calls, ["restore", "focus", "first", "focus", "second"]);
+});
+
+test("Windows menu and keyboard share half-level steps below 100% and reset", async () => {
+  let factor = 1;
+  const a = desktop({
+    Window: {
+      ZoomOut: () => (factor = Math.max(1, factor - 0.05)),
+      GetZoom: async () => factor,
+      SetZoom: async (value) => (factor = value),
+    },
+  });
+  a.keydown({ key: "-", shiftKey: false, isTrusted: true });
+  await settle();
+  assert.equal(factor, 1 / Math.sqrt(1.2));
+  a.menuClick("ZoomOut");
+  await settle();
+  assert.ok(Math.abs(factor - 1 / 1.2) < 1e-12);
+  await a.host.menu.setCapturingShortcut(true);
+  for (const action of ["ZoomIn", "ZoomOut", "ZoomReset"]) a.menuClick(action);
+  await a.host.menu.setCapturingShortcut(false);
+  await settle();
+  assert.ok(Math.abs(factor - 1 / 1.2) < 1e-12);
+  a.menuClick("ZoomReset");
+  await settle();
+  assert.equal(factor, 1);
+  a.menuClick("ZoomIn");
+  a.menuClick("ZoomIn");
+  await settle();
+  assert.ok(Math.abs(factor - 1.2) < 1e-12);
 });

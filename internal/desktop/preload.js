@@ -13,7 +13,10 @@
   function invoke(command, args = {}) {
     // Wails dispatches raw messages concurrently. Preserve FIFO within
     // each session without making other windows wait for this one.
-    const output = command === "set_output_mute_desired" || command === "setBadgeCount";
+    const output =
+      command === "set_output_mute_desired" ||
+      command === "setBadgeCount" ||
+      command === "setCapturingShortcut";
     if (!output && (!args?.sessionId || !command.includes("local_daemon_transport"))) {
       return post(command, args);
     }
@@ -76,6 +79,30 @@
   // window by name, notification data, or the active desktop window.
   const currentWindow = async () => (await import("/wails/runtime.js")).Window;
   let capturing = false;
+  // Electron half-levels are multiplicative. Wails ZoomOut clamps at 1.
+  // Serialize read/modify/write for key repeats and menu clicks alike.
+  let zoomQueue = Promise.resolve();
+  function adjustZoom(action) {
+    if (capturing || !["ZoomIn", "ZoomOut", "ZoomReset"].includes(action)) return;
+    zoomQueue = zoomQueue.then(async () => {
+      const win = await currentWindow();
+      let factor = 1;
+      if (action !== "ZoomReset") {
+        const previous = await win.GetZoom();
+        if (!Number.isFinite(previous) || previous <= 0) return;
+        const step = Math.sqrt(1.2);
+        factor = action === "ZoomIn" ? previous * step : previous / step;
+      }
+      if (!capturing) await win.SetZoom(Math.min(5, Math.max(0.25, factor)));
+    }).catch(() => console.warn("Window zoom unavailable"));
+  }
+  if (platform === "windows") {
+    on("desktop-zoom", adjustZoom);
+    // A reload may interrupt the recorder before its cleanup callback runs.
+    window.addEventListener("pageshow", () => {
+      if (!capturing) void invoke("setCapturingShortcut", { enabled: false });
+    });
+  }
   window.addEventListener("keydown", (e) => {
     if (
       capturing ||
@@ -96,11 +123,7 @@
           : null;
       if (zoom) {
         e.preventDefault();
-        void currentWindow()
-          .then((win) => {
-            if (!capturing) return win[zoom]();
-          })
-          .catch(() => console.warn("Window zoom unavailable"));
+        adjustZoom(zoom);
         return;
       }
     }
@@ -394,6 +417,7 @@
     menu: {
       setCapturingShortcut: async (value) => {
         capturing = value;
+        if (platform === "windows") await invoke("setCapturingShortcut", { enabled: capturing });
       },
     },
   };

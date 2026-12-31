@@ -31,6 +31,7 @@ type shell struct {
 }
 
 type view struct {
+	zoom       *windowZoom
 	session    *Window
 	pending    string
 	navigation fields
@@ -83,7 +84,9 @@ func Run(ctx context.Context, home string, target fields) error {
 			}
 		},
 	})
-	s.menu()
+	if runtime.GOOS != "windows" {
+		s.menu()
+	}
 	if runtime.GOOS == "windows" {
 		// Wails populates Screen and Env while starting the platform app.
 		s.app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
@@ -140,12 +143,15 @@ func (s *shell) openWindow(project string, target fields, geometry *windowGeomet
 		dark = s.app.Env.IsDarkMode()
 	}
 	opts := s.startupOptions(geometry, screens, dark)
-	primary := runtime.GOOS == "windows" && geometry != nil
+	v := &view{pending: project, navigation: target}
 	var win *application.WebviewWindow
-	if primary {
+	if runtime.GOOS == "windows" {
+		opts.UseApplicationMenu = false
 		// The event loop is already running. Register handlers before Run
 		// so the initial show and runtime-ready events cannot be missed.
 		win = application.NewWindow(opts)
+		v.zoom = bindWindowZoom(s.desktopMenu(), func(action string) { post(win, fields{"event": "desktop-zoom", "value": action}) })
+		win.SetMenu(v.zoom.menu)
 		s.app.Window.Add(win)
 	} else {
 		win = s.app.Window.NewWithOptions(opts)
@@ -153,7 +159,6 @@ func (s *shell) openWindow(project string, target fields, geometry *windowGeomet
 	if geometry != nil {
 		geometry.bind(s, win)
 	}
-	v := &view{pending: project, navigation: target}
 	v.session = s.host.Window(func(data any) { post(win, fields{"event": "local-daemon-transport-event", "value": data}) })
 	v.session.Browser = newBrowser(win)
 	v.session.ConfirmBrowser = func(message string) bool {
@@ -205,9 +210,13 @@ func (s *shell) openWindow(project string, target fields, geometry *windowGeomet
 	}
 	win.RegisterHook(events.Common.WindowClosing, func(*application.WindowEvent) {
 		s.windows.Delete(win.ID())
+		if v.zoom != nil {
+			v.zoom.recording.Store(true)
+			v.zoom.menu.Destroy()
+		}
 		go v.session.Close()
 	})
-	if primary {
+	if v.zoom != nil {
 		runLaunchWindow(win, opts.Hidden)
 	}
 }
@@ -281,6 +290,14 @@ func (s *shell) invoke(win application.Window, v *view, origin *application.Orig
 		return systemIdle()
 	case "listTargets", "openTarget", "openDefaultApp":
 		return s.edit(win, cmd, args)
+	case "setCapturingShortcut":
+		if v.zoom != nil {
+			application.InvokeSync(func() {
+				if _, live := s.windows.Load(win.ID()); live {
+					v.zoom.capture(a.Enabled)
+				}
+			})
+		}
 	case "openNew":
 		s.open(a.PendingOpenProjectPath, nil)
 	case "pendingProject":
