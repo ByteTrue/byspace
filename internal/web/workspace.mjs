@@ -490,6 +490,22 @@ for (const scenario of usageOnly ? ["usage"] : scenarios) {
         assert.match(readFileSync(source, "utf8"), /const after/);
         await expect(row).toContainText("Draft workspace");
         console.log("PASS archive, Undo and reload preserve workspace identity and files");
+        page.once("dialog", (d) => void d.accept());
+        await row.hover();
+        await click(/^sidebar-workspace-archive-button-/);
+        await expect(row).toBeHidden();
+        const { checkArchive } = await import("./archive.mjs");
+        await checkArchive({
+          page,
+          home,
+          workspaceId: entries[0].id,
+          serverId: readFileSync(path.join(home, "server-id"), "utf8").trim(),
+          screenshots: process.env.BYSPACE_TEST_SHOTS,
+        });
+        await page.reload();
+        await expect(row).toContainText("Draft workspace", { timeout: 15000 });
+        assert.equal(cli("workspace", "ls").entries[0].id, entries[0].id);
+        assert.match(readFileSync(source, "utf8"), /const after/);
       }
       if (covers("project")) {
         await page.goto(origin + "/settings/general");

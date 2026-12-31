@@ -220,7 +220,10 @@ export function createArchivedWorkspaceSource(
     },
 
     stillMatches(query, _scope, hit) {
-      return matchWorkspace(query.trim(), hit.value.workspace) !== null;
+      // A carried row keeps its label and open target even after the host replies.
+      // Rebuild it when this query points at a different conversation.
+      const match = matchWorkspace(query.trim(), hit.value.workspace);
+      return match !== null && match.agents[0]?.id === hit.value.matchedAgent?.id;
     },
 
     onChanged(listener) {

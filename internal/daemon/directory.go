@@ -15,6 +15,7 @@ import (
 )
 
 type directoryRequest struct {
+	IncludeBackground   bool
 	BaseRef             string
 	CustomName          json.RawMessage
 	autoMergedURL       string

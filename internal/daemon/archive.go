@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -199,17 +198,20 @@ func (d *directoryTx) archiveList(r directoryRequest) (result, error) {
 	if r.Limit < 1 || r.Limit > 200 {
 		return nil, errors.New("invalid_limit: Invalid archive limit")
 	}
-	query := "SELECT descriptor,archived FROM workspaces WHERE archived IS NOT NULL"
+	tokens := strings.Fields(strings.ToLower(r.Query))
+	query := `SELECT w.descriptor,w.archived,json_extract(p.descriptor,'$.projectDisplayName')
+ FROM workspaces w LEFT JOIN projects p ON p.id=w.project
+ WHERE w.archived IS NOT NULL AND (w.project IS NULL OR p.id IS NOT NULL)`
 	args := []any{}
 	if r.WorkspaceID != "" {
-		query += " AND id=?"
+		query += " AND w.id=?"
 		args = append(args, r.WorkspaceID)
 	}
 	if r.Before != nil {
-		query += " AND (archived,id)<(?,?)"
+		query += " AND (w.archived,w.id)<(?,?)"
 		args = append(args, r.Before.ArchivedAt, r.Before.WorkspaceID)
 	}
-	rows, err := d.Query(query+" ORDER BY archived DESC,id DESC", args...)
+	rows, err := d.Query(query+" ORDER BY w.archived DESC,w.id DESC", args...)
 	if err != nil {
 		return nil, err
 	}
@@ -219,19 +221,75 @@ func (d *directoryTx) archiveList(r directoryRequest) (result, error) {
 		var data []byte
 		var at string
 		var w result
-		if err = rows.Scan(&data, &at); err != nil {
+		var project sql.NullString
+		if err = rows.Scan(&data, &at, &project); err != nil {
 			return nil, err
 		}
 		if err = json.Unmarshal(data, &w); err != nil {
 			return nil, err
 		}
-		if !strings.Contains(strings.ToLower(fmt.Sprint(w["name"], " ", w["projectDisplayName"], " ", w["branch"])), strings.ToLower(r.Query)) {
+		if w["background"] == true && !r.IncludeBackground {
+			continue
+		}
+		names := []string{str(w["name"]), project.String, str(w["branch"])}
+		agents, matched, err := d.archiveHeads(w, names, tokens)
+		if err != nil {
+			return nil, err
+		}
+		if !matched {
 			continue
 		}
 		if len(items) == r.Limit {
 			return result{"workspaces": items, "hasMore": true}, nil
 		}
-		items = append(items, result{"workspaceId": w["id"], "name": w["name"], "projectId": w["projectId"], "projectName": w["projectDisplayName"], "branch": w["branch"], "archivedAt": at, "agents": []result{}})
+		items = append(items, result{"workspaceId": w["id"], "name": w["name"], "projectId": w["projectId"], "projectName": nullable(project.String), "branch": w["branch"], "archivedAt": at, "agents": agents})
 	}
 	return result{"workspaces": items, "hasMore": false}, rows.Err()
+}
+
+// Keep the most recently used conversation plus at most four other matches.
+// Never combine words from two different conversations to satisfy a query.
+func (d *directoryTx) archiveHeads(w result, names, tokens []string) ([]result, bool, error) {
+	own := historyClass(tokens, names...) != historyMiss
+	query := `SELECT id,json_extract(snapshot,'$.title'),json_extract(snapshot,'$.provider')
+ FROM agents WHERE workspace=? AND NOT coalesce(json_extract(snapshot,'$.internal'),0)
+ AND (? OR NOT coalesce(json_extract(snapshot,'$.background'),0))
+ ORDER BY coalesce(json_extract(snapshot,'$.lastUserMessageAt'),json_extract(snapshot,'$.createdAt')) DESC,seq DESC`
+	if own {
+		query += " LIMIT 1"
+	}
+	rows, err := d.Query(query, w["id"], w["background"] == true)
+	if err != nil {
+		return nil, false, err
+	}
+	defer rows.Close()
+	heads := []result{}
+	const matchLimit = 4
+	var hits [historyMiss][]result
+	matched := own
+	for rows.Next() {
+		var id, provider string
+		var title sql.NullString
+		if err := rows.Scan(&id, &title, &provider); err != nil {
+			return nil, false, err
+		}
+		head := result{"id": id, "title": nullable(title.String), "provider": provider}
+		latest := len(heads) == 0
+		if latest {
+			heads = append(heads, head)
+		}
+		if !own {
+			rank := historyClass(tokens, append(names, title.String)...)
+			if rank != historyMiss {
+				matched = true
+				if !latest && len(hits[rank]) < matchLimit {
+					hits[rank] = append(hits[rank], head)
+				}
+			}
+		}
+	}
+	for _, group := range hits {
+		heads = append(heads, group[:min(len(group), matchLimit+1-len(heads))]...)
+	}
+	return heads, matched, rows.Err()
 }

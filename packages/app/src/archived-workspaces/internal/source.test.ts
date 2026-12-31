@@ -205,3 +205,32 @@ test("a reconnect keeps the head on screen and catches up from its cursor", asyn
   expect(search.shows()).toEqual(["while-away"]);
   expect(phone.sent("workspace.archive.list.request")).toHaveLength(0);
 });
+
+test("a carried archive row must still open the conversation matching the query", () => {
+  const source = createArchivedWorkspaceSource({ hosts: [] });
+  const agent = { id: "one", title: "Receipts review", provider: "codex" };
+  const workspace = {
+    key: "host:w",
+    serverId: "host",
+    workspaceId: "w",
+    name: "Ledger",
+    projectName: null,
+    projectKey: null,
+    branch: null,
+    archivedAt: new Date(0),
+    agents: [agent],
+  };
+  const keep = (query: string, matchedAgent: typeof agent | null) =>
+    source.stillMatches(
+      query,
+      { includeBackground: false },
+      {
+        key: "workspace:host:w",
+        value: { kind: "archived-workspace", workspace, matchedAgent },
+      },
+    );
+  expect(keep("receipts", null)).toBe(false);
+  expect(keep("receipts", agent)).toBe(true);
+  expect(keep("ledger", agent)).toBe(false);
+  expect(keep("ledger", null)).toBe(true);
+});

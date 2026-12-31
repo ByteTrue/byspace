@@ -24,6 +24,7 @@ func (a *access) agentList(r agentRead) (result, error) {
 		return nil, e
 	}
 	defer rows.Close()
+	tokens := strings.Fields(strings.ToLower(r.Search))
 	entries := []result{}
 	removals := []result{}
 	for rows.Next() {
@@ -48,11 +49,19 @@ func (a *access) agentList(r agentRead) (result, error) {
 		if r.Filter.ArchivedOnly && agent["archivedAt"] == nil || r.Filter.ExcludeSubagents && object(agent["labels"])[parentAgentLabel] != nil {
 			continue
 		}
-		text := str(agent["title"])
+		fields := []string{str(agent["title"])}
 		if r.Filter.WorkspaceID == "" {
-			text += " " + str(w["name"]) + " " + str(w["branch"]) + " " + str(w["projectDisplayName"])
+			fields = append(fields, str(w["name"]), str(w["branch"]), str(w["projectDisplayName"]))
 		}
-		if !strings.Contains(normalizeSearch(text), normalizeSearch(r.Search)) || !strings.Contains(normalizeSearch(text), normalizeSearch(r.Filter.Query)) {
+		text := normalizeSearch(strings.Join(fields, " "))
+		if !strings.Contains(text, normalizeSearch(r.Filter.Query)) {
+			continue
+		}
+		if r.Type == "fetch_agent_history_request" {
+			if agent["internal"] == true || historyClass(tokens, fields...) == historyMiss {
+				continue
+			}
+		} else if !strings.Contains(text, normalizeSearch(r.Search)) {
 			continue
 		}
 		entries = append(entries, result{"agent": agent, "project": nil, "syncSeq": seq})
