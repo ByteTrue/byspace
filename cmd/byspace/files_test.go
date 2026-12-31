@@ -179,7 +179,9 @@ func TestExplorerEntries(t *testing.T) {
 	if dup := entry("duplicate", "", "docs/note.txt", "", true); dup["duplicatedPath"] != "docs/note copy.txt" {
 		t.Fatal(dup)
 	}
-	entry("rename", "note.txt", "docs/note copy.txt", "", false)
+	if collision := entry("rename", "note.txt", "docs/note copy.txt", "", false); collision["error"] != `"note.txt" already exists` {
+		t.Fatal(collision)
+	}
 	entry("rename", "brief.txt", "docs/note copy.txt", "", true)
 	search := rpc(t, c, record{"type": "directory_suggestions_request", "cwd": root, "includeFiles": true, "query": "brf"}, "directory_suggestions_response")
 	if list := search["entries"].([]any); len(list) != 1 || list[0].(record)["path"] != "docs/brief.txt" {

@@ -99,6 +99,7 @@ func (a *access) serverInfo(p *peer) result {
 			"uploadedImageAttachments": true, "projectCustomIcon": true, "workspaceFileEditing": true, "fileByteWrites": true,
 			"terminal-grapheme-widths": true, "terminal-input-mode-replay": true,
 			"terminalCollection": true, "terminal-restore-modes": true, "terminal-size-ownership": true, "workspaceTerminals": true, "terminalCreateWithId": true, "terminalsSurviveRestart": true,
+			"fsEntryOps": current.can("workspace.write"), "fsEntryDuplicate": current.can("workspace.write"),
 			"usageSources":      true,
 			"creationLifecycle": true, "agentRequestReceipts": true, "workspaceRequestReceipts": true,
 			"providersSnapshot": true, "providersSnapshotCwd": true, "importSessionWorkspaceTarget": true, "providerInstallation": true,

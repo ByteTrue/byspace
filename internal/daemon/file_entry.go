@@ -42,6 +42,9 @@ func (a *access) mutateEntry(p *peer, r fileRequest) {
 	switch {
 	case errors.Is(e, os.ErrExist):
 		out["error"] = "A file or folder with that name already exists"
+		if r.Type == "fs.entry.create.request" || r.Type == "fs.entry.rename.request" {
+			out["error"] = fmt.Sprintf("%q already exists", strings.TrimSpace(r.Name))
+		}
 	case errors.Is(e, os.ErrNotExist):
 		out["error"] = "File or folder no longer exists"
 	default:

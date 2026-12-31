@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -200,6 +200,47 @@ for (const scenario of ["git", "plain", "worktree"]) {
       await tab("files");
       await ui("file-explorer-tree-scroll").getByText("audit.ts", { exact: true }).first().click();
       await expect(editor).toContainText("const after");
+      const tree = ui("file-explorer-tree-scroll");
+      const entry = (name) => tree.getByText(name, { exact: true }).first();
+      const nameInput = ui("file-explorer-name-input");
+      const saveName = async (name) => {
+        await nameInput.fill(name);
+        await nameInput.press("Enter");
+      };
+      await click("files-new-folder");
+      await nameInput.press("Tab");
+      await expect(nameInput).toBeHidden();
+      await click("files-new-file");
+      await saveName("audit.ts");
+      await expect(page.getByText('"audit.ts" already exists', { exact: true })).toBeVisible();
+      assert.match(readFileSync(source, "utf8"), /const after/);
+      await click("files-new-folder");
+      await saveName("Notes");
+      await entry("Notes").click({ button: "right" });
+      await page.getByText("New file", { exact: true }).click();
+      await saveName("child.txt");
+      await entry("child.txt").click({ button: "right" });
+      await page.getByText("Rename", { exact: true }).click();
+      await saveName("draft.txt");
+      await expect(entry("child.txt")).toBeHidden();
+      await expect(entry("draft.txt")).toBeVisible();
+      assert.deepEqual(readdirSync(path.join(root, "Notes")), ["draft.txt"]);
+      await entry("Notes").click({ button: "right" });
+      await page.getByText("Collapse folder", { exact: true }).click();
+      await expect(entry("draft.txt")).toBeHidden();
+      await entry("Notes").click();
+      await expect(entry("draft.txt")).toBeVisible();
+      writeFileSync(path.join(root, "Notes", "guide.md"), "outside edit\n");
+      await click("files-refresh");
+      await expect(entry("guide.md")).toBeVisible();
+      for (const copy of ["guide copy.md", "guide copy 2.md"]) {
+        await entry("guide.md").click({ button: "right" });
+        await click(/file-explorer-row-\d+-duplicate$/);
+        await expect(entry(copy)).toBeVisible();
+        assert.equal(readFileSync(path.join(root, "Notes", copy), "utf8"), "outside edit\n");
+      }
+      console.log("PASS refresh expanded folder and duplicate twice without overwrite");
+      console.log("PASS create, collision, rename, collapse and expand");
       // Retain the upstream header menu and Escape assertions without seeding a daemon.
       const menu = ui("workspace-header-menu");
       await click("workspace-header-menu-trigger");
@@ -236,6 +277,77 @@ for (const scenario of ["git", "plain", "worktree"]) {
         .poll(() => page.evaluate(() => window.fixtureCopy))
         .toBe(root.split(path.sep).join("/"));
       console.log("PASS workspace menu Escape, refused clipboard and exact synthetic copy");
+      const row = ui(/^sidebar-workspace-row-/);
+      const renameWorkspace = async () => {
+        await row.hover();
+        await click(/^sidebar-workspace-kebab-/);
+        await click(/^sidebar-workspace-menu-rename-/);
+        const input = ui(/^sidebar-workspace-rename-input-/);
+        await expect(input).toBeFocused();
+        return input;
+      };
+      const cancel = await renameWorkspace();
+      await cancel.fill("Discard me");
+      await cancel.press("Escape");
+      await expect(row).not.toContainText("Discard me");
+      const title = await renameWorkspace();
+      await title.fill("Draft workspace");
+      await title.press("Enter");
+      await expect(row).toContainText("Draft workspace");
+      await page.reload();
+      await expect(row).toContainText("Draft workspace", { timeout: 15000 });
+      console.log("PASS workspace rename Escape, Enter and reload");
+      const labels = async () => {
+        await row.hover();
+        await click(/^sidebar-workspace-kebab-/);
+        await click(/^sidebar-workspace-menu-labels-/);
+      };
+      await labels();
+      await click("workspace-label-picker-create");
+      await ui("workspace-label-picker-create-name").fill("Urgent");
+      await click("workspace-label-swatch-red");
+      const urgent = ui("workspace-label-picker-row-Urgent");
+      await expect(urgent).toBeHidden();
+      await click("workspace-label-picker-create-submit");
+      await expect(urgent).toHaveAttribute("aria-checked", "true");
+      await page.keyboard.press("Escape");
+      await page.reload();
+      await toggle.waitFor();
+      await labels();
+      await expect(urgent).toHaveAttribute("aria-checked", "true");
+      await urgent.click();
+      await expect(urgent).toHaveAttribute("aria-checked", "false");
+      await page.keyboard.press("Escape");
+      console.log("PASS create, reload and remove workspace label");
+      page.once("dialog", (d) => void d.accept());
+      await row.hover();
+      await click(/^sidebar-workspace-archive-button-/);
+      await expect(row).toBeHidden();
+      await page.getByRole("button", { name: /^Undo/ }).click();
+      await expect(row).toBeVisible();
+      await page.reload();
+      await expect(row).toBeVisible({ timeout: 15000 });
+      assert.equal(cli("workspace", "ls").entries[0].id, entries[0].id);
+      assert.equal(readFileSync(path.join(root, "Notes", "guide.md"), "utf8"), "outside edit\n");
+      await expect(row).toContainText("Draft workspace");
+      console.log("PASS archive, Undo and reload preserve workspace identity and files");
+      await page.goto(origin + "/settings/general");
+      await ui("settings-sidebar").waitFor();
+      if (!(await ui("settings-host-section-projects").isVisible()))
+        await click("settings-host-" + readFileSync(path.join(home, "server-id"), "utf8").trim());
+      await click("settings-host-section-projects");
+      const button = (name) => page.getByRole("button", { name, exact: true });
+      await button("Edit ExampleProject").click();
+      await button("Edit project").click();
+      await page.getByRole("textbox", { name: "Project name", exact: true }).fill("Local Notes");
+      await button("Save changes").click();
+      await expect(page.getByText("Project updated", { exact: true })).toBeVisible();
+      await page.reload();
+      await expect(page.getByText("Local Notes", { exact: true }).first()).toBeVisible({
+        timeout: 15000,
+      });
+      assert.ok(JSON.stringify(cli("project", "ls").projects[0]).includes("Local Notes"));
+      console.log("PASS Project settings rename and reload");
       console.log("PASS non-Git project, Files browse/edit, disk and refresh");
       continue;
     }
