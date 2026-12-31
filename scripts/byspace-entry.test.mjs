@@ -18,6 +18,22 @@ test("installing the BySpace workspace does not register a local paseo command",
   }
 });
 
+test("the product build and workspace E2E do not install the old runtimes", () => {
+  const root = manifest("package.json");
+  const lock = manifest("package-lock.json");
+  for (const name of ["server", "desktop", "cli"]) {
+    assert(!root.workspaces.includes("packages/" + name));
+    assert.equal(lock.packages["node_modules/@getpaseo/" + name], undefined);
+  }
+  for (const name of ["electron", "electron-builder"]) {
+    assert.equal(lock.packages["node_modules/" + name], undefined);
+  }
+  assert.equal(
+    manifest("packages/app/package.json").scripts["test:e2e"],
+    "node ../../internal/web/workspace.mjs",
+  );
+});
+
 test("the development CLI uses a checkout-local home and loopback port", (t) => {
   if (!process.env.npm_execpath) return t.skip("Run npm run test:entry after building");
   const cwd = mkdtempSync(join(tmpdir(), "byspace entry "));
