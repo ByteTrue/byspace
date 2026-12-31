@@ -17,7 +17,23 @@ assert.match(
 const git = execFileSync(win ? "where.exe" : "which", ["git"], { encoding: "utf8" }).split(
   /\r?\n/,
 )[0];
-for (const scenario of ["git", "plain", "worktree"]) {
+// Keep the eight required browser jobs independent. Local runs reuse one fixture per workspace type.
+const groups = [
+  ["plain", "files"],
+  ["plain", "menu"],
+  ["plain", "workspace"],
+  ["plain", "project"],
+  ["git", "changes"],
+  ["git", "import"],
+  ["git", "settings"],
+  ["worktree", "worktree"],
+];
+const shard = process.env.PLAYWRIGHT_SHARD;
+if (shard !== undefined && !/^[1-8]\/8$/.test(shard))
+  throw new Error("Expected PLAYWRIGHT_SHARD 1/8 through 8/8");
+const selected = shard && groups[Number(shard[0]) - 1];
+const covers = (name) => !selected || selected[1] === name;
+for (const scenario of selected ? [selected[0]] : ["git", "plain", "worktree"]) {
   const sandbox = mkdtempSync(path.join(tmpdir(), "byspace-ui-"));
   const bin = path.join(sandbox, "bin");
   const root = path.join(sandbox, "ExampleProject");
@@ -200,286 +216,301 @@ for (const scenario of ["git", "plain", "worktree"]) {
       await tab("files");
       await ui("file-explorer-tree-scroll").getByText("audit.ts", { exact: true }).first().click();
       await expect(editor).toContainText("const after");
-      const tree = ui("file-explorer-tree-scroll");
-      const entry = (name) => tree.getByText(name, { exact: true }).first();
-      const nameInput = ui("file-explorer-name-input");
-      const saveName = async (name) => {
-        await nameInput.fill(name);
-        await nameInput.press("Enter");
-      };
-      await click("files-new-folder");
-      await nameInput.press("Tab");
-      await expect(nameInput).toBeHidden();
-      await click("files-new-file");
-      await saveName("audit.ts");
-      await expect(page.getByText('"audit.ts" already exists', { exact: true })).toBeVisible();
-      assert.match(readFileSync(source, "utf8"), /const after/);
-      await click("files-new-folder");
-      await saveName("Notes");
-      await entry("Notes").click({ button: "right" });
-      await page.getByText("New file", { exact: true }).click();
-      await saveName("child.txt");
-      await entry("child.txt").click({ button: "right" });
-      await page.getByText("Rename", { exact: true }).click();
-      await saveName("draft.txt");
-      await expect(entry("child.txt")).toBeHidden();
-      await expect(entry("draft.txt")).toBeVisible();
-      assert.deepEqual(readdirSync(path.join(root, "Notes")), ["draft.txt"]);
-      await entry("Notes").click({ button: "right" });
-      await page.getByText("Collapse folder", { exact: true }).click();
-      await expect(entry("draft.txt")).toBeHidden();
-      await entry("Notes").click();
-      await expect(entry("draft.txt")).toBeVisible();
-      writeFileSync(path.join(root, "Notes", "guide.md"), "outside edit\n");
-      await click("files-refresh");
-      await expect(entry("guide.md")).toBeVisible();
-      for (const copy of ["guide copy.md", "guide copy 2.md"]) {
-        await entry("guide.md").click({ button: "right" });
-        await click(/file-explorer-row-\d+-duplicate$/);
-        await expect(entry(copy)).toBeVisible();
-        assert.equal(readFileSync(path.join(root, "Notes", copy), "utf8"), "outside edit\n");
-      }
-      console.log("PASS refresh expanded folder and duplicate twice without overwrite");
-      console.log("PASS create, collision, rename, collapse and expand");
-      // Retain the upstream header menu and Escape assertions without seeding a daemon.
-      const menu = ui("workspace-header-menu");
-      await click("workspace-header-menu-trigger");
-      const copyPath = menu.getByRole("menuitem", { name: "Copy workspace path" });
-      await expect(copyPath).toBeVisible();
-      await expect(menu.getByRole("menuitem", { name: "Commit" })).toHaveCount(0);
-      await page.keyboard.press("Escape");
-      await expect(menu).toBeHidden();
-      // Both clipboard paths stay inside this disposable page. Never read the OS clipboard.
-      await page.evaluate(() => {
-        Object.defineProperty(navigator, "clipboard", {
-          configurable: true,
-          value: {
-            writeText: async () => {
-              throw new Error("denied");
-            },
-          },
-        });
-        const original = document.execCommand.bind(document);
-        document.execCommand = (command, ...args) =>
-          command.toLowerCase() === "copy" ? false : original(command, ...args);
-      });
-      await click("workspace-header-menu-trigger");
-      await copyPath.click();
-      await page.getByText("Copy failed", { exact: true }).first().waitFor();
-      await page.evaluate(() => {
-        navigator.clipboard.writeText = async (value) => {
-          window.fixtureCopy = value;
+      if (covers("files")) {
+        const tree = ui("file-explorer-tree-scroll");
+        const entry = (name) => tree.getByText(name, { exact: true }).first();
+        const nameInput = ui("file-explorer-name-input");
+        const saveName = async (name) => {
+          await nameInput.fill(name);
+          await nameInput.press("Enter");
         };
-      });
-      await click("workspace-header-menu-trigger");
-      await copyPath.click();
-      await expect
-        .poll(() => page.evaluate(() => window.fixtureCopy))
-        .toBe(root.split(path.sep).join("/"));
-      console.log("PASS workspace menu Escape, refused clipboard and exact synthetic copy");
-      const row = ui(/^sidebar-workspace-row-/);
-      const renameWorkspace = async () => {
+        await click("files-new-folder");
+        await nameInput.press("Tab");
+        await expect(nameInput).toBeHidden();
+        await click("files-new-file");
+        await saveName("audit.ts");
+        await expect(page.getByText('"audit.ts" already exists', { exact: true })).toBeVisible();
+        assert.match(readFileSync(source, "utf8"), /const after/);
+        await click("files-new-folder");
+        await saveName("Notes");
+        await entry("Notes").click({ button: "right" });
+        await page.getByText("New file", { exact: true }).click();
+        await saveName("child.txt");
+        await entry("child.txt").click({ button: "right" });
+        await page.getByText("Rename", { exact: true }).click();
+        await saveName("draft.txt");
+        await expect(entry("child.txt")).toBeHidden();
+        await expect(entry("draft.txt")).toBeVisible();
+        assert.deepEqual(readdirSync(path.join(root, "Notes")), ["draft.txt"]);
+        await entry("Notes").click({ button: "right" });
+        await page.getByText("Collapse folder", { exact: true }).click();
+        await expect(entry("draft.txt")).toBeHidden();
+        await entry("Notes").click();
+        await expect(entry("draft.txt")).toBeVisible();
+        writeFileSync(path.join(root, "Notes", "guide.md"), "outside edit\n");
+        await click("files-refresh");
+        await expect(entry("guide.md")).toBeVisible();
+        for (const copy of ["guide copy.md", "guide copy 2.md"]) {
+          await entry("guide.md").click({ button: "right" });
+          await click(/file-explorer-row-\d+-duplicate$/);
+          await expect(entry(copy)).toBeVisible();
+          assert.equal(readFileSync(path.join(root, "Notes", copy), "utf8"), "outside edit\n");
+        }
+        console.log("PASS refresh expanded folder and duplicate twice without overwrite");
+        console.log("PASS create, collision, rename, collapse and expand");
+      }
+      if (covers("menu")) {
+        // Retain the upstream header menu and Escape assertions without seeding a daemon.
+        const menu = ui("workspace-header-menu");
+        await click("workspace-header-menu-trigger");
+        const copyPath = menu.getByRole("menuitem", { name: "Copy workspace path" });
+        await expect(copyPath).toBeVisible();
+        await expect(menu.getByRole("menuitem", { name: "Commit" })).toHaveCount(0);
+        await page.keyboard.press("Escape");
+        await expect(menu).toBeHidden();
+        // Both clipboard paths stay inside this disposable page. Never read the OS clipboard.
+        await page.evaluate(() => {
+          Object.defineProperty(navigator, "clipboard", {
+            configurable: true,
+            value: {
+              writeText: async () => {
+                throw new Error("denied");
+              },
+            },
+          });
+          const original = document.execCommand.bind(document);
+          document.execCommand = (command, ...args) =>
+            command.toLowerCase() === "copy" ? false : original(command, ...args);
+        });
+        await click("workspace-header-menu-trigger");
+        await copyPath.click();
+        await page.getByText("Copy failed", { exact: true }).first().waitFor();
+        await page.evaluate(() => {
+          navigator.clipboard.writeText = async (value) => {
+            window.fixtureCopy = value;
+          };
+        });
+        await click("workspace-header-menu-trigger");
+        await copyPath.click();
+        await expect
+          .poll(() => page.evaluate(() => window.fixtureCopy))
+          .toBe(root.split(path.sep).join("/"));
+        console.log("PASS workspace menu Escape, refused clipboard and exact synthetic copy");
+      }
+      if (covers("workspace")) {
+        const row = ui(/^sidebar-workspace-row-/);
+        const renameWorkspace = async () => {
+          await row.hover();
+          await click(/^sidebar-workspace-kebab-/);
+          await click(/^sidebar-workspace-menu-rename-/);
+          const input = ui(/^sidebar-workspace-rename-input-/);
+          await expect(input).toBeFocused();
+          return input;
+        };
+        const cancel = await renameWorkspace();
+        await cancel.fill("Discard me");
+        await cancel.press("Escape");
+        await expect(row).not.toContainText("Discard me");
+        const title = await renameWorkspace();
+        await title.fill("Draft workspace");
+        await title.press("Enter");
+        await expect(row).toContainText("Draft workspace");
+        await page.reload();
+        await expect(row).toContainText("Draft workspace", { timeout: 15000 });
+        console.log("PASS workspace rename Escape, Enter and reload");
+        const labels = async () => {
+          await row.hover();
+          await click(/^sidebar-workspace-kebab-/);
+          await click(/^sidebar-workspace-menu-labels-/);
+        };
+        await labels();
+        await click("workspace-label-picker-create");
+        await ui("workspace-label-picker-create-name").fill("Urgent");
+        await click("workspace-label-swatch-red");
+        const urgent = ui("workspace-label-picker-row-Urgent");
+        await expect(urgent).toBeHidden();
+        await click("workspace-label-picker-create-submit");
+        await expect(urgent).toHaveAttribute("aria-checked", "true");
+        await page.keyboard.press("Escape");
+        await page.reload();
+        await toggle.waitFor();
+        await labels();
+        await expect(urgent).toHaveAttribute("aria-checked", "true");
+        await urgent.click();
+        await expect(urgent).toHaveAttribute("aria-checked", "false");
+        await page.keyboard.press("Escape");
+        console.log("PASS create, reload and remove workspace label");
+        page.once("dialog", (d) => void d.accept());
         await row.hover();
-        await click(/^sidebar-workspace-kebab-/);
-        await click(/^sidebar-workspace-menu-rename-/);
-        const input = ui(/^sidebar-workspace-rename-input-/);
-        await expect(input).toBeFocused();
-        return input;
-      };
-      const cancel = await renameWorkspace();
-      await cancel.fill("Discard me");
-      await cancel.press("Escape");
-      await expect(row).not.toContainText("Discard me");
-      const title = await renameWorkspace();
-      await title.fill("Draft workspace");
-      await title.press("Enter");
-      await expect(row).toContainText("Draft workspace");
-      await page.reload();
-      await expect(row).toContainText("Draft workspace", { timeout: 15000 });
-      console.log("PASS workspace rename Escape, Enter and reload");
-      const labels = async () => {
-        await row.hover();
-        await click(/^sidebar-workspace-kebab-/);
-        await click(/^sidebar-workspace-menu-labels-/);
-      };
-      await labels();
-      await click("workspace-label-picker-create");
-      await ui("workspace-label-picker-create-name").fill("Urgent");
-      await click("workspace-label-swatch-red");
-      const urgent = ui("workspace-label-picker-row-Urgent");
-      await expect(urgent).toBeHidden();
-      await click("workspace-label-picker-create-submit");
-      await expect(urgent).toHaveAttribute("aria-checked", "true");
-      await page.keyboard.press("Escape");
-      await page.reload();
-      await toggle.waitFor();
-      await labels();
-      await expect(urgent).toHaveAttribute("aria-checked", "true");
-      await urgent.click();
-      await expect(urgent).toHaveAttribute("aria-checked", "false");
-      await page.keyboard.press("Escape");
-      console.log("PASS create, reload and remove workspace label");
-      page.once("dialog", (d) => void d.accept());
-      await row.hover();
-      await click(/^sidebar-workspace-archive-button-/);
-      await expect(row).toBeHidden();
-      await page.getByRole("button", { name: /^Undo/ }).click();
-      await expect(row).toBeVisible();
-      await page.reload();
-      await expect(row).toBeVisible({ timeout: 15000 });
-      assert.equal(cli("workspace", "ls").entries[0].id, entries[0].id);
-      assert.equal(readFileSync(path.join(root, "Notes", "guide.md"), "utf8"), "outside edit\n");
-      await expect(row).toContainText("Draft workspace");
-      console.log("PASS archive, Undo and reload preserve workspace identity and files");
-      await page.goto(origin + "/settings/general");
-      await ui("settings-sidebar").waitFor();
-      if (!(await ui("settings-host-section-projects").isVisible()))
-        await click("settings-host-" + readFileSync(path.join(home, "server-id"), "utf8").trim());
-      await click("settings-host-section-projects");
-      const button = (name) => page.getByRole("button", { name, exact: true });
-      await button("Edit ExampleProject").click();
-      await button("Edit project").click();
-      await page.getByRole("textbox", { name: "Project name", exact: true }).fill("Local Notes");
-      await button("Save changes").click();
-      await expect(page.getByText("Project updated", { exact: true })).toBeVisible();
-      await page.reload();
-      await expect(page.getByText("Local Notes", { exact: true }).first()).toBeVisible({
-        timeout: 15000,
-      });
-      assert.ok(JSON.stringify(cli("project", "ls").projects[0]).includes("Local Notes"));
-      console.log("PASS Project settings rename and reload");
+        await click(/^sidebar-workspace-archive-button-/);
+        await expect(row).toBeHidden();
+        await page.getByRole("button", { name: /^Undo/ }).click();
+        await expect(row).toBeVisible();
+        await page.reload();
+        await expect(row).toBeVisible({ timeout: 15000 });
+        assert.equal(cli("workspace", "ls").entries[0].id, entries[0].id);
+        assert.match(readFileSync(source, "utf8"), /const after/);
+        await expect(row).toContainText("Draft workspace");
+        console.log("PASS archive, Undo and reload preserve workspace identity and files");
+      }
+      if (covers("project")) {
+        await page.goto(origin + "/settings/general");
+        await ui("settings-sidebar").waitFor();
+        if (!(await ui("settings-host-section-projects").isVisible()))
+          await click("settings-host-" + readFileSync(path.join(home, "server-id"), "utf8").trim());
+        await click("settings-host-section-projects");
+        const button = (name) => page.getByRole("button", { name, exact: true });
+        await button("Edit ExampleProject").click();
+        await button("Edit project").click();
+        await page.getByRole("textbox", { name: "Project name", exact: true }).fill("Local Notes");
+        await button("Save changes").click();
+        await expect(page.getByText("Project updated", { exact: true })).toBeVisible();
+        await page.reload();
+        await expect(page.getByText("Local Notes", { exact: true }).first()).toBeVisible({
+          timeout: 15000,
+        });
+        assert.ok(JSON.stringify(cli("project", "ls").projects[0]).includes("Local Notes"));
+        console.log("PASS Project settings rename and reload");
+      }
       console.log("PASS non-Git project, Files browse/edit, disk and refresh");
       continue;
     }
-    assert.match(run(git, "diff", "--", "audit.ts"), /\+const after/);
-    await tab("changes_tree");
-    await page
-      .locator('[data-testid^="diff-tree-file-"][data-testid$="-toggle"]')
-      .filter({ visible: true })
-      .first()
-      .click();
-    await ui("working-diff-panel").waitFor();
-    await expect(ui("changes-tree-panel")).toContainText("audit.ts");
-    await expect(ui("changes-tree-panel")).toContainText("second.txt");
-    console.log("PASS Git multi-file changes");
-    const sessions = path.join(home, "pi", ".pi", "agent", "sessions", "fixture");
-    mkdirSync(sessions, { recursive: true });
-    const transcript = [
-      { type: "session", id: randomUUID(), cwd: root, version: 3 },
-      {
-        type: "message",
-        id: "u1",
-        parentId: null,
-        message: { role: "user", content: "Synthetic import request" },
-      },
-      {
-        type: "message",
-        id: "a1",
-        parentId: "u1",
-        message: { role: "assistant", content: [{ type: "text", text: "Synthetic import reply" }] },
-      },
-    ];
-    writeFileSync(
-      path.join(sessions, "fixture.jsonl"),
-      transcript.map((row) => JSON.stringify(row)).join("\n") + "\n",
-    );
-    await page.getByRole("button", { name: "Workspace actions" }).click();
-    await click("workspace-header-import-agent");
-    await ui("import-session-sheet")
-      .getByText("Synthetic import request", { exact: false })
-      .first()
-      .click();
-    await page.getByText("Synthetic import reply", { exact: false }).first().waitFor();
-    // Same interaction as add-changed-file-to-chat.spec.ts using an imported local transcript.
-    // Nothing is sent to the provider.
-    const composer = ui("message-input-root");
-    await expect(composer).toBeVisible({ timeout: 15000 });
-    if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
-    await tab("files");
-    const sourceRow = ui("file-explorer-tree-scroll")
-      .getByText("second.txt", { exact: true })
-      .first();
-    await expect(sourceRow).toBeVisible();
-    const row = await sourceRow.boundingBox();
-    const target = await composer.boundingBox();
-    assert.ok(row && target);
-    const x = row.x + row.width / 2,
-      y = row.y + row.height / 2;
-    for (const cancel of [true, false]) {
-      await page.mouse.move(x, y);
-      await page.mouse.down();
-      try {
-        await page.mouse.move(x - 12, y);
-        await expect(ui("workspace-file-drag-preview")).toContainText("second.txt");
-        if (cancel) await page.keyboard.press("Escape");
-        else
-          await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, {
-            steps: 12,
-          });
-      } finally {
-        await page.mouse.up();
-      }
-      await expect(page.getByTestId("workspace-file-drag-preview")).toHaveCount(0);
-      await expect(page.getByTestId("composer-workspace-file-attachment-pill")).toHaveCount(
-        cancel ? 0 : 1,
-      );
+    if (covers("changes")) {
+      assert.match(run(git, "diff", "--", "audit.ts"), /\+const after/);
+      await tab("changes_tree");
+      await page
+        .locator('[data-testid^="diff-tree-file-"][data-testid$="-toggle"]')
+        .filter({ visible: true })
+        .first()
+        .click();
+      await ui("working-diff-panel").waitFor();
+      await expect(ui("changes-tree-panel")).toContainText("audit.ts");
+      await expect(ui("changes-tree-panel")).toContainText("second.txt");
+      console.log("PASS Git multi-file changes");
     }
-    await expect(ui("composer-workspace-file-attachment-pill")).toContainText("second.txt");
-    await expect(page.getByTestId("workspace-tab-file_second.txt")).toHaveCount(0);
-    console.log(
-      "PASS explorer drag, Escape cancellation and composer attachment without opening a tab",
-    );
-    const imported = cli("agent", "ls").entries;
-    assert.equal(imported.length, 1);
-    assert.equal(imported[0].agent.workspaceId, entries[0].id);
-    assert.equal(imported[0].agent.provider, "pi");
-    assert.equal(cli("workspace", "ls").entries.length, 1);
-    await page.goto(origin + "/settings/general");
-    await ui("settings-sidebar").waitFor();
-    if (!(await ui("settings-host-section-tools").isVisible()))
-      await click("settings-host-" + readFileSync(path.join(home, "server-id"), "utf8").trim());
-    await click("settings-host-section-providers");
-    await expect(ui("provider-row-codex")).toContainText("Not installed");
-    await click("provider-row-codex");
-    await expect(ui("provider-status")).toContainText("Not installed");
-    await click("settings-host-section-usage");
-    await page.getByText("No usage data", { exact: true }).first().waitFor();
-    assert.deepEqual(cli("usage", "ls"), []);
-    console.log("PASS missing Codex CLI and empty usage agree with local CLI");
-    await click("settings-host-section-tools");
-    const prompt = "host-page-append-system-prompt-";
-    await click(prompt + "edit");
-    await ui(prompt + "input").fill("Saved message");
-    await click(prompt + "save");
-    await ui(prompt + "sheet").waitFor({ state: "hidden" });
-    await page.reload();
-    await click(prompt + "edit");
-    await expect(ui(prompt + "input")).toHaveValue("Saved message");
-    await ui(prompt + "input").fill("Unsaved");
-    await click(prompt + "reset");
-    await expect(ui(prompt + "input")).toHaveValue("Saved message");
-    await expect(ui(prompt + "save")).toBeDisabled();
-    await page.goto(origin + "/settings/appearance");
-    const dark = page
-      .getByRole("radiogroup", { name: "Theme" })
-      .getByRole("radio", { name: "Dark", exact: true });
-    await dark.click();
-    await expect(dark).toBeChecked();
-    const font = page.getByRole("textbox", { name: "Content font size", exact: true });
-    await font.fill("21");
-    await font.press("Tab");
-    await page.reload();
-    await expect(dark).toBeChecked();
-    await expect(font).toHaveValue("21");
-    await page.setViewportSize({ width: 390, height: 844 });
-    await expect(dark).toBeVisible();
-    await expect
-      .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
-      .toBeLessThanOrEqual(390);
-    console.log("PASS appearance persistence and compact layout");
-    console.log(
-      "PASS Go workspace, file autosave, Git changes, synthetic history and prompt reset",
-    );
+    if (covers("import")) {
+      const sessions = path.join(home, "pi", ".pi", "agent", "sessions", "fixture");
+      mkdirSync(sessions, { recursive: true });
+      const transcript = [
+        { type: "session", id: randomUUID(), cwd: root, version: 3 },
+        {
+          type: "message",
+          id: "u1",
+          parentId: null,
+          message: { role: "user", content: "Synthetic import request" },
+        },
+        {
+          type: "message",
+          id: "a1",
+          parentId: "u1",
+          message: {
+            role: "assistant",
+            content: [{ type: "text", text: "Synthetic import reply" }],
+          },
+        },
+      ];
+      writeFileSync(
+        path.join(sessions, "fixture.jsonl"),
+        transcript.map((row) => JSON.stringify(row)).join("\n") + "\n",
+      );
+      await page.getByRole("button", { name: "Workspace actions" }).click();
+      await click("workspace-header-import-agent");
+      await ui("import-session-sheet")
+        .getByText("Synthetic import request", { exact: false })
+        .first()
+        .click();
+      await page.getByText("Synthetic import reply", { exact: false }).first().waitFor();
+      // Same interaction as add-changed-file-to-chat.spec.ts using an imported local transcript.
+      // Nothing is sent to the provider.
+      const composer = ui("message-input-root");
+      await expect(composer).toBeVisible({ timeout: 15000 });
+      if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
+      await tab("files");
+      const sourceRow = ui("file-explorer-tree-scroll")
+        .getByText("second.txt", { exact: true })
+        .first();
+      await expect(sourceRow).toBeVisible();
+      const row = await sourceRow.boundingBox();
+      const target = await composer.boundingBox();
+      assert.ok(row && target);
+      const x = row.x + row.width / 2,
+        y = row.y + row.height / 2;
+      for (const cancel of [true, false]) {
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        try {
+          await page.mouse.move(x - 12, y);
+          await expect(ui("workspace-file-drag-preview")).toContainText("second.txt");
+          if (cancel) await page.keyboard.press("Escape");
+          else
+            await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, {
+              steps: 12,
+            });
+        } finally {
+          await page.mouse.up();
+        }
+        await expect(page.getByTestId("workspace-file-drag-preview")).toHaveCount(0);
+        await expect(page.getByTestId("composer-workspace-file-attachment-pill")).toHaveCount(
+          cancel ? 0 : 1,
+        );
+      }
+      await expect(ui("composer-workspace-file-attachment-pill")).toContainText("second.txt");
+      await expect(page.getByTestId("workspace-tab-file_second.txt")).toHaveCount(0);
+      console.log(
+        "PASS explorer drag, Escape cancellation and composer attachment without opening a tab",
+      );
+      const imported = cli("agent", "ls").entries;
+      assert.equal(imported.length, 1);
+      assert.equal(imported[0].agent.workspaceId, entries[0].id);
+      assert.equal(imported[0].agent.provider, "pi");
+      assert.equal(cli("workspace", "ls").entries.length, 1);
+    }
+    if (covers("settings")) {
+      await page.goto(origin + "/settings/general");
+      await ui("settings-sidebar").waitFor();
+      if (!(await ui("settings-host-section-tools").isVisible()))
+        await click("settings-host-" + readFileSync(path.join(home, "server-id"), "utf8").trim());
+      await click("settings-host-section-providers");
+      await expect(ui("provider-row-codex")).toContainText("Not installed");
+      await click("provider-row-codex");
+      await expect(ui("provider-status")).toContainText("Not installed");
+      await click("settings-host-section-usage");
+      await page.getByText("No usage data", { exact: true }).first().waitFor();
+      assert.deepEqual(cli("usage", "ls"), []);
+      console.log("PASS missing Codex CLI and empty usage agree with local CLI");
+      await click("settings-host-section-tools");
+      const prompt = "host-page-append-system-prompt-";
+      await click(prompt + "edit");
+      await ui(prompt + "input").fill("Saved message");
+      await click(prompt + "save");
+      await ui(prompt + "sheet").waitFor({ state: "hidden" });
+      await page.reload();
+      await click(prompt + "edit");
+      await expect(ui(prompt + "input")).toHaveValue("Saved message");
+      await ui(prompt + "input").fill("Unsaved");
+      await click(prompt + "reset");
+      await expect(ui(prompt + "input")).toHaveValue("Saved message");
+      await expect(ui(prompt + "save")).toBeDisabled();
+      await page.goto(origin + "/settings/appearance");
+      const dark = page
+        .getByRole("radiogroup", { name: "Theme" })
+        .getByRole("radio", { name: "Dark", exact: true });
+      await dark.click();
+      await expect(dark).toBeChecked();
+      const font = page.getByRole("textbox", { name: "Content font size", exact: true });
+      await font.fill("21");
+      await font.press("Tab");
+      await page.reload();
+      await expect(dark).toBeChecked();
+      await expect(font).toHaveValue("21");
+      await page.setViewportSize({ width: 390, height: 844 });
+      await expect(dark).toBeVisible();
+      await expect
+        .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+        .toBeLessThanOrEqual(390);
+      console.log("PASS appearance persistence and compact layout");
+      console.log("PASS prompt persistence and reset");
+    }
   } finally {
     await browser?.close();
     if (started) cli("daemon", "stop");

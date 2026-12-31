@@ -35,8 +35,6 @@ buildNpmPackage rec {
       && !(lib.hasPrefix "/packages/app/ios" relPath)
       && !(lib.hasPrefix "/packages/website/src" relPath)
       && !(lib.hasPrefix "/packages/website/public" relPath)
-      && !(lib.hasPrefix "/packages/desktop/src" relPath)
-      && !(lib.hasPrefix "/packages/desktop/src-tauri" relPath)
       # Documentation, CI definitions and agent/editor configuration. None of
       # these reach the build. Excluding them here also matters for the desktop
       # derivation, which inherits this package's npmDeps: leaving them in makes
@@ -54,9 +52,6 @@ buildNpmPackage rec {
       && builtins.match "/[^/]+\\.md" relPath == null
       # Exclude test fixtures and debug files
       && !(lib.hasPrefix "/packages/app/e2e" relPath)
-      && !(lib.hasPrefix "/packages/desktop/e2e" relPath)
-      && !(lib.hasPrefix "/packages/cli/tests" relPath)
-      && !(lib.hasPrefix "/packages/server/e2e" relPath)
       && !(lib.hasSuffix ".test.ts" baseName)
       && !(lib.hasSuffix ".test.tsx" baseName)
       && !(lib.hasSuffix ".test.mjs" baseName)

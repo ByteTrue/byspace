@@ -76,6 +76,8 @@
         {
           default = pkgs.mkShell {
             packages = [
+              pkgs.go_1_26
+              pkgs.git
               pkgs.nodejs_22
               pkgs.python3
             ];

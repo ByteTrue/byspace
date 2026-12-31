@@ -26,19 +26,7 @@ const nixWorkflowPath = new URL(".github/workflows/nix.yml", repoRoot);
 const desktopPackagesWorkflowPath = new URL(".github/workflows/desktop-packages.yml", repoRoot);
 const filtersPath = new URL(".github/ci-paths.yml", repoRoot);
 function loadWorkflowYaml(relativeWorkflowPath) {
-  return JSON.parse(
-    execFileSync(
-      "ruby",
-      [
-        "-ryaml",
-        "-rjson",
-        "-e",
-        "puts JSON.generate(YAML.safe_load_file(ARGV[0], aliases: true))",
-        relativeWorkflowPath,
-      ],
-      { cwd: repoRoot, encoding: "utf8" },
-    ),
-  );
+  return load(readFileSync(new URL(relativeWorkflowPath, repoRoot), "utf8"));
 }
 
 // `optional` marks the jobs behind no check the `main` ruleset requires. ci.yml's
@@ -48,8 +36,8 @@ const gatedCiJobs = new Map([
   ["sdk-tests-windows", { name: "sdk-tests (windows-latest)", contract: "sdk", optional: true }],
   ["typecheck", { name: "typecheck", contract: "quality" }],
   ["website-tests", { name: "website-tests", contract: "website", optional: true }],
-  ["server-tests-ubuntu", { name: "server-tests (ubuntu-latest)", contracts: ["server", "hub"] }],
-  ["server-tests-windows", { name: "server-tests (windows-latest)", contracts: ["server", "hub"] }],
+  ["server-tests-ubuntu", { name: "server-tests (ubuntu-latest)", contract: "server" }],
+  ["server-tests-windows", { name: "server-tests (windows-latest)", contract: "server" }],
   [
     "server-integration-windows",
     { name: "server-integration (windows-latest)", contract: "server" },
@@ -197,14 +185,14 @@ test("the required job passes only when every need succeeded or was skipped", ()
   assert.equal(passes("cancelled", "success"), false);
 });
 
-test("CI injects OpenRouter as its only provider inference secret", () => {
+test("Go workspace checks require no inference secrets", () => {
   const source = readFileSync(ciWorkflowPath, "utf8");
   const providerSecrets = new Set(
     [...source.matchAll(/secrets\.([A-Z0-9_]+)/g)]
       .map((match) => match[1])
       .filter((name) => /ANTHROPIC|CLAUDE|OPENAI|OPENROUTER|CODEX|GEMINI/.test(name)),
   );
-  assert.deepEqual([...providerSecrets], ["OPENROUTER_API_KEY"]);
+  assert.deepEqual([...providerSecrets], []);
 });
 
 test("pull-request checks run for every base branch, including stacked PRs", () => {
@@ -293,15 +281,15 @@ test("focused contracts stay inside existing required checks", () => {
   assert.match(changes, /scripts\/byspace-entry\.test\.mjs/);
   assert.doesNotMatch(changes, /Install dependencies|npm run build/);
 
-  assert.match(server, /test:hub-cli-contract/);
-  assert.match(server, /npm run test --workspace=@getpaseo\/server/);
-  assert.ok(!jobs.has("hub-cli-contract"));
-
-  assert.match(desktop, /PASEO_WEB_PLATFORM=electron npx expo export --platform web/);
-  assert.match(desktop, /E2E_WEB_DIST_DIR: packages\/app\/dist/);
-  assert.match(desktop, /test:e2e:renderer/);
-  assert.match(desktop, /test:e2e:browser-tabs/);
-  assert.match(desktop, /npm run test --workspace=@getpaseo\/desktop/);
+  assert.match(server, /go test .*internal\/daemon/);
+  assert.match(server, /npm run test:entry/);
+  assert.match(desktop, /npm run build:desktop/);
+  assert.match(desktop, /guest\.test\.mjs .*preload\.test\.mjs .*windows-preload\.test\.mjs/);
+  assert.match(desktop, /go test -tags desktop,production .*internal\/desktop/);
+  assert.doesNotMatch(
+    readFileSync(ciWorkflowPath, "utf8"),
+    /@getpaseo\/(server|cli|desktop|app)\b|packages\/(server|cli|desktop)\//,
+  );
   assert.ok(!jobs.has("desktop-browser-bridge"));
   assert.ok(!jobs.has("playwright-desktop"));
 });
@@ -330,6 +318,8 @@ test("PR routing declares stable behavior ownership", () => {
       ".tool-versions",
       "package.json",
       "package-lock.json",
+      "go.mod",
+      "go.sum",
       "patches/**",
       "scripts/**",
       "tsconfig.json",
@@ -344,13 +334,17 @@ test("PR routing declares stable behavior ownership", () => {
       "packages/expo-two-way-audio/**",
     ],
     quality: ["**/*.{cjs,js,json,jsx,mjs,ts,tsx}", "packages/expo-two-way-audio/**"],
-    hub: ["packages/cli/src/commands/hub/**", "packages/server/src/server/hub/**"],
-    server: ["plugins/**", "packages/server/**", "packages/app/e2e/support/fixtures/recording.*"],
+    server: [
+      "plugins/**",
+      "internal/**",
+      "cmd/byspace/**",
+      "packages/app/e2e/support/fixtures/recording.*",
+    ],
     desktop: [
-      "packages/desktop/**",
+      "internal/desktop/**",
+      "internal/web/**",
       "packages/app/src/desktop/**",
       "packages/app/src/**/*.electron.{ts,tsx}",
-      "packages/server/src/server/browser-tools/**",
       "packages/app/e2e/support/**",
       "packages/app/*config.{cjs,js,ts}",
       "packages/app/package.json",
@@ -378,17 +372,11 @@ test("PR routing declares stable behavior ownership", () => {
       "scripts/update-nix.sh",
     ],
     browser: [
-      "packages/server/src/server/agent/provider-snapshot-manager.ts",
-      "packages/server/src/server/session/provider/provider-catalog-session.ts",
+      "internal/web/**",
+      "internal/daemon/**",
+      "cmd/byspace/**",
       "packages/client/src/compat/normalize-provider-models.ts",
       "packages/protocol/src/client-capabilities.ts",
-      "packages/server/src/server/agent/provider-registry.ts",
-      "packages/server/src/server/agent/agent-sdk-types.ts",
-      "packages/server/src/server/agent/providers/codex-app-server-agent.ts",
-      "packages/server/src/server/agent/providers/claude/agent.ts",
-      "packages/server/src/server/agent/plugin-provider.ts",
-      "packages/server/src/server/plugins/{index,managed-source,plugin-process,plugin-process-protocol,runtime}.ts",
-      "packages/server/src/executable-resolution/**",
       "packages/plugin/src/server/provider.ts",
       "packages/app/src/!(desktop)/**",
       "packages/app/e2e/browser/**",
@@ -411,7 +399,7 @@ test("PR routing declares stable behavior ownership", () => {
       "assets/brand/**",
       "packages/app/assets/images/editor-apps/finder.png",
     ],
-    cli: ["packages/cli/**", "packages/server/**", "packages/plugin/**", "plugins/**"],
+    cli: ["cmd/byspace/**", "internal/**", "packages/plugin/**", "plugins/**"],
   });
 });
 
@@ -463,12 +451,12 @@ test("Nix verifies packaging PRs on Linux", () => {
     "package.json",
     "package-lock.json",
     "patches/**",
-    "packages/server/**",
-    "packages/cli/**",
-    "packages/desktop/**",
+    "internal/**",
+    "cmd/byspace/**",
+    "packages/app/**",
     "scripts/postinstall-patches.mjs",
-    "scripts/trace-daemon.mjs",
-    "scripts/is-main-module.mjs",
+    "go.mod",
+    "go.sum",
     ".github/workflows/nix.yml",
   ]) {
     assert.match(
@@ -607,15 +595,35 @@ test("website tests run in their own website-gated job without blocking typechec
   assert.match(website, /name: website-playwright-results/);
 });
 
-test("eight Playwright shards share three-worker coverage", () => {
+test("CLI shards cover each Go test exactly once", () => {
+  const { jobs } = loadWorkflowYaml(".github/workflows/ci.yml");
+  const patterns = [1, 2, 3].map((n) => {
+    const job = jobs["cli-tests-" + n];
+    assert.ok(
+      job.steps.some(
+        (step) => step.run?.includes("go test") && step.run.includes("$CLI_TEST_PATTERN"),
+      ),
+    );
+    assert.ok(job.env.CLI_TEST_PATTERN);
+    return new RegExp(job.env.CLI_TEST_PATTERN);
+  });
+  const names = filesUnder("cmd/byspace", (path) => path.endsWith("_test.go")).flatMap((path) =>
+    [...readFileSync(new URL(path, repoRoot), "utf8").matchAll(/^func (Test\w+)\(/gm)].map(
+      (match) => match[1],
+    ),
+  );
+  assert.ok(names.length > 0);
+  for (const name of names) assert.equal(patterns.filter((p) => p.test(name)).length, 1, name);
+  for (const p of patterns) assert.ok(names.some((name) => p.test(name)));
+});
+
+test("eight Playwright jobs exercise the embedded Go binary", () => {
   const source = readFileSync(ciWorkflowPath, "utf8");
   const jobs = jobBlocks(source);
   const webBundle = jobs.get("web-bundle")?.join("\n") ?? "";
   assert.match(webBundle, /^    needs: changes$/m);
-  assert.match(
-    webBundle,
-    /cd packages\/app && PASEO_WEB_PROFILING=1 npx expo export --platform web/,
-  );
+  assert.match(webBundle, /npm run build:headless/);
+  assert.match(webBundle, /tar -czf .*build\/byspace/);
   assert.match(webBundle, /name: e2e-build-outputs/);
   for (let shard = 1; shard <= 8; shard++) {
     const job = jobs.get(`playwright-${shard}`).join("\n");
@@ -626,7 +634,6 @@ test("eight Playwright shards share three-worker coverage", () => {
       "required Playwright checks must fail rather than skip when web-bundle fails",
     );
     assert.match(job, new RegExp(`PLAYWRIGHT_SHARD: "${shard}/8"`));
-    assert.match(job, new RegExp(`PLAYWRIGHT_ARTIFACT: "${shard}"`));
     assert.match(
       job,
       shard === 1 ? /steps: &playwright_test_steps/ : /steps: \*playwright_test_steps/,
@@ -634,12 +641,8 @@ test("eight Playwright shards share three-worker coverage", () => {
   }
   const shared = jobs.get("playwright-1").join("\n");
   assert.match(shared, /if: \$\{\{ needs\.web-bundle\.result != 'success' \}\}/);
-  assert.match(shared, /E2E_WORKERS: "3"/);
-  assert.match(shared, /E2E_WEB_DIST_DIR: packages\/app\/dist/);
-  const weights = /PWTEST_SHARD_WEIGHTS: "([\d:]+)"/.exec(shared)[1].split(":").map(Number);
-  assert.equal(weights.length, 8);
-  assert.ok(weights.every((weight) => weight > 0));
-  assert.match(shared, /npm run test:e2e --workspace=@getpaseo\/app -- --shard=/);
+  assert.match(shared, /npm run test:e2e --workspace=@byspace\/app/);
+  assert.doesNotMatch(shared, /install -g|PASEO_WEB_PLATFORM/);
 
   // No Playwright-only result job. The ruleset names the shards directly; `required`
   // covers them but is not required. A fan-in job needs its own runner, and under

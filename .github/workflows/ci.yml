@@ -38,7 +38,6 @@ jobs:
       full: ${{ github.event_name != 'pull_request' || steps.filter.outputs.routing != 'false' || steps.filter.outputs.workspace != 'false' || steps.filter.outputs.ci != 'false' }}
       format: ${{ steps.filter.outputs.format }}
       quality: ${{ steps.filter.outputs.quality }}
-      hub: ${{ steps.filter.outputs.hub }}
       server: ${{ steps.filter.outputs.server }}
       desktop: ${{ steps.filter.outputs.desktop }}
       app: ${{ steps.filter.outputs.app }}
@@ -62,6 +61,9 @@ jobs:
         uses: dorny/paths-filter@d1c1ffe0248fe513906c8e24db8ea791d46f8590 # v3.0.3
         with:
           filters: .github/ci-paths.yml
+
+      - name: Prepare locked root test tools
+        run: npm ci --ignore-scripts --workspaces=false --no-audit --no-fund
 
       - name: Validate CI contracts
         run: node --test packages/react-native-enriched-markdown/vendor-grammars.test.mjs packages/react-native-enriched-markdown/cpp/highlight/resolve-highlight-config.test.mjs scripts/ci-workflow.test.mjs scripts/byspace-entry.test.mjs scripts/changelog-utils.test.mjs scripts/release-version-utils.test.mjs scripts/nightly-release.test.mjs scripts/nightly-publish.test.mjs scripts/run-workflow-and-wait.test.mjs scripts/release-triggers.test.mjs scripts/push-current-release-tag.test.mjs scripts/reconcile-release.test.mjs scripts/sync-fdroid-changelogs.test.mjs scripts/sync-release-notes-from-changelog.test.mjs scripts/upload-release-assets.test.mjs scripts/release-checksums.test.mjs scripts/precompress-assets.test.mjs scripts/check-web-export-size.test.mjs scripts/lib/minisign.test.mjs
@@ -297,134 +299,55 @@ jobs:
   server-tests-ubuntu:
     name: server-tests (ubuntu-latest)
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.outputs.full != 'false' || needs.changes.outputs.server != 'false' || needs.changes.outputs.hub != 'false') }}
+    if: ${{ !cancelled() && (needs.changes.outputs.full != 'false' || needs.changes.outputs.server != 'false') }}
     runs-on: ubuntu-latest
-    steps:
-      - &server_capacity
-        name: Log runner capacity
-        run: |
-          node -e "const os = require('node:os'); console.log(JSON.stringify({cpus: os.cpus().length, model: os.cpus()[0].model, ramGiB: os.totalmem() / 2 ** 30}))"
-
-      - &server_checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+    steps: &server_steps
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          fetch-depth: 0
-
-      - &server_node
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+          persist-credentials: false
+      - uses: actions/setup-go@v6
         with:
-          node-version: "22"
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24"
           cache: "npm"
-
-      - &server_fetch
-        name: Fetch origin/main (worktree tests)
-        if: ${{ needs.changes.outputs.full != 'false' || needs.changes.outputs.server != 'false' }}
-        run: git fetch --no-tags origin main:refs/remotes/origin/main
-
-      # Keep the root tools and the daemon stack. The mobile app alone pulls in
-      # Skia's Android and Apple binaries on every OS, including Windows.
-      - &server_install
-        name: Install dependencies
-        run: >-
-          node scripts/npm-retry.mjs ci --include-workspace-root
-          --workspace=@getpaseo/server --workspace=@getpaseo/cli --workspace=@getpaseo/builtin-plugins
-
-      - &server_agent_clis
-        name: Install agent CLIs for provider tests
-        if: ${{ needs.changes.outputs.full != 'false' || needs.changes.outputs.server != 'false' }}
-        run: node scripts/npm-retry.mjs install -g @anthropic-ai/claude-code opencode-ai
-
-      - &server_build
-        name: Build server dependencies
-        run: npm run build:server-deps
-
-      - name: Run server tests
-        if: ${{ needs.changes.outputs.full != 'false' || needs.changes.outputs.server != 'false' }}
-        run: npm run test --workspace=@getpaseo/server
-        env: &server_test_env
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-
-      - &server_plugin_tests
-        name: Run built-in plugin tests
-        if: ${{ needs.changes.outputs.full != 'false' || needs.changes.outputs.server != 'false' }}
-        run: npm run test --workspace=@getpaseo/builtin-plugins
-
-      - &server_hub_contract
-        name: Run Hub CLI/daemon contract
-        if: ${{ needs.changes.outputs.full == 'false' && needs.changes.outputs.server == 'false' && needs.changes.outputs.hub != 'false' }}
-        run: npm run test:hub-cli-contract --workspace=@getpaseo/server
+      - run: node scripts/npm-retry.mjs ci
+      - run: npm run build:headless
+      - name: Go daemon and bundled Web contracts
+        run: go test -count=1 -timeout=25m ./internal/cli ./internal/config ./internal/daemon ./internal/local ./internal/relay ./internal/schedule ./internal/terminal ./internal/web
+      - run: npm run test:entry
 
   server-tests-windows:
     name: server-tests (windows-latest)
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.outputs.full != 'false' || needs.changes.outputs.server != 'false' || needs.changes.outputs.hub != 'false') }}
+    if: ${{ !cancelled() && (needs.changes.outputs.full != 'false' || needs.changes.outputs.server != 'false') }}
     runs-on: windows-latest
-    steps:
-      - *server_capacity
-      - *windows_defender_exclusions
-      - *server_checkout
-      - *server_node
-      - *server_fetch
-      - *server_install
-      - *server_agent_clis
-      - *server_build
+    steps: *server_steps
 
-      - name: Run server unit tests (shard 2/2)
-        if: ${{ needs.changes.outputs.full != 'false' || needs.changes.outputs.server != 'false' }}
-        run: npm run test:unit --workspace=@getpaseo/server -- --shard=2/2
-        env: *server_test_env
-
-      - *server_plugin_tests
-      - *server_hub_contract
-
-  # Balance Windows unit tests (shard 1/2) alongside the integration suite so both required
-  # Windows server checks finish together without adding another runner slot.
   server-integration-windows:
     name: server-integration (windows-latest)
     needs: changes
     if: ${{ !cancelled() && (needs.changes.outputs.full != 'false' || needs.changes.outputs.server != 'false') }}
     runs-on: windows-latest
     steps:
-      - *server_capacity
-      - *windows_defender_exclusions
-      - *server_checkout
-      - *server_node
-      - *server_fetch
-      - *server_install
-      - *server_agent_clis
-      - *server_build
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24"
+          cache: "npm"
+      - run: node scripts/npm-retry.mjs ci
+      - run: npm run build:headless
+      - name: Windows Go CLI integration
+        run: go test -count=1 -timeout=25m ./cmd/byspace
 
-      - name: Run server unit tests (shard 1/2)
-        run: npm run test:unit --workspace=@getpaseo/server -- --shard=1/2
-        env: *server_test_env
-
-      # Windows runs every file in `test:integration:files` except those excluded here. Ubuntu runs
-      # all of them. A new file runs on Windows by default. Exclude one only if nothing it tests
-      # differs by OS. See docs/testing.md.
-      - name: Run server integration tests
-        run: >-
-          npm run test:integration:files --workspace=@getpaseo/server --
-          --exclude "src/server/connected-hosts/hosts.e2e.test.ts"
-          --exclude "src/server/plugins/plugin-subscriptions.e2e.test.ts"
-          --exclude "src/server/plugins/closed-provider-session.e2e.test.ts"
-          --exclude "src/server/daemon-e2e/frame-compression.e2e.test.ts"
-          --exclude "src/server/daemon-e2e/mcp-server.e2e.test.ts"
-          --exclude "src/server/daemon-e2e/live-preferences.e2e.test.ts"
-          --exclude "src/server/daemon-e2e/oversized-message.e2e.test.ts"
-          --exclude "src/server/daemon-e2e/creation-status.e2e.test.ts"
-          --exclude "src/server/daemon-e2e/concurrent-agent-refresh.e2e.test.ts"
-          --exclude "src/server/daemon-e2e/agent-archive-overlap.e2e.test.ts"
-          --exclude "src/server/daemon-e2e/persisted-creation-caller.e2e.test.ts"
-          --exclude "src/server/agent/model-catalog.e2e.test.ts"
-        env: *server_test_env
-
-      # From `test:integration:named`, Windows runs only the Git worktree merges and the OpenCode
-      # bridge, which use Windows paths and the Windows OpenCode binary.
-      - name: Run server integration tests selected by name
-        run: npm run test:integration:named:windows --workspace=@getpaseo/server
-        env: *server_test_env
-
-  # Keep this job scoped to regressions reported on macOS.
   server-tests-macos:
     name: server-tests (macos-latest, file observation)
     needs: changes
@@ -432,40 +355,20 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: "22"
+          node-version: "24"
           cache: "npm"
-
-      - *server_install
-
-      - name: Build server dependencies
-        run: npm run build:server-deps
-
-      - name: Run macOS regression tests
-        run: |
-          npm run test:unit --workspace=@getpaseo/server -- \
-            src/server/file-observer \
-            src/server/workspace-reconciliation-observation.test.ts \
-            src/utils/checkout-git-identity.test.ts \
-            src/utils/watch-directory.test.ts \
-            src/server/workspace-git-service.observation.test.ts \
-            src/server/workspace-git-service.observation.integration.test.ts \
-            src/utils/run-git-command.isolation.test.ts \
-            src/utils/run-git-command.posix.test.ts \
-            src/utils/run-git-command.windows-shell.test.ts \
-            src/server/agent/agent-storage.test.ts \
-            src/utils/directory-suggestions.test.ts \
-            src/server/plugins/session-socket.test.ts \
-            src/server/plugins/session-socket.posix.test.ts \
-            --bail=1
-
-      - name: Verify plugin compiler children are reaped
-        run: |
-          npm run test:unit --workspace=@getpaseo/server -- \
-            src/server/plugins/index.posix.test.ts \
-            -t "reaps compiler children" --bail=1
+      - run: node scripts/npm-retry.mjs ci
+      - run: npm run build:headless
+      - name: Local file observation and workspace persistence
+        run: go test -count=1 -timeout=15m -run 'TestExplorer|TestProjectRenameProjection|TestWorkspaceArchiveRestore' ./cmd/byspace
 
   desktop-tests-ubuntu:
     name: desktop-tests (ubuntu-latest)
@@ -476,92 +379,25 @@ jobs:
     permissions:
       contents: read
     steps: &desktop_test_steps
-      - *windows_defender_exclusions
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: "22"
+          node-version: "24"
           cache: "npm"
-
-      - name: Install dependencies with retry
-        run: node scripts/npm-retry.mjs ci
-
-      - name: Build server stack
-        run: npm run build:server
-
-      - name: Run desktop tests
-        run: npm run test --workspace=@getpaseo/desktop
-
-      - name: Install virtual display
-        if: ${{ runner.os == 'Linux' }}
-        run: sudo apt-get update && sudo apt-get install -y xvfb xauth xdotool
-
-      - name: Install Playwright browser
-        if: ${{ runner.os == 'Linux' }}
-        run: npx playwright install chromium
-
-      - name: Restore Metro transform cache
-        if: ${{ runner.os == 'Linux' }}
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: /tmp/metro-cache
-          key: metro-cache-desktop-${{ runner.os }}-${{ hashFiles('package-lock.json', 'packages/app/metro.config.cjs', 'packages/app/babel.config.js', 'packages/app/app.config.js') }}-${{ github.sha }}
-          restore-keys: |
-            metro-cache-desktop-${{ runner.os }}-${{ hashFiles('package-lock.json', 'packages/app/metro.config.cjs', 'packages/app/babel.config.js', 'packages/app/app.config.js') }}-
-            metro-cache-desktop-${{ runner.os }}-
-
-      - name: Export Electron web app
-        if: ${{ runner.os == 'Linux' }}
-        run: |
-          npm run build --workspace=@getpaseo/expo-two-way-audio
-          cd packages/app && PASEO_WEB_PLATFORM=electron npx expo export --platform web
-
-      - name: Verify Windows daemon process control
-        if: ${{ runner.os == 'Windows' }}
-        run: npx vitest run packages/cli/src/commands/daemon/lifecycle.e2e.test.ts --bail=1 --maxWorkers=1 -t "Windows unbound|managed two-home"
-
-      - name: Run desktop lifecycle E2E (Linux)
-        if: ${{ runner.os == 'Linux' }}
-        run: xvfb-run -a --server-args="-screen 0 1280x800x24" npm run test:e2e:lifecycle --workspace=@getpaseo/desktop
-        env:
-          PASEO_DESKTOP_LIFECYCLE_ARTIFACT_DIR: ${{ runner.temp }}/desktop-lifecycle
-
-      - name: Upload desktop lifecycle screenshots
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: ${{ !cancelled() && runner.os == 'Linux' }}
-        with:
-          name: desktop-lifecycle
-          path: ${{ runner.temp }}/desktop-lifecycle
-          if-no-files-found: ignore
-          retention-days: 7
-
-      - name: Run desktop lifecycle E2E (Windows)
-        if: ${{ runner.os == 'Windows' }}
-        run: npm run test:e2e:lifecycle --workspace=@getpaseo/desktop
-
-      - name: Run desktop renderer E2E
-        if: ${{ runner.os == 'Linux' }}
-        run: npm run test:e2e:renderer --workspace=@getpaseo/desktop
-        env:
-          E2E_WORKERS: "3"
-          E2E_WEB_DIST_DIR: packages/app/dist
-
-      - name: Run desktop browser E2E
-        if: ${{ runner.os == 'Linux' }}
-        run: npm run test:e2e:browser-tabs --workspace=@getpaseo/desktop
-        env:
-          E2E_WEB_DIST_DIR: packages/app/dist
-          PASEO_DESKTOP_BROWSER_E2E_ARTIFACT_DIR: ${{ runner.temp }}/desktop-browser-e2e
-
-      - name: Upload desktop browser diagnostics
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: ${{ failure() && runner.os == 'Linux' }}
-        with:
-          name: desktop-browser-e2e
-          path: ${{ runner.temp }}/desktop-browser-e2e
-          if-no-files-found: ignore
-          retention-days: 7
+      - run: node scripts/npm-retry.mjs ci
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev libxss-dev
+      - run: npm run build:desktop
+      - run: npm run test:entry
+      - name: Wails renderer and embedded browser bridge
+        run: node --test internal/desktop/guest.test.mjs internal/desktop/preload.test.mjs internal/desktop/windows-preload.test.mjs
+      - run: go test -tags desktop,production -count=1 -timeout=15m ./internal/desktop
 
   desktop-tests-windows:
     name: desktop-tests (windows-latest)
@@ -626,8 +462,7 @@ jobs:
           npx expo export --platform web
           npm run check:web-size
 
-  # Build the static web export and workspace dist outputs once so all eight Playwright shards
-  # skip redundant server compilation and cold Metro bundling.
+  # Build the Go binary with its embedded Expo assets once for all browser jobs.
   web-bundle:
     name: web-bundle
     needs: changes
@@ -653,28 +488,13 @@ jobs:
       - name: Install dependencies with retry
         run: node scripts/npm-retry.mjs ci
 
-      - name: Build app dependencies
-        run: npm run build:app-deps
-
-      - name: Build server and static web export
-        run: |
-          npx concurrently --kill-others-on-fail --names server,web \
-            "npm run build --workspace=@getpaseo/server && npm run build --workspace=@getpaseo/cli" \
-            "cd packages/app && PASEO_WEB_PROFILING=1 npx expo export --platform web"
-
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: npm run build:headless
       - name: Package E2E build outputs
-        run: |
-          tar -cf - \
-            packages/app/dist \
-            packages/cli/dist \
-            packages/client/dist \
-            packages/expo-two-way-audio/build \
-            packages/highlight/dist \
-            packages/plugin/dist \
-            packages/protocol/dist \
-            packages/relay/dist \
-            packages/server/dist \
-            | gzip -1 > "${RUNNER_TEMP}/e2e-build-outputs.tar.gz"
+        run: tar -czf "$RUNNER_TEMP/e2e-build-outputs.tar.gz" build/byspace
 
       - name: Upload E2E build outputs
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -690,7 +510,6 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       PLAYWRIGHT_SHARD: "1/8"
-      PLAYWRIGHT_ARTIFACT: "1"
     # Required checks must fail rather than skip when web-bundle breaks, or GitHub treats skipped required checks as passing.
     steps: &playwright_test_steps
       - name: Verify E2E build outputs
@@ -722,43 +541,15 @@ jobs:
       - name: Extract E2E build outputs
         run: tar -xzf "${RUNNER_TEMP}/e2e-build-outputs/e2e-build-outputs.tar.gz"
 
-      # Only the development entrypoints (startup and error recovery) start Metro.
-      # Their worker fixtures currently land on the last shard. A move costs a cold build.
-      - name: Cache development Metro transforms
-        if: env.PLAYWRIGHT_SHARD == '8/8'
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - uses: actions/setup-go@v6
         with:
-          path: /tmp/metro-cache
-          key: metro-cache-dev-${{ runner.os }}-${{ hashFiles('package-lock.json', 'packages/app/metro.config.cjs', 'packages/app/babel.config.js', 'packages/app/app.config.js') }}-${{ github.sha }}
-          restore-keys: |
-            metro-cache-dev-${{ runner.os }}-${{ hashFiles('package-lock.json', 'packages/app/metro.config.cjs', 'packages/app/babel.config.js', 'packages/app/app.config.js') }}-
-            metro-cache-dev-${{ runner.os }}-
-
+          go-version-file: go.mod
+          cache: false
       - name: Install Playwright browsers
         timeout-minutes: 10
         run: npx playwright install chromium
-
-      - name: Install agent CLIs for provider tests
-        run: node scripts/npm-retry.mjs install -g @anthropic-ai/claude-code @openai/codex@0.105.0 opencode-ai
-
-      - name: Run Playwright E2E tests
-        run: npm run test:e2e --workspace=@getpaseo/app -- --shard=${{ env.PLAYWRIGHT_SHARD }}
-        env:
-          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
-          E2E_WORKERS: "3"
-          E2E_WEB_DIST_DIR: packages/app/dist
-          # File groups are weighted from 3-worker static-export shard wall-clock timings on CI.
-          PWTEST_SHARD_WEIGHTS: "180:190:158:219:153:180:173:149"
-
-      - name: Upload test artifacts
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: failure()
-        with:
-          name: playwright-results-${{ env.PLAYWRIGHT_ARTIFACT }}
-          path: |
-            packages/app/test-results/
-            packages/app/playwright-report/
-          retention-days: 7
+      - name: Run the assigned Go workspace journey
+        run: npm run test:e2e --workspace=@byspace/app
 
   playwright-2:
     name: playwright (shard 2/8)
@@ -767,7 +558,6 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       PLAYWRIGHT_SHARD: "2/8"
-      PLAYWRIGHT_ARTIFACT: "2"
     steps: *playwright_test_steps
 
   playwright-3:
@@ -777,7 +567,6 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       PLAYWRIGHT_SHARD: "3/8"
-      PLAYWRIGHT_ARTIFACT: "3"
     steps: *playwright_test_steps
 
   playwright-4:
@@ -787,7 +576,6 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       PLAYWRIGHT_SHARD: "4/8"
-      PLAYWRIGHT_ARTIFACT: "4"
     steps: *playwright_test_steps
 
   playwright-5:
@@ -797,7 +585,6 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       PLAYWRIGHT_SHARD: "5/8"
-      PLAYWRIGHT_ARTIFACT: "5"
     steps: *playwright_test_steps
 
   playwright-6:
@@ -807,7 +594,6 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       PLAYWRIGHT_SHARD: "6/8"
-      PLAYWRIGHT_ARTIFACT: "6"
     steps: *playwright_test_steps
 
   playwright-7:
@@ -817,7 +603,6 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       PLAYWRIGHT_SHARD: "7/8"
-      PLAYWRIGHT_ARTIFACT: "7"
     steps: *playwright_test_steps
 
   playwright-8:
@@ -827,7 +612,6 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       PLAYWRIGHT_SHARD: "8/8"
-      PLAYWRIGHT_ARTIFACT: "8"
     steps: *playwright_test_steps
 
   cli-tests-1:
@@ -836,40 +620,23 @@ jobs:
     if: ${{ !cancelled() && (needs.changes.outputs.full != 'false' || needs.changes.outputs.cli != 'false') }}
     runs-on: ubuntu-latest
     env:
-      PASEO_LOCAL_SPEECH_AUTO_DOWNLOAD: "0"
-      PASEO_DICTATION_ENABLED: "0"
-      PASEO_VOICE_MODE_ENABLED: "0"
-      PASEO_CLI_TEST_SHARD: "1"
-      PASEO_CLI_TEST_SHARD_TOTAL: "3"
+      CLI_TEST_PATTERN: "^Test[A-E]"
     steps: &cli_test_steps
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: "22"
+          node-version: "24"
           cache: "npm"
-
-      - *server_install
-
-      - name: Install agent CLIs for provider tests
-        run: node scripts/npm-retry.mjs install -g @anthropic-ai/claude-code @openai/codex@0.105.0 opencode-ai
-
-      # The local runner builds its dependencies and shards its own E2E files.
-      - name: Run CLI E2E tests
-        run: npm run test:local --workspace=@getpaseo/cli
-        env:
-          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
-
-      # Source tests do not read PASEO_CLI_TEST_SHARD. Run them once, on shard 1/3
-      # (shorter than shard 2/3's E2E load), after its runner has built the server stack.
-      - name: Run CLI source tests
-        if: ${{ env.PASEO_CLI_TEST_SHARD == '1' }}
-        run: npm run test:unit --workspace=@getpaseo/cli
-
-      # The dependency watchers write build outputs, so run them after the parallel CLI tests.
-      - name: Run dev watch shutdown regression
-        if: ${{ env.PASEO_CLI_TEST_SHARD == '3' }}
-        run: node --import tsx packages/cli/tests/23-daemon-sigint-supervisor.test.ts --dev-watch
+      - run: node scripts/npm-retry.mjs ci
+      - run: npm run build:headless
+      - name: Run Go CLI integration shard
+        run: go test -count=1 -timeout=25m -run "$CLI_TEST_PATTERN" ./cmd/byspace
 
   cli-tests-2:
     name: cli-tests (shard 2/3)
@@ -877,11 +644,7 @@ jobs:
     if: ${{ !cancelled() && (needs.changes.outputs.full != 'false' || needs.changes.outputs.cli != 'false') }}
     runs-on: ubuntu-latest
     env:
-      PASEO_LOCAL_SPEECH_AUTO_DOWNLOAD: "0"
-      PASEO_DICTATION_ENABLED: "0"
-      PASEO_VOICE_MODE_ENABLED: "0"
-      PASEO_CLI_TEST_SHARD: "2"
-      PASEO_CLI_TEST_SHARD_TOTAL: "3"
+      CLI_TEST_PATTERN: "^Test[F-P]"
     steps: *cli_test_steps
 
   cli-tests-3:
@@ -890,11 +653,7 @@ jobs:
     if: ${{ !cancelled() && (needs.changes.outputs.full != 'false' || needs.changes.outputs.cli != 'false') }}
     runs-on: ubuntu-latest
     env:
-      PASEO_LOCAL_SPEECH_AUTO_DOWNLOAD: "0"
-      PASEO_DICTATION_ENABLED: "0"
-      PASEO_VOICE_MODE_ENABLED: "0"
-      PASEO_CLI_TEST_SHARD: "3"
-      PASEO_CLI_TEST_SHARD_TOTAL: "3"
+      CLI_TEST_PATTERN: "^Test($|[^A-P])"
     steps: *cli_test_steps
 
   # One stable check name for the jobs behind the checks `main` requires, so a shard

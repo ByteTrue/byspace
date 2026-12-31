@@ -9,6 +9,8 @@ workspace:
   - ".tool-versions"
   - "package.json"
   - "package-lock.json"
+  - "go.mod"
+  - "go.sum"
   - "patches/**"
   - "scripts/**"
   - "tsconfig.json"
@@ -29,20 +31,17 @@ quality:
   - "**/*.{cjs,js,json,jsx,mjs,ts,tsx}"
   - "packages/expo-two-way-audio/**"
 
-hub:
-  - "packages/cli/src/commands/hub/**"
-  - "packages/server/src/server/hub/**"
-
 server:
   - "plugins/**"
-  - "packages/server/**"
+  - "internal/**"
+  - "cmd/byspace/**"
   - "packages/app/e2e/support/fixtures/recording.*"
 
 desktop:
-  - "packages/desktop/**"
+  - "internal/desktop/**"
+  - "internal/web/**"
   - "packages/app/src/desktop/**"
   - "packages/app/src/**/*.electron.{ts,tsx}"
-  - "packages/server/src/server/browser-tools/**"
   - "packages/app/e2e/support/**"
   - "packages/app/*config.{cjs,js,ts}"
   - "packages/app/package.json"
@@ -70,17 +69,11 @@ nix_hash:
   - "scripts/update-nix.sh"
 
 browser:
-  - "packages/server/src/server/agent/provider-snapshot-manager.ts"
-  - "packages/server/src/server/session/provider/provider-catalog-session.ts"
+  - "internal/web/**"
+  - "internal/daemon/**"
+  - "cmd/byspace/**"
   - "packages/client/src/compat/normalize-provider-models.ts"
   - "packages/protocol/src/client-capabilities.ts"
-  - "packages/server/src/server/agent/provider-registry.ts"
-  - "packages/server/src/server/agent/agent-sdk-types.ts"
-  - "packages/server/src/server/agent/providers/codex-app-server-agent.ts"
-  - "packages/server/src/server/agent/providers/claude/agent.ts"
-  - "packages/server/src/server/agent/plugin-provider.ts"
-  - "packages/server/src/server/plugins/{index,managed-source,plugin-process,plugin-process-protocol,runtime}.ts"
-  - "packages/server/src/executable-resolution/**"
   - "packages/plugin/src/server/provider.ts"
   - "packages/app/src/!(desktop)/**"
   - "packages/app/e2e/browser/**"
@@ -108,7 +101,7 @@ website:
 # cli-tests is also a daemon end-to-end suite: it drives a real daemon, built-in
 # plugins and the plugin runtime included, so their changes run it too.
 cli:
-  - "packages/cli/**"
-  - "packages/server/**"
+  - "cmd/byspace/**"
+  - "internal/**"
   - "packages/plugin/**"
   - "plugins/**"
