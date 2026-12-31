@@ -1777,7 +1777,9 @@ function usePluginSetup(input: {
   const worktreeSupport = project
     ? getWorktreeSupportForHostProject({ project, serverId })
     : "unsupported";
-  const canCreateWorktree = supportsMultiplicity && worktreeSupport !== "unsupported";
+  const gitUnavailable = useHostFeature(serverId, "gitUnavailable");
+  const canCreateWorktree =
+    supportsMultiplicity && !gitUnavailable && worktreeSupport !== "unsupported";
   const locked = isNewWorkspacePending({ pendingAction, isDraftHandoffActive });
   const supportsMetadata = useHostFeature(serverId, "entityMetadata");
   const projectId = project ? getHostProjectId(project, serverId) : null;

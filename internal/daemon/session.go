@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net"
 	"os"
+	"os/exec"
 	"reflect"
 	"slices"
 	"strings"
@@ -86,6 +87,7 @@ func (p *peer) emit(kind string, payload result) {
 func (a *access) serverInfo(p *peer) result {
 	current := a.caller(p)
 	name, _ := os.Hostname()
+	_, gitErr := exec.LookPath("git")
 	var credentialID any
 	if p.credential != "" {
 		credentialID = p.credential
@@ -98,7 +100,8 @@ func (a *access) serverInfo(p *peer) result {
 		"features": result{
 			"projectSuggestions":  p.private && p.account == "owner" && current.can("workspace.read"),
 			"pushTokenRevocation": true, "pushNotificationPreferences": true,
-			"commitsList": true, "commitBaseClassification": true,
+			"gitUnavailable": gitErr != nil,
+			"commitsList":    true, "commitBaseClassification": true,
 			"speechSettings": true, "localTtsUnavailable": !ttsReady(), "mcpServer": true, "mcpServerOAuth": true,
 			"liveHeartbeats": true, "backgroundAgents": true, "providerSubagents": true, "providerSubagentArchive": true, "agentDetach": true, "daemonToolsConfig": true, "skillManagement": true, "agentProfiles": true, "metadataGenerationInstructions": true, "defaultSystemPrompt": true,
 			"workspaceScriptTunnels": true, "tunnelProviders": true, "workspaceSetupRun": true, "workspaceSetupObservation": true, "workspaceScriptManagement": true,
