@@ -19,7 +19,7 @@ npm run dev:win:desktop
 
 This exports the Web and desktop clients and builds `build/byspace.exe`. Wails connects through private local IPC. Quit the desktop app before switching to foreground Web development or rebuilding.
 
-On Apple Silicon macOS install the Xcode command line tools. On Linux x86-64 install a C compiler and GTK 4, WebKitGTK 6 and XScreenSaver development files. For either desktop use the same npm steps with the variables exported in your shell and launch with `npm run dev:desktop`. For Linux without a desktop, use `npm run build:headless` after installing dependencies. The executable is `build/byspace`.
+On Apple Silicon macOS install the Xcode command line tools. On Linux x86-64 install a C compiler and GTK 4, WebKitGTK 6 and XScreenSaver development files. For either desktop use the same npm steps with the variables exported in your shell and launch with `npm run dev:desktop`. For CLI and embedded Web only, use `npm run build:headless` after installing dependencies. Both builds write `build/byspace` (`build/byspace.exe` on Windows). With no arguments the headless build prints help and the desktop build opens Wails.
 
 ## Try the embedded Web client
 
@@ -30,7 +30,7 @@ On Apple Silicon macOS install the Xcode command line tools. On Linux x86-64 ins
 
 The development commands share `.dev/byspace-home` and initially use `127.0.0.1:6868`. Web development explicitly enables the UI and disables Relay. Run the executable directly with `--help` for normal use. A new regular installation uses `~/.byspace` and port 6867 with Web and Relay off. Do not point it at an upstream installation. See also the [Docker guide](public-docs/server/docker.md).
 
-After Go-only edits, run `npm run build:wails` (desktop) or `npm run build:go` (headless) to reuse the exports. Rebuild fully after Expo changes. Run `npm run test:entry` after building. The upstream Node server, CLI and Electron workspaces remain internal references for compatibility checks. Do not use them as BySpace launchers.
+After Go-only edits, run `npm run build:wails` (desktop) or `npm run build:go` (headless) to reuse the exports. Rebuild fully after Expo changes. Run `npm run test:entry` after building. `npm test` runs `npm run test:go` (`go test ./...`) followed by `npm run test:workspaces` (JavaScript workspaces). Check the headless entry separately with `go test -tags headless ./cmd/byspace -run TestHeadlessEntryPoint`.
 
 ## Attribution
 

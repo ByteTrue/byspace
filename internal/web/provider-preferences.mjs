@@ -45,8 +45,11 @@ export async function checkPreferences({ page, origin, home, ui, click, cli, noQ
     await expect(check).not.toBeChecked();
     await shot("narrow");
     await page.keyboard.press("Escape");
+    await expect(ui("usage-options-surface-backdrop")).toBeHidden();
+    await expect(check).toBeHidden();
+    await shot("dismissed");
+    console.log("PASS narrow Usage Options Escape dismissal");
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.reload();
     await page.getByRole("button", { name: "Turn on", exact: true }).first().click();
     await expect.poll(enabled).toBe(true);
     await page.reload();

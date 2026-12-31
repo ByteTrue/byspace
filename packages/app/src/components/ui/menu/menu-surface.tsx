@@ -12,6 +12,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import {
+  Platform,
   Pressable,
   Text,
   View,
@@ -64,7 +65,8 @@ import {
   resolveSheetCanvasStaticContentHeight,
 } from "./menu-sheet-layout";
 import type { Alignment, Placement } from "../anchor";
-import type { KeyboardFocusScope } from "@/keyboard";
+import { useOverlayKeyHandler, type KeyboardFocusScope } from "@/keyboard";
+import { useOverlayLayer } from "@/lib/overlay-root";
 
 const ThemedChevronLeft = withUnistyles(ChevronLeft);
 const mutedIconMapping = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
@@ -438,6 +440,20 @@ function MenuSheetSurface({
   );
 
   const handleClose = useCallback(() => menu.setOpen(false), [menu]);
+  // Compact web menus use a sheet instead of the popover's keyboard overlay.
+  const layer = useOverlayLayer("floating");
+  useOverlayKeyHandler({
+    active: Platform.OS === "web" && menu.open,
+    layer,
+    keys: ["Escape"],
+    onKeyDown(event) {
+      if (event.key !== "Escape") return false;
+      event.preventDefault();
+      event.stopPropagation();
+      if (!menu.goBack()) handleClose();
+      return true;
+    },
+  });
   const { sheetRef, handleSheetChange, handleSheetDismiss } = useIsolatedBottomSheetVisibility({
     visible: menu.open,
     isEnabled: true,

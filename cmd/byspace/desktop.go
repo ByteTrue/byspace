@@ -1,4 +1,4 @@
-//go:build windows || (desktop && cgo && ((linux && amd64) || (darwin && arm64)))
+//go:build (windows && !headless) || (desktop && cgo && ((linux && amd64) || (darwin && arm64)))
 
 package main
 
