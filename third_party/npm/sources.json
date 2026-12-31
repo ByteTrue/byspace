@@ -1,0 +1,79 @@
+{
+  "@radix-ui/react-compose-refs@1.1.2": {
+    "registry": "https://registry.npmjs.org/@radix-ui%2freact-compose-refs/1.1.2",
+    "integrity": "sha512-z4eqJvfiNnFMHIIvXP3CY57y2WJs5g2v3X0zm9mEJkrkNv4rDxu+sg9Jh8EkXyeqBkB7SOcboo9dMVqhyrACIg==",
+    "gitHead": "fcef0668a5c827e5a4baac405474d75680f9a4eb",
+    "source": "https://raw.githubusercontent.com/radix-ui/primitives/fcef0668a5c827e5a4baac405474d75680f9a4eb/LICENSE",
+    "file": "radix.LICENSE",
+    "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+  },
+  "@radix-ui/react-slot@1.2.0": {
+    "registry": "https://registry.npmjs.org/@radix-ui%2freact-slot/1.2.0",
+    "integrity": "sha512-ujc+V6r0HNDviYqIK3rW4ffgYiZ8g5DEHrGJVk4x7kTlLXRDILnKX9vAUYeIsLOoDpDJ0ujpqMkjH4w2ofuo6w==",
+    "gitHead": "fcef0668a5c827e5a4baac405474d75680f9a4eb",
+    "source": "https://raw.githubusercontent.com/radix-ui/primitives/fcef0668a5c827e5a4baac405474d75680f9a4eb/LICENSE",
+    "file": "radix.LICENSE",
+    "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+  },
+  "@react-native/js-polyfills@0.86.3": {
+    "registry": "https://registry.npmjs.org/@react-native%2fjs-polyfills/0.86.3",
+    "integrity": "sha512-eYIJ0es967+tePBFQDnl/gidVFxLns3fnbiK6rxscQrGodvuUO6hwxpQnfNynJ8MjbbndImXihXjcnJdc7SzJg==",
+    "gitHead": "4829a675c80e64f7c170b0f30d24b3808b7663d3",
+    "source": "https://raw.githubusercontent.com/react/react-native/4829a675c80e64f7c170b0f30d24b3808b7663d3/LICENSE",
+    "file": "meta.LICENSE",
+    "sha256": "da6d3703ed11cbe42bd212c725957c98da23cbff1998c05fa4b3d976d1a58e93"
+  },
+  "@react-native/normalize-colors@0.74.89": {
+    "registry": "https://registry.npmjs.org/@react-native%2fnormalize-colors/0.74.89",
+    "integrity": "sha512-qoMMXddVKVhZ8PA1AbUCk83trpd6N+1nF2A6k1i6LsQObyS92fELuk8kU/lQs6M7BsMHwqyLCpQJ1uFgNvIQXg==",
+    "gitHead": "a2066d730d933126bbf7055f4e47c575936e62f3",
+    "source": "https://raw.githubusercontent.com/facebook/react-native/a2066d730d933126bbf7055f4e47c575936e62f3/LICENSE",
+    "file": "meta.LICENSE",
+    "sha256": "da6d3703ed11cbe42bd212c725957c98da23cbff1998c05fa4b3d976d1a58e93"
+  },
+  "@react-native/normalize-colors@0.86.3": {
+    "registry": "https://registry.npmjs.org/@react-native%2fnormalize-colors/0.86.3",
+    "integrity": "sha512-Cv3CDkprb67GrzuaS9BGbBJC/6G4lIw3nyKOHRKTqTTum4bn37y5+R0Z04L8mcbQN85eEohNrRwb7IOM4j6uvg==",
+    "gitHead": "4829a675c80e64f7c170b0f30d24b3808b7663d3",
+    "source": "https://raw.githubusercontent.com/react/react-native/4829a675c80e64f7c170b0f30d24b3808b7663d3/LICENSE",
+    "file": "meta.LICENSE",
+    "sha256": "da6d3703ed11cbe42bd212c725957c98da23cbff1998c05fa4b3d976d1a58e93"
+  },
+  "expo-router@57.0.28": {
+    "registry": "https://registry.npmjs.org/expo-router/57.0.28",
+    "integrity": "sha512-KrW7dGtZ1A9ocpt/Gq1RKczfoAkJ+2LrxweVcEq/FZcJ+eFsaKC9f60ER3uzWJ9n9mb+dbeSPewYOMzG6KMK2Q==",
+    "gitHead": "396da4641605bb19c1e6b3efff1cafaab8890a29",
+    "source": "https://raw.githubusercontent.com/expo/expo/396da4641605bb19c1e6b3efff1cafaab8890a29/LICENSE",
+    "file": "expo.LICENSE",
+    "sha256": "fb3ca4a837f5779e83cef89b78253a8949cfb9429c340309f62d0465ec6610b4"
+  },
+  "html-parse-stringify@3.0.1": {
+    "registry": "https://registry.npmjs.org/html-parse-stringify/3.0.1",
+    "integrity": "sha512-KknJ50kTInJ7qIScF3jeaFRpMpE8/lfiTdzf/twXyPBLAGrLRTmkz3AdTnKeh40X8k9L2fdYwEp/42WGXIRGcg==",
+    "gitHead": "ce46022f537ef9b050fac592f9fcc30bf838e5ba",
+    "source": "https://raw.githubusercontent.com/henrikjoreteg/html-parse-stringify/ce46022f537ef9b050fac592f9fcc30bf838e5ba/package.json",
+    "tree": "https://api.github.com/repos/henrikjoreteg/html-parse-stringify/git/trees/ce46022f537ef9b050fac592f9fcc30bf838e5ba?recursive=1"
+  },
+  "metro-runtime@0.84.5": {
+    "registry": "https://registry.npmjs.org/metro-runtime/0.84.5",
+    "integrity": "sha512-U1m2+d1Pr+JO2/iVXBB2OfXXityz7tqwIorxfrT15IEgaHvpJBq/OHiqnOWPKJbUl3JcxjcdviZZOKk85oK4Qg==",
+    "gitHead": "b71015ef83904e7086342ddb72205b7242dcd129",
+    "source": "https://raw.githubusercontent.com/react/metro/b71015ef83904e7086342ddb72205b7242dcd129/LICENSE",
+    "file": "meta.LICENSE",
+    "sha256": "da6d3703ed11cbe42bd212c725957c98da23cbff1998c05fa4b3d976d1a58e93"
+  },
+  "react-native-unistyles@3.2.4": {
+    "registry": "https://registry.npmjs.org/react-native-unistyles/3.2.4",
+    "integrity": "sha512-S0aXJKZ6zYUViKMol+3on707AWD71fnAM7kmcHjk3FALy5QJicCCzxuluR0IptFQYNUP2dRqnnhgoS1X/U6Jpw==",
+    "gitHead": "993430ad6eb6ef91acff73a1735aaf4ec7544593",
+    "source": "https://raw.githubusercontent.com/jpudysz/react-native-unistyles/993430ad6eb6ef91acff73a1735aaf4ec7544593/packages/unistyles/package.json",
+    "tree": "https://api.github.com/repos/jpudysz/react-native-unistyles/git/trees/993430ad6eb6ef91acff73a1735aaf4ec7544593?recursive=1"
+  },
+  "standard-navigation@0.0.5": {
+    "registry": "https://registry.npmjs.org/standard-navigation/0.0.5",
+    "integrity": "sha512-YAmzwAiiQVocZxO/VGPFiQHcu5pKiz09QIGC0MK6aRMoa3E0QkoTQgcqJr7ZZ3OMiNhu4DkaGElFI5htjOIDbw==",
+    "gitHead": "0016fae7800b9f27bab91326697b740a6d2266dc",
+    "source": "https://raw.githubusercontent.com/react-navigation/standard-navigation/0016fae7800b9f27bab91326697b740a6d2266dc/package.json",
+    "tree": "https://api.github.com/repos/react-navigation/standard-navigation/git/trees/0016fae7800b9f27bab91326697b740a6d2266dc?recursive=1"
+  }
+}

@@ -9,7 +9,8 @@ import {
   readdirSync,
   writeFileSync,
 } from "node:fs";
-import { basename, join, resolve } from "node:path";
+import { checkPinnedNotices, pinnedNotice, expoHelmetNotice } from "./npm-notices.mjs";
+import { basename, join, relative, resolve } from "node:path";
 import { brotliDecompressSync, gunzipSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
 
@@ -57,21 +58,6 @@ function checkExport(target, dir) {
   if (pending.size) throw Error("Unaccounted embedded files: " + [...pending].join(", "));
 }
 
-// These tarballs declare MIT but do not carry a standalone notice. Preserve
-// available shared texts, identify their source and flag every substitution.
-const shared = new Map([
-  ["expo-router", "expo"],
-  ["@radix-ui/react-compose-refs", "@radix-ui/primitive"],
-  ["@radix-ui/react-slot", "@radix-ui/primitive"],
-  ["@react-native/js-polyfills", "react-native"],
-  ["@react-native/normalize-colors", "react-native"],
-  ["metro-runtime", "react-native"],
-]);
-const authorOnly = new Set([
-  "html-parse-stringify",
-  "react-native-unistyles",
-  "standard-navigation",
-]);
 const licenseFile = /^(?:licen[cs]e|copying|notice|copyright)(?:[.-]|$)/i;
 function texts(dir) {
   return readdirSync(dir)
@@ -82,7 +68,9 @@ function texts(dir) {
 
 export function collectNotices(dir) {
   const packages = new Map();
+  const locked = json("package-lock.json").packages;
   const graphs = {};
+  const helmetTargets = [];
   const localInputs = new Set();
   for (const target of targets) {
     const output = join(dir, target);
@@ -114,6 +102,9 @@ export function collectNotices(dir) {
     checkExport(target, output);
     const modules = json(join(dir, target + "-modules.json"));
     graphs[target] = modules.length;
+    if (modules.includes("../../node_modules/expo-router/vendor/react-helmet-async/lib/index.js")) {
+      helmetTargets.push(target);
+    }
     for (const p of modules) {
       const root = p.match(/^.*node_modules\/(?:@[^/]+\/)?[^/]+/)?.[0];
       if (!root) {
@@ -138,26 +129,12 @@ export function collectNotices(dir) {
     const files = texts(folder);
     const record = { kind: "npm", targets: [...used], license: pkg.license };
     if (!files.some((x) => /^(licen[cs]e|copying)/i.test(x))) {
-      if (pkg.license !== "MIT") throw Error("Missing notice: " + pkg.name);
-      const source = shared.get(pkg.name);
-      if (source) {
-        record.review = "Shared MIT text from " + source + "; verify upstream notice";
-        files.push(record.review + "\n" + read(join("node_modules", source, "LICENSE")));
-      } else if (authorOnly.has(pkg.name) && typeof pkg.author === "string") {
-        record.review =
-          "Package declares MIT. Original copyright notice not supplied; verify before redistribution.";
-        const terms = read("node_modules/react-native/LICENSE").split(
-          "Permission is hereby granted",
-        );
-        if (terms.length !== 2) throw Error("Check MIT terms");
-        files.push(
-          record.review +
-            "\nPackage author: " +
-            pkg.author +
-            "\nPermission is hereby granted" +
-            terms[1],
-        );
-      } else throw Error("Missing notice: " + pkg.name);
+      const path = relative(".", folder).replaceAll("\\", "/");
+      const notice = pinnedNotice(pkg.name + "@" + pkg.version, locked[path], pkg.license);
+      record.packagePath = path;
+      record.provenance = notice.provenance;
+      if (notice.review) record.review = notice.review;
+      files.push(notice.text);
     }
     add(pkg.name + "@" + pkg.version, files, record);
   }
@@ -166,6 +143,9 @@ export function collectNotices(dir) {
     !entries.some((x) => x.component.startsWith("expo-router@"))
   )
     throw Error("Missing embedded asset owners");
+  if (helmetTargets.length !== targets.length) throw Error("Recheck Expo vendored dependencies");
+  const helmet = expoHelmetNotice();
+  add(helmet.component, [helmet.text], { ...helmet.record, targets: helmetTargets });
   // KaTeX code is MIT, but its 20 fonts have separate OFL 1.1 terms.
   // Reserved names come from the matching 0.16.47 font name records.
   const fontLicense = read("third_party/katex-fonts.LICENSE");
@@ -323,6 +303,16 @@ export function verifyPortable(stage) {
   const headers = Array.from(notices.matchAll(/^=== (.+) ===$/gm), (match) => match[1]);
   if (JSON.stringify(headers) !== JSON.stringify(m.components.map((x) => x.component)))
     throw Error("Notice inventory differs");
+  const helmet = expoHelmetNotice();
+  const vendored = m.components.filter((c) => c.component === helmet.component);
+  if (
+    vendored.length !== 1 ||
+    !targets.every((t) => vendored[0].targets.includes(t)) ||
+    !Object.entries(helmet.record).every(([k, v]) => vendored[0][k] === v) ||
+    !notices.includes("=== " + helmet.component + " ===\n" + helmet.text)
+  )
+    throw Error("Incorrect Expo fork notice");
+  checkPinnedNotices(m.components, notices, json("package-lock.json").packages);
   for (const target of targets)
     if (!m.components.some((c) => c.kind === "npm" && c.targets.includes(target)))
       throw Error("Missing frontend graph");

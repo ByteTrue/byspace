@@ -1,0 +1,88 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import { checkPinnedNotices, pinnedNotice } from "./npm-notices.mjs";
+
+const locked = JSON.parse(readFileSync("package-lock.json", "utf8")).packages;
+const versions = JSON.parse(readFileSync("third_party/npm/sources.json", "utf8"));
+const rows = [];
+for (const [packagePath, lock] of Object.entries(locked)) {
+  const component = packagePath.split("node_modules/").at(-1) + "@" + lock.version;
+  if (!Object.hasOwn(versions, component)) continue;
+  const { text, ...notice } = pinnedNotice(component, lock, "MIT");
+  rows.push({ entry: { component, packagePath, license: "MIT", ...notice }, text });
+}
+const entries = rows.map((r) => r.entry);
+const text = rows.map((r) => "=== " + r.entry.component + " ===\n" + r.text).join("\n\n");
+
+test("ten npm versions resolve to eight upstream notices and three flagged directories", () => {
+  assert.equal(new Set(entries.map((e) => e.component)).size, 10);
+  assert.equal(entries.length, 11);
+  for (const row of rows) {
+    const { component, provenance } = row.entry;
+    assert.match(provenance.gitHead, /^[0-9a-f]{40}$/);
+    assert.ok(provenance.source.includes("/" + provenance.gitHead + "/"));
+    assert.equal(
+      provenance.registry,
+      "https://registry.npmjs.org/" +
+        component.slice(0, component.lastIndexOf("@")).replace("/", "%2f") +
+        "/" +
+        component.split("@").at(-1),
+    );
+    if (row.entry.review) {
+      assert.doesNotMatch(row.text, /Permission is hereby granted|Copyright \(c\)/i);
+      assert.ok(provenance.source.endsWith("/package.json"));
+    } else {
+      assert.ok(provenance.source.endsWith("/LICENSE"));
+      assert.match(row.text, /Permission is hereby granted/);
+      const owner = component.startsWith("@radix-ui/")
+        ? "WorkOS"
+        : component.startsWith("expo-router@")
+          ? "650 Industries"
+          : "Meta Platforms";
+      assert.ok(row.text.includes(owner));
+    }
+  }
+  assert.deepEqual(
+    entries
+      .filter((e) => e.review)
+      .map((e) => e.component)
+      .sort(),
+    ["html-parse-stringify@3.0.1", "react-native-unistyles@3.2.4", "standard-navigation@0.0.5"],
+  );
+  checkPinnedNotices(entries, text, locked);
+});
+
+test("unknown versions, different package contents and changed declarations require review", () => {
+  const e = entries[0],
+    lock = locked[e.packagePath];
+  assert.throws(() => pinnedNotice(e.component + ".1", lock, "MIT"), /Review npm/);
+  assert.throws(
+    () => pinnedNotice(e.component, { ...lock, integrity: "changed" }, "MIT"),
+    /Review npm/,
+  );
+  assert.throws(() => pinnedNotice(e.component, lock, "ISC"), /Review npm/);
+});
+
+test("the notice text, source and outstanding review cannot silently change", () => {
+  assert.throws(
+    () => checkPinnedNotices(entries, text.replace("Meta Platforms", "Changed"), locked),
+    /Incorrect npm/,
+  );
+  const changed = structuredClone(entries);
+  changed[0].provenance.source = "other";
+  assert.throws(() => checkPinnedNotices(changed, text, locked), /Incorrect npm/);
+  const omitted = structuredClone(entries);
+  delete omitted.find((e) => e.review).review;
+  assert.throws(() => checkPinnedNotices(omitted, text, locked), /Incorrect npm/);
+});
+
+test("Expo fork has its own Apache text and modification record", async () => {
+  const { expoHelmetNotice } = await import("./npm-notices.mjs");
+  const { component, record, text } = expoHelmetNotice();
+  assert.equal(component, "react-helmet-async@2.0.4");
+  assert.equal(record.modified, true);
+  assert.match(text, /remove the dependency on .react-dom./);
+  assert.match(text, /react@19/);
+  assert.match(text, /Apache License\s+Version 2.0/);
+});
