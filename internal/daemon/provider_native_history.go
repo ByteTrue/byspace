@@ -126,7 +126,7 @@ func localToolHistory(ctx context.Context, home, provider, cwd, handle string) (
 		if e != nil || !os.SameFile(info, st) || !singleFileLink(f, st) {
 			return nil
 		}
-		id, items := transcriptMessages(f, provider, cwd)
+		id, title, items := transcriptMessages(f, provider, cwd)
 		if id == "" || len(items) == 0 {
 			return nil
 		}
@@ -142,7 +142,7 @@ func localToolHistory(ctx context.Context, home, provider, cwd, handle string) (
 				file = filepath.Join(home, name)
 			}
 		}
-		rows = append(rows, result{"id": id, "cwd": cwd, "preview": items[0].text, "updatedAt": float64(st.ModTime().Unix())})
+		rows = append(rows, result{"id": id, "title": title, "cwd": cwd, "preview": items[0].text, "updatedAt": float64(st.ModTime().Unix())})
 		return nil
 	})
 	if e != nil {
@@ -155,7 +155,8 @@ func localToolHistory(ctx context.Context, home, provider, cwd, handle string) (
 	return result{"data": rows}, found, file, nil
 }
 
-func transcriptMessages(f *os.File, provider, cwd string) (string, []historyItem) {
+func transcriptMessages(f *os.File, provider, cwd string) (string, string, []historyItem) {
+	var title string
 	scan := bufio.NewScanner(f)
 	scan.Buffer(make([]byte, 65536), 16<<20)
 	var items []historyItem
@@ -164,43 +165,48 @@ func transcriptMessages(f *os.File, provider, cwd string) (string, []historyItem
 	for scan.Scan() {
 		var row result
 		if json.Unmarshal(scan.Bytes(), &row) != nil {
-			return "", nil
+			return "", "", nil
 		}
 		if provider == "claude" {
 			if row["type"] != "user" && row["type"] != "assistant" || row["isSidechain"] == true {
 				continue
 			}
 			if row["cwd"] != cwd || str(row["sessionId"]) == "" || id != "" && row["sessionId"] != id {
-				return "", nil
+				return "", "", nil
 			}
 			id = str(row["sessionId"])
 			items = nativeMessage(items, str(row["type"]), object(row["message"])["content"])
 			continue
 		}
+		if provider == "pi" && row["type"] == "session_info" && row["autoTitle"] != true {
+			if name := strings.TrimSpace(str(row["name"])); name != "" {
+				title = name
+			}
+		}
 		if row["type"] == "session" {
 			if row["cwd"] != cwd || id != "" {
-				return "", nil
+				return "", "", nil
 			}
 			id = str(row["id"])
 			continue
 		}
 		if key := str(row["id"]); key != "" {
 			if entries[key] != nil {
-				return "", nil
+				return "", "", nil
 			}
 			entries[key] = row
 			leaf = key
 		}
 	}
 	if scan.Err() != nil {
-		return "", nil
+		return "", "", nil
 	}
 	// Pi/OMP transcripts can fork. Walk the active leaf back to the root.
 	var chain []result
 	for leaf != "" {
 		row := entries[leaf]
 		if row == nil {
-			return "", nil
+			return "", "", nil
 		}
 		delete(entries, leaf)
 		if row["type"] == "message" {
@@ -212,5 +218,5 @@ func transcriptMessages(f *os.File, provider, cwd string) (string, []historyItem
 	for _, msg := range chain {
 		items = nativeMessage(items, str(msg["role"]), msg["content"])
 	}
-	return id, items
+	return id, title, items
 }

@@ -132,6 +132,9 @@ func (a *access) scriptFrame(p *peer, b []byte) bool {
 		} else {
 			out["config"], out["revision"], out["ok"] = cfg.raw, cfg.revision, true
 		}
+		if out["ok"] == true {
+			out["hasUncommittedWorktreeSetupChanges"] = setupChanged(r.RepoRoot, object(out["config"]))
+		}
 		p.emit(strings.TrimSuffix(r.Type, "request")+"response", out)
 		return true
 	}

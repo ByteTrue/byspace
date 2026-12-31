@@ -104,7 +104,7 @@ func (a *access) serverInfo(p *peer) result {
 			"fsEntryOps": current.can("workspace.write"), "fsEntryDuplicate": current.can("workspace.write"),
 			"usageSources":      true,
 			"creationLifecycle": true, "agentRequestReceipts": true, "workspaceRequestReceipts": true,
-			"providersSnapshot": true, "providersSnapshotCwd": true, "importSessionWorkspaceTarget": true, "providerInstallation": true,
+			"providersSnapshot": true, "providersSnapshotCwd": true, "importSessionSearch": true, "importSessionWorkspaceTarget": true, "providerInstallation": true,
 			"checkoutRemoteOps": true, "checkoutRefresh": true, "checkoutDiscardChanges": true, "forgeCheckDetails": true, "forgeProviders": true, "diffSubscription": true, "checkoutDiffAll": true,
 			"fxProvider": true, "gooseProvider": true, "hermesProvider": true, "hopliteProvider": true,
 			"providerOrder": true, "providerInstances": true, "providerRemoval": true, "providerShownModels": true,

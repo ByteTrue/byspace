@@ -3,9 +3,46 @@ package daemon
 import (
 	"encoding/json"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 )
+
+// Compare only the setup values at the registered project path. The index
+// can contain staged changes, so the baseline must be HEAD, not the index.
+func setupChanged(root string, current result) bool {
+	if _, err := repository(root); err != nil {
+		return false
+	}
+	var committed scriptConfig
+	head, err := localGit(root, "", "rev-parse", "--verify", "HEAD^{commit}")
+	if err != nil {
+		if gitValue(root, "symbolic-ref", "--quiet", "HEAD") == "" {
+			return false
+		}
+	} else {
+		entry, e := localGit(root, "", "ls-tree", "-l", "-z", head, "--", ":(literal)byspace.json")
+		if e != nil {
+			return false
+		}
+		if entry != "" {
+			meta, name, _ := strings.Cut(entry, "\t")
+			fields := strings.Fields(meta)
+			if name != "byspace.json\x00" || len(fields) != 4 || fields[1] != "blob" || (fields[0] != "100644" && fields[0] != "100755") {
+				return false
+			}
+			size, e := strconv.ParseInt(fields[3], 10, 64)
+			if e != nil || size > 1<<20 {
+				return false
+			}
+			data, e := localGit(root, "", "cat-file", "blob", fields[2])
+			if e != nil || json.Unmarshal([]byte(data), &committed.raw) != nil || !validProjectSettings(committed.raw) {
+				return false
+			}
+		}
+	}
+	return !slices.Equal(lifecycleCommands(scriptConfig{raw: current}, "setup"), lifecycleCommands(committed, "setup"))
+}
 
 func validProjectSettings(cfg result) bool {
 	if cfg == nil {

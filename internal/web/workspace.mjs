@@ -637,6 +637,11 @@ for (const scenario of preferencesOnly ? ["git"] : usageOnly ? ["usage"] : scena
         });
         assert.ok(JSON.stringify(cli("project", "ls").projects[0]).includes("Local Notes"));
         console.log("PASS Project settings rename and reload");
+        if (process.argv.includes("--direct-projects")) {
+          const { directProjects } = await import("./project-local.mjs");
+          await directProjects({ page, origin, ui, click, sandbox, cli });
+          continue;
+        }
         const { reviewFilter } = await import("./project-filter.mjs");
         await reviewFilter({
           page,
@@ -705,13 +710,8 @@ for (const scenario of preferencesOnly ? ["git"] : usageOnly ? ["usage"] : scena
         path.join(sessions, "fixture.jsonl"),
         transcript.map((row) => JSON.stringify(row)).join("\n") + "\n",
       );
-      await page.getByRole("button", { name: "Workspace actions" }).click();
-      await click("workspace-header-import-agent");
-      await ui("import-session-sheet")
-        .getByText("Synthetic import request", { exact: false })
-        .first()
-        .click();
-      await page.getByText("Synthetic import reply", { exact: false }).first().waitFor();
+      const { searchImport, checkSetup } = await import("./project-local.mjs");
+      await searchImport({ page, ui, click, root, sessions, transcript });
       // Same interaction as add-changed-file-to-chat.spec.ts using an imported local transcript.
       // Nothing is sent to the provider.
       const composer = ui("message-input-root");
@@ -755,6 +755,8 @@ for (const scenario of preferencesOnly ? ["git"] : usageOnly ? ["usage"] : scena
       assert.equal(imported.length, 1);
       assert.equal(imported[0].agent.workspaceId, entries[0].id);
       assert.equal(imported[0].agent.provider, "pi");
+      assert.equal(imported[0].agent.title, "Copper Ledger");
+      await checkSetup({ page, ui, click, root, git: (...args) => run(git, ...args) });
       assert.equal(cli("workspace", "ls").entries.length, 1);
     }
     if (covers("settings")) {

@@ -736,10 +736,12 @@ export function ImportSessionSheet({
     [importMutation],
   );
 
-  const providerErrorRows = useMemo(
-    () => collectProviderErrorRows(providersToFetch, queries, providerLabelById),
-    [queries, providersToFetch, providerLabelById],
-  );
+  const providerErrorRows = useMemo(() => {
+    const rows = collectProviderErrorRows(providersToFetch, queries, providerLabelById);
+    return selectedProvider === ALL_FILTER_VALUE
+      ? rows
+      : rows.filter((row) => row.provider === selectedProvider);
+  }, [queries, providersToFetch, providerLabelById, selectedProvider]);
 
   // Every query settles, errors included, so this stops turning (#2512).
   const isRefreshing = queries.some((providerQuery) => providerQuery.isFetching);

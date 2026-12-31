@@ -167,6 +167,7 @@ func (a *access) providerHistory(p *peer, r agentRead, raw []byte) {
 		if !importing {
 			entries := []result{}
 			filtered := 0
+			query := normalizeSearch(r.Query)
 			for _, entry := range array(list["data"]) {
 				t := object(entry)
 				id := str(t["id"])
@@ -178,7 +179,11 @@ func (a *access) providerHistory(p *peer, r agentRead, raw []byte) {
 					continue
 				}
 				text := str(t["preview"])
-				if !strings.Contains(normalizeSearch(text), normalizeSearch(r.Query)) {
+				title := str(t["title"])
+				if title == "" {
+					title = text
+				}
+				if !strings.Contains(normalizeSearch(title), query) && !strings.Contains(normalizeSearch(text), query) {
 					continue
 				}
 				stamp, _ := t["updatedAt"].(float64)
@@ -186,7 +191,7 @@ func (a *access) providerHistory(p *peer, r agentRead, raw []byte) {
 				if req.Since != "" && at < req.Since {
 					continue
 				}
-				entries = append(entries, result{"providerId": provider, "providerLabel": label, "providerHandleId": id, "cwd": req.Cwd, "title": nullable(text), "firstPromptPreview": nullable(text), "lastPromptPreview": nil, "lastActivityAt": at})
+				entries = append(entries, result{"providerId": provider, "providerLabel": label, "providerHandleId": id, "cwd": req.Cwd, "title": nullable(title), "firstPromptPreview": nullable(text), "lastPromptPreview": nil, "lastActivityAt": at})
 			}
 			if r.Limit > 0 && len(entries) > r.Limit {
 				entries = entries[:r.Limit]
@@ -202,6 +207,14 @@ func (a *access) providerHistory(p *peer, r agentRead, raw []byte) {
 		in.Config.Provider = provider
 		in.Config.ModeID = "read-only"
 		in.InitialPrompt = items[0].text
+		if localHistory && tool.id == "pi" {
+			for _, entry := range array(list["data"]) {
+				if row := object(entry); row["id"] == thread {
+					in.Config.Title = str(row["title"])
+					break
+				}
+			}
+		}
 		s := agentSnapshot(&in, result{"id": workspace, "workspaceDirectory": req.Cwd})
 		if !a.activeWorkspace(s) {
 			fail("Workspace archived")

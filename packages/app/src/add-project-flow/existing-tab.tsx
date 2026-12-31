@@ -4,7 +4,10 @@ import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import Folder from "lucide-react-native/icons/folder";
 import FolderOpen from "lucide-react-native/icons/folder-open";
 import Search from "lucide-react-native/icons/search";
-import { buildProjectPickerOptions } from "@/components/project-picker-options";
+import {
+  buildProjectPickerOptions,
+  isOpenableProjectPath,
+} from "@/components/project-picker-options";
 import { Button } from "@/components/ui/button";
 import { FormTextInput } from "@/components/ui/form-field";
 import { submitEditingOwnsEnter } from "./focused-control";
@@ -59,11 +62,12 @@ export function useExistingTab(input: {
       }),
     [paths],
   );
-  // While the search for new text runs, the rows on screen answer the old text. None of them is
-  // picked until the new answer arrives or the user picks one, unless it is the typed path.
-  const awaitingRows =
-    search.pending && state.existing.selectedId === null && paths[0]?.kind !== "path";
-  const activeIndex = awaitingRows ? -1 : resolveActiveIndex(rows, state.existing.selectedId);
+  // A previous directory listing can already contain the exact typed path.
+  // Deduplication makes it a suggestion, possibly below unrelated siblings.
+  const selectedId =
+    state.existing.selectedId ?? (isOpenableProjectPath(query) ? query.trim() : null);
+  const activeIndex =
+    search.pending && selectedId === null ? -1 : resolveActiveIndex(rows, selectedId);
   const activePath = paths[activeIndex]?.path ?? null;
 
   return useMemo<AddProjectTabView>(() => {
