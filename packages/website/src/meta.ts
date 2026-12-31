@@ -11,9 +11,9 @@ interface PageMetaInput {
   image?: string;
 }
 
-/** The absolute URL of a language-neutral path in a language. */
+/** Keep page metadata on the current site until BySpace has a verified public origin. */
 export function siteUrl(path: string, locale: Locale): string {
-  return `${SITE_ORIGIN}${localizePath(path, locale)}`;
+  return localizePath(path, locale);
 }
 
 /**
@@ -48,7 +48,7 @@ export function pageMeta({ title, description, path, locale, image }: PageMetaIn
       ...languageAlternates(path).map((alternate) => ({
         rel: "alternate",
         hrefLang: alternate.hreflang,
-        href: `${SITE_ORIGIN}${alternate.path}`,
+        href: alternate.path,
       })),
     ],
   };

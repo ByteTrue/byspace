@@ -385,10 +385,10 @@
     }
   },
   "home": {
-    "metaTitle": "Paseo – Run Claude Code, Codex, Copilot, OpenCode from anywhere",
-    "metaDescription": "Open source app for Claude Code, Codex, OpenCode, Pi, and 30+ more coding agents. Run many agents in parallel on your machines. Editor, terminals, diffs, pull requests, and a browser in one window. One download on desktop. The full app on iOS and Android.",
-    "title": "The agentic development<br/>environment",
-    "subtitle": "Run many coding agents at once,<mobileBreak/><wideSpace/>on any machine.<br/>From your desk and from your phone.",
+    "metaTitle": "BySpace for Windows x64 | Local evaluation",
+    "metaDescription": "Build the open source BySpace desktop app locally. Review files, workspaces and Git changes in one window. Requires WebView2.",
+    "title": "BySpace for Windows",
+    "subtitle": "Explore your projects and review changes.<br/>Build the Windows x64 evaluation copy locally.",
     "announcement": {
       "tag": "Blog",
       "label": "First year of Paseo, and what's next"
@@ -401,7 +401,7 @@
     "intro": "Paseo supports many agents natively. It also runs any <acp>ACP agent</acp>, and you can add new providers with <plugins>plugins</plugins>."
   },
   "landing": {
-    "intro": "<lead>Paseo is an open source environment for working with coding agents.</lead> Start them, see what each one is doing, review their changes and merge, all in one place.",
+    "intro": "<lead>BySpace is an open source desktop workspace based on PASEO.</lead> Organize projects, edit files and review changes side by side.",
     "agents": {
       "title": "Bring your agents and subscriptions",
       "description": "Paseo runs them as you installed them, with your skills and configuration.",
@@ -415,18 +415,18 @@
       "diffLabel": "Paseo diff view"
     },
     "machines": {
-      "title": "Run agents on any machine and reach them from any device",
-      "description": "Start with the desktop app on your laptop. When you want more, run the same server on a home lab or a cloud machine.",
+      "title": "Evaluate BySpace on your PC",
+      "description": "Start with the Windows build guide. Keep the program, notices and manifest together.",
       "pictureLabel": "Agents running on a laptop, a devbox, a Mac mini and a workstation, all reached from the laptop and a phone",
-      "laptopTitle": "On your laptop",
-      "laptopDescription": "Download the desktop app and start working. There is nothing to set up.",
-      "laptopCta": "Download",
-      "serverTitle": "On a machine you own",
-      "serverDescription": "Run the server at home or in the cloud. Connect over SSH, Tailscale or the relay.",
-      "serverCta": "Server docs",
-      "teamTitle": "With your team",
-      "teamDescription": "Share machines and start agents from GitHub, Linear or Slack.",
-      "teamCta": "Paseo Hub"
+      "laptopTitle": "Check your PC",
+      "laptopDescription": "The Windows x64 build requires Microsoft Edge WebView2 Runtime.",
+      "laptopCta": "Build guide",
+      "serverTitle": "Build from source",
+      "serverDescription": "Prepare the build tools and verify the files in your local evaluation folder.",
+      "serverCta": "Windows instructions",
+      "teamTitle": "Explore the upstream project",
+      "teamDescription": "Read about PASEO Hub separately from the BySpace local evaluation build.",
+      "teamCta": "PASEO Hub reference"
     },
     "plugins": {
       "title": "Ask Paseo to change Paseo",
@@ -469,14 +469,14 @@
       "readPost": "Read {{name}}'s original post"
     },
     "philosophy": {
-      "title": "What Paseo stands for",
+      "title": "BySpace design goals",
       "description": "Every feature is built on these six things.",
       "privateTitle": "Private",
       "privateDescription": "No telemetry, tracking, or forced login. Code stays on your machine.",
       "independentTitle": "Independent",
       "independentDescription": "Paseo doesn't answer to investors. Its users guide what gets built.",
       "polishedTitle": "Polished",
-      "polishedDescription": "Install the app and start working. No need to know what a daemon is.",
+      "polishedDescription": "One Windows executable combines the desktop interface and Go backend. Keep the license files alongside it.",
       "unifiedTitle": "Unified",
       "unifiedDescription": "Every coding agent, used the same way. Switch providers any time.",
       "composableTitle": "Composable",
@@ -508,8 +508,8 @@
       "worktreesAnswer": "When you launch an agent with the worktree option (from the app, desktop, or CLI), Paseo creates a git worktree and runs the agent inside it. The agent works on an isolated branch without touching your main working directory. See the <worktrees>worktrees docs</worktrees>."
     },
     "closingCta": {
-      "title": "Get started with Paseo",
-      "description": "Download the desktop app or run the server on any machine. Open source under Apache 2.0."
+      "title": "Evaluate BySpace locally",
+      "description": "Build the Windows x64 app from source. No public installer or upgrade channel has been verified."
     },
     "getStarted": {
       "downloadFor": "Download for {{platform}}",

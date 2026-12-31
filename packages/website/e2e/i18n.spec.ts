@@ -47,15 +47,15 @@ test.describe("server-rendered Chinese pages", () => {
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(/CLI 指南$/);
     await expect(page.locator('link[rel="canonical"]')).toHaveAttribute(
       "href",
-      "https://paseo.sh/zh-CN/docs/cli",
+      "/zh-CN/docs/cli",
     );
     const alternates = await page
       .locator('link[rel="alternate"][hreflang]')
       .evaluateAll(describeAlternates);
     expect(alternates).toEqual([
-      "en https://paseo.sh/docs/cli",
-      "zh-CN https://paseo.sh/zh-CN/docs/cli",
-      "x-default https://paseo.sh/docs/cli",
+      "en /docs/cli",
+      "zh-CN /zh-CN/docs/cli",
+      "x-default /docs/cli",
     ]);
     await expect(page.locator('meta[property="og:locale"]')).toHaveAttribute("content", "zh_CN");
   });

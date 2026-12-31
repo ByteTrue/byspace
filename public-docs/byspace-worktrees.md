@@ -1,3 +1,11 @@
+---
+title: BySpace 本机 Worktree
+description: BySpace 本地工作树的目录位置、分支选择和文件管理说明。
+nav: BySpace 本机 Worktree
+order: 11
+category: Features
+---
+
 # BySpace 本机 Worktree
 
 在新建 Workspace 的隔离选项中选择项目目录、新建 Worktree 或已有 Worktree。新建时可以从指定引用分支，也能直接检出已有分支。短名称作为起点时优先使用本机已有的远端跟踪引用。需要本地提交时请明确写出 `refs/heads/<分支名>`。这里不会自动联网获取远端更新，也不会执行 Git 钩子或仓库指定的外部过滤器。

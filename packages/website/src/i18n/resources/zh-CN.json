@@ -385,10 +385,10 @@
     }
   },
   "home": {
-    "metaTitle": "Paseo – 随时随地运行 Claude Code、Codex、Copilot、OpenCode",
-    "metaDescription": "面向 Claude Code、Codex、OpenCode、Pi 以及另外 30 多个编程 Agent 的开源应用。在你自己的机器上并行运行多个 Agent。编辑器、终端、diff、拉取请求和浏览器集于一个窗口。桌面端一次下载即可使用，iOS 和 Android 上提供完整应用。",
-    "title": "面向 Agent 的<br/>开发环境",
-    "subtitle": "同时运行多个编程 Agent，<mobileBreak/>在任何机器上。<br/>在桌前，也在手机上。",
+    "metaTitle": "BySpace Windows x64 本地评估版",
+    "metaDescription": "在本机构建开源的 BySpace 桌面应用，在同一窗口查看文件、工作区与 Git 变更。运行需要 WebView2。",
+    "title": "Windows 版 BySpace",
+    "subtitle": "浏览项目，核对文件变更。<br/>在本机构建 Windows x64 评估版。",
     "announcement": {
       "tag": "博客",
       "label": "Paseo 的第一年，以及接下来要做的事"
@@ -401,7 +401,7 @@
     "intro": "Paseo 原生支持许多 Agent，还可以运行任何 <acp>ACP Agent</acp>，你也可以通过<plugins>插件</plugins>添加新的 Provider。"
   },
   "landing": {
-    "intro": "<lead>Paseo 是一个与编程 Agent 协作的开源环境。</lead>启动它们、查看每个 Agent 在做什么、审查它们的变更并合并，全部在一处完成。",
+    "intro": "<lead>BySpace 是基于 PASEO 的开源桌面工作区。</lead>你可以在同一窗口整理项目、编辑文件和对照变更。",
     "agents": {
       "title": "带上你的 Agent 和订阅",
       "description": "Paseo 按你安装时的样子运行它们，沿用你的技能和配置。",
@@ -415,18 +415,18 @@
       "diffLabel": "Paseo diff 视图"
     },
     "machines": {
-      "title": "在任何机器上运行 Agent，从任何设备访问",
-      "description": "先从笔记本上的桌面应用开始。需要更多时，在家庭实验室或云主机上运行同一个服务端。",
+      "title": "在本机评估 BySpace",
+      "description": "先查看 Windows 构建指南。请把程序、许可文件和清单放在同一目录。",
       "pictureLabel": "Agent 运行在笔记本、devbox、Mac mini 和工作站上，都可以从笔记本和手机访问",
-      "laptopTitle": "在你的笔记本上",
-      "laptopDescription": "下载桌面应用即可开始工作，无需任何设置。",
-      "laptopCta": "下载",
-      "serverTitle": "在你自己的机器上",
-      "serverDescription": "在家里或云端运行服务端，通过 SSH、Tailscale 或中继连接。",
-      "serverCta": "服务端文档",
-      "teamTitle": "与你的团队一起",
-      "teamDescription": "共享机器，从 GitHub、Linear 或 Slack 启动 Agent。",
-      "teamCta": "Paseo Hub"
+      "laptopTitle": "检查运行环境",
+      "laptopDescription": "Windows x64 版需要 Microsoft Edge WebView2 运行时。",
+      "laptopCta": "构建指南",
+      "serverTitle": "从源码构建",
+      "serverDescription": "准备本机构建工具，并核对评估包目录中的文件。",
+      "serverCta": "Windows 构建说明",
+      "teamTitle": "了解上游项目",
+      "teamDescription": "PASEO Hub 是上游项目的服务，不包含在 BySpace 本地评估包中。",
+      "teamCta": "PASEO Hub 参考资料"
     },
     "plugins": {
       "title": "让 Paseo 修改 Paseo",
@@ -469,14 +469,14 @@
       "readPost": "阅读 {{name}} 的原帖"
     },
     "philosophy": {
-      "title": "Paseo 的立场",
+      "title": "BySpace 的设计目标",
       "description": "每项功能都建立在这六点之上。",
       "privateTitle": "私密",
       "privateDescription": "没有遥测、没有追踪、不强制登录。代码留在你的机器上。",
       "independentTitle": "独立",
       "independentDescription": "Paseo 不对投资人负责，由用户决定开发什么。",
       "polishedTitle": "精致",
-      "polishedDescription": "安装应用即可开始工作，不需要知道 daemon 是什么。",
+      "polishedDescription": "桌面界面和 Go 后端共用一个 Windows 程序，请一同保留许可文件。",
       "unifiedTitle": "统一",
       "unifiedDescription": "所有编程 Agent，用法都一样。随时切换 Provider。",
       "composableTitle": "可组合",
@@ -508,8 +508,8 @@
       "worktreesAnswer": "当你使用 worktree 选项启动 Agent 时（无论从应用、桌面端还是 CLI），Paseo 会创建一个 git worktree 并在其中运行 Agent。Agent 在隔离的分支上工作，不会影响你的主工作目录。详见<worktrees>worktree 文档</worktrees>。"
     },
     "closingCta": {
-      "title": "开始使用 Paseo",
-      "description": "下载桌面应用，或在任意机器上运行服务端。基于 Apache 2.0 开源。"
+      "title": "在本机评估 BySpace",
+      "description": "从源码构建 Windows x64 版。目前尚无已核实的公开安装包或升级渠道。"
     },
     "getStarted": {
       "downloadFor": "下载 {{platform}} 版",

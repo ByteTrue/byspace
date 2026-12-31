@@ -2,9 +2,9 @@ import { handlePluginRegistryRequest } from "~/plugins/published";
 import type { Register } from "@tanstack/react-router";
 import type { RequestHandler } from "@tanstack/react-start/server";
 import { getAndroidVersionCode } from "~/android-version";
-import { getCanonicalRedirect } from "~/canonical-url";
-import { getLegacyDocsRedirect, resolveDocMarkdownPath } from "~/docs";
-import { splitLocalePath, withLocalePrefix } from "~/i18n";
+import { retiredPageRedirect } from "~/canonical-url";
+import { resolveDocMarkdownPath } from "~/docs";
+import { splitLocalePath } from "~/i18n";
 import { getLatestAndroidVersion } from "~/latest-release";
 import { buildLlmsTxt } from "~/llms";
 
@@ -72,13 +72,6 @@ async function getStartFetch(): Promise<RequestHandler<Register>> {
   return cachedStartFetch;
 }
 
-function getRetiredPathRedirect(path: string): string | undefined {
-  if (path === "/cloud" || path === "/cloud/") return "/hub";
-  const alternative = /^\/docs\/alternatives\/(.+?)\/?$/.exec(path);
-  if (alternative) return `/alternatives/${alternative[1]}`;
-  return getLegacyDocsRedirect(path);
-}
-
 export default {
   async fetch(request: Request, env: WebsiteEnv, context: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
@@ -89,20 +82,10 @@ export default {
     });
     if (pluginResponse) return pluginResponse;
 
-    const environment = import.meta.env.DEV ? "development" : "production";
-    const canonicalRedirect = getCanonicalRedirect(url, environment);
-    if (canonicalRedirect) {
-      return Response.redirect(canonicalRedirect, 301);
-    }
+    const redirect = retiredPageRedirect(url);
+    if (redirect) return Response.redirect(redirect, 301);
 
-    // Retired paths redirect in every language: `/zh-CN/cloud` lands on `/zh-CN/hub`.
     const { locale, path } = splitLocalePath(url.pathname);
-    const retiredPath = getRetiredPathRedirect(path);
-    if (retiredPath) {
-      url.pathname = withLocalePrefix(retiredPath, locale);
-      return Response.redirect(url.toString(), 301);
-    }
-
     if (path === "/llms.txt") {
       return markdownResponse(buildLlmsTxt(locale));
     }

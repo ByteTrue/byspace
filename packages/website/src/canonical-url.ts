@@ -1,17 +1,20 @@
-const CANONICAL_HOST = "paseo.sh";
+import { getLegacyDocsRedirect } from "~/docs";
+import { splitLocalePath, withLocalePrefix } from "~/i18n";
 
-export function getCanonicalRedirect(
-  url: URL,
-  environment: "development" | "production",
-): string | null {
-  if (environment === "development") return null;
+// There is no configured BySpace production origin. Only retired paths
+// redirect. Assigning pathname preserves the caller's scheme, host and port.
+export function retiredPageRedirect(url: URL): URL | null {
+  const { locale, path } = splitLocalePath(url.pathname);
+  const alternative = /^\/docs\/alternatives\/(.+?)\/?$/.exec(path);
+  const replacement =
+    path === "/cloud" || path === "/cloud/"
+      ? "/hub"
+      : alternative
+        ? `/alternatives/${alternative[1]}`
+        : getLegacyDocsRedirect(path);
+  if (!replacement) return null;
 
-  const isLocal = url.hostname === "localhost" || url.hostname === "127.0.0.1";
-  if (isLocal || (url.hostname === CANONICAL_HOST && url.protocol === "https:")) {
-    return null;
-  }
-
-  url.protocol = "https:";
-  url.hostname = CANONICAL_HOST;
-  return url.toString();
+  const target = new URL(url);
+  target.pathname = withLocalePrefix(replacement, locale);
+  return target;
 }

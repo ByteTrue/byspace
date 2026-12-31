@@ -74,6 +74,7 @@ describe("docs products", () => {
       "Installation",
       "Features",
       "  Workspaces",
+      "  BySpace 本机 Worktree",
       "  Git worktrees",
       "  Providers",
       "    Antigravity",
@@ -206,8 +207,8 @@ describe("provider documentation", () => {
   );
 
   it.each([
-    ["en", "https://paseo.sh/docs"],
-    ["zh-CN", "https://paseo.sh/zh-CN/docs"],
+    ["en", "/docs"],
+    ["zh-CN", "/zh-CN/docs"],
   ] as const)(
     "lists each provider page in the %s llms.txt, in sidebar order",
     (locale, docsUrl) => {
