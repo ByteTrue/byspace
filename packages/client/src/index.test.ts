@@ -3991,6 +3991,23 @@ test("workspace handle inspects recovery and restores an archived workspace", as
   await client.close();
 });
 
+test("workspaces.listArchived accepts cursor support without archive sync heads", async () => {
+  const { client, ws } = await connectClient({
+    workspaceArchiveList: true,
+    workspaceArchiveCursor: true,
+  });
+  const before = { archivedAt: "2026-05-16T00:00:00.000Z", workspaceId: "workspace_empty" };
+  const page = client.workspaces.listArchived({ before, query: "Twin notes" });
+  expect(lastSent(ws)).toMatchObject({
+    type: "workspace.archive.list.request",
+    before,
+    query: "Twin notes",
+  });
+  answer(ws, "workspace.archive.list.response", { workspaces: [], hasMore: false });
+  await expect(page).resolves.toStrictEqual({ workspaces: [], hasMore: false });
+  await client.close();
+});
+
 test("workspaces.listArchived returns a page without the wire envelope", async () => {
   const { client, ws } = await connectClient(WORKSPACE_FEATURES);
   const archived = {

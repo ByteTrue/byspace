@@ -37,7 +37,7 @@ export async function listArchivedWorkspaces(
     "workspaceArchiveList",
     "Update the host to list archived workspaces.",
   );
-  if (query.before) {
+  if (query.before && !client.hostFeatures()?.workspaceArchiveCursor) {
     // COMPAT(archiveHeads): added in v0.21.3, remove gate after 2027-06-13.
     // An older host ignores the cursor and would return the first page forever.
     requireHostFeature(client, "archiveHeads", "Update the host to page archived workspaces.");

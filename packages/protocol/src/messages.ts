@@ -1470,7 +1470,7 @@ export const WorkspaceArchiveListRequestSchema = z.object({
   workspaceId: z.string().optional(),
   includeBackground: z.boolean().optional(),
   // Only rows archived before this one, latest archive first. Needs
-  // `server_info.features.archiveHeads`; an older host ignores it.
+  // workspaceArchiveCursor or archiveHeads. Older hosts ignore it.
   before: z.object({ archivedAt: z.string(), workspaceId: z.string() }).optional(),
 });
 
@@ -4987,6 +4987,8 @@ export const ServerInfoStatusPayloadSchema = z
         workspaceArchiveUndo: z.boolean().optional(),
         // COMPAT(workspaceArchiveList): added in v0.21.0, remove gate after 2027-06-07.
         workspaceArchiveList: z.boolean().optional(),
+        // Supports before without requiring a synced archive head.
+        workspaceArchiveCursor: z.boolean().optional(),
         // COMPAT(archiveHeads): added in v0.21.3, remove gate after 2027-06-13.
         archiveHeads: z.boolean().optional(),
         // COMPAT(workspaceFileEditing): added in v0.2.0, remove after 2027-01-18 once daemon floor >= v0.2.0.

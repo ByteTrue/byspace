@@ -4867,7 +4867,7 @@ export class DaemonClientCore {
       query?: string;
       workspaceId?: string;
       includeBackground?: boolean;
-      /** Rows archived before this one. Only a host with `features.archiveHeads` honours it. */
+      /** Rows archived before this one. Requires workspaceArchiveCursor or archiveHeads. */
       before?: { archivedAt: string; workspaceId: string };
       signal?: AbortSignal;
       timeout?: number;

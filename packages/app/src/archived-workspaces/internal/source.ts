@@ -16,8 +16,7 @@ import {
   inferFromHistory,
   isWorkspaceActive,
   listOlder,
-  listRecent,
-  searchListingHost,
+  listFirstPage,
   type ArchiveListingHost,
   type ArchiveSearchHosts,
 } from "./host-search";
@@ -169,15 +168,20 @@ export function createArchivedWorkspaceSource(
       const inMemory: ArchivedWorkspace[] = [];
       const replies: (() => Promise<ArchivedWorkspace[]>)[] = [];
       const older: { host: ArchiveListingHost; before: ArchiveCursor }[] = [];
+      const includeBackground = Boolean(typed) || scope.includeBackground;
+      let mayPage = false;
+      function queueListing(host: ArchiveListingHost) {
+        if (host.supportsCursor) mayPage = true;
+        replies.push(() =>
+          listFirstPage(host, typed, includeBackground, signal, (before) =>
+            older.push({ host, before }),
+          ),
+        );
+      }
       for (const host of hosts.listing) {
         const head = headOf(host);
         if (!head) {
-          // No head in memory: the host's list request is the answer.
-          replies.push(
-            typed
-              ? () => searchListingHost(host, typed, signal)
-              : () => listRecent(host, scope.includeBackground, signal),
-          );
+          queueListing(host);
           continue;
         }
         for (const row of head.rows) {
@@ -185,7 +189,7 @@ export function createArchivedWorkspaceSource(
         }
         if (head.meta.complete) continue;
         if (typed) {
-          replies.push(() => searchListingHost(host, typed, signal));
+          queueListing(host);
           continue;
         }
         const before = olderThanHead(head, scope.includeBackground);
@@ -208,14 +212,14 @@ export function createArchivedWorkspaceSource(
         }
       }
       async function* olderPages() {
-        for await (const page of listOlder(older, scope.includeBackground, signal)) {
-          yield rank("", page, { fromHost: true });
+        for await (const page of listOlder(older, includeBackground, signal, typed)) {
+          yield rank(typed, page, { fromHost: true });
         }
       }
       return {
         now,
         ...(replies.length > 0 ? { later: later() } : {}),
-        ...(older.length > 0 ? { older: { [Symbol.asyncIterator]: olderPages } } : {}),
+        ...(mayPage || older.length > 0 ? { older: { [Symbol.asyncIterator]: olderPages } } : {}),
       };
     },
 
@@ -245,7 +249,7 @@ export function createArchivedWorkspaceSource(
       const stopHeads = onWorkspaceHeadsChange(check);
       // COMPAT(workspaceArchiveList): added in v0.21.0, remove gate after 2027-06-07.
       const stopHosts = onOnlineHostFeaturesChange(
-        ["workspaceArchiveList", "agentHistorySearch", "archiveHeads"],
+        ["workspaceArchiveList", "workspaceArchiveCursor", "agentHistorySearch", "archiveHeads"],
         () => {
           withHeads = hostsWithHeads();
           listener();

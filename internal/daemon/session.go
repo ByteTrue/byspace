@@ -107,7 +107,7 @@ func (a *access) serverInfo(p *peer) result {
 			"checkoutRemoteOps": true, "checkoutRefresh": true, "checkoutDiscardChanges": true, "forgeCheckDetails": true, "forgeProviders": true, "diffSubscription": true, "checkoutDiffAll": true,
 			"fxProvider": true, "gooseProvider": true, "hermesProvider": true, "hopliteProvider": true,
 			"providerOrder": true, "providerInstances": true, "providerRemoval": true, "providerShownModels": true,
-			"checkoutWorktreeList": true, "workspaceArchiveList": true, "workspaceArchiveUndo": true, "workspaceRecovery": true, "workspaceArchiveWarnings": true,
+			"checkoutWorktreeList": true, "workspaceArchiveList": true, "workspaceArchiveCursor": true, "workspaceArchiveUndo": true, "workspaceRecovery": true, "workspaceArchiveWarnings": true,
 			"directorySync": true, "workspaceLabels": true, "workspaceMultiplicity": true, "projectlessWorkspaces": true, "workspacePinning": true, "workspaceMarkUnread": true, "workspaceBaseBranch": true,
 			"projectGithubClone": true, "stableProjectIdentity": true, "projectAdd": true, "projectRemove": true, "projectList": true, "projectCreateDirectory": true,
 			"frameCodecs": []string{"deflate-raw"}, "binaryChunkingV1": true,

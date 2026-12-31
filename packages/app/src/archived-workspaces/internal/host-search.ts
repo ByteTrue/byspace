@@ -19,6 +19,7 @@ export interface ArchiveListingHost {
   client: Pick<DaemonClient, "listArchivedWorkspaces">;
   /** Null when the host keeps no head. */
   head: WorkspaceHeadStore | null;
+  supportsCursor?: boolean;
 }
 
 interface HistoryHost {
@@ -46,7 +47,12 @@ export function connectedArchiveHosts(): ArchiveSearchHosts {
     if (hostSupportsFeature(serverInfo, "workspaceArchiveList")) {
       // COMPAT(archiveHeads): added in v0.21.3, remove gate after 2027-06-13.
       const keepsHead = hostSupportsFeature(serverInfo, "archiveHeads");
-      hosts.listing.push({ serverId, client, head: keepsHead ? workspaceHeadOf(serverId) : null });
+      hosts.listing.push({
+        serverId,
+        client,
+        head: keepsHead ? workspaceHeadOf(serverId) : null,
+        supportsCursor: hostSupportsFeature(serverInfo, "workspaceArchiveCursor"),
+      });
     } else if (hostSupportsFeature(serverInfo, "agentHistorySearch")) {
       hosts.history.push({ serverId, client });
     }
@@ -58,35 +64,24 @@ export function isWorkspaceActive(serverId: string, workspaceId: string): boolea
   return useSessionStore.getState().sessions[serverId]?.workspaces.has(workspaceId) === true;
 }
 
-/**
- * The host's latest archives, for a host whose head is not in memory. A host that keeps no head
- * cannot page past them: it predates the `before` cursor.
- */
-export async function listRecent(
+/** Hosts with no synced head can still support a cursor on their list response. */
+export async function listFirstPage(
   host: ArchiveListingHost,
+  query: string,
   includeBackground: boolean,
   signal: AbortSignal,
+  onMore: (before: ArchiveCursor) => void,
 ): Promise<ArchivedWorkspace[]> {
   const reply = await host.client.listArchivedWorkspaces({
     limit: HOST_REPLY_LIMIT,
+    ...(query ? { query } : {}),
     includeBackground,
     signal,
   });
-  return reply.workspaces.map((payload) => fromPayload(host.serverId, payload));
-}
-
-/** Everything the host has archived that matches `query`. */
-export async function searchListingHost(
-  host: ArchiveListingHost,
-  query: string,
-  signal: AbortSignal,
-): Promise<ArchivedWorkspace[]> {
-  const reply = await host.client.listArchivedWorkspaces({
-    limit: HOST_REPLY_LIMIT,
-    query,
-    includeBackground: true,
-    signal,
-  });
+  const last = reply.workspaces.at(-1);
+  if (host.supportsCursor && reply.hasMore && last) {
+    onMore({ archivedAt: last.archivedAt, workspaceId: last.workspaceId });
+  }
   return reply.workspaces.map((payload) => fromPayload(host.serverId, payload));
 }
 
@@ -98,6 +93,7 @@ export function listOlder(
   starts: readonly { host: ArchiveListingHost; before: ArchiveCursor }[],
   includeBackground: boolean,
   signal: AbortSignal,
+  query = "",
 ): AsyncIterable<ArchivedWorkspace[]> {
   const cursors = starts.map(({ host, before }) => ({
     host,
@@ -113,6 +109,7 @@ export function listOlder(
               limit: OLDER_PAGE_SIZE,
               includeBackground,
               before: cursor.before,
+              ...(query ? { query } : {}),
               signal,
             });
           } catch (error) {

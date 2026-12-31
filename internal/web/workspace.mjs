@@ -28,12 +28,13 @@ const groups = [
   ["git", "settings"],
   ["worktree", "worktree"],
 ];
+const paginationOnly = process.argv.includes("--archive-pages");
 const preferencesOnly = process.argv.includes("--preferences");
 const usageOnly = process.argv.slice(2).includes("--catalog-usage");
 const shard = process.env.PLAYWRIGHT_SHARD;
 if (shard !== undefined && !/^[1-8]\/8$/.test(shard))
   throw new Error("Expected PLAYWRIGHT_SHARD 1/8 through 8/8");
-const selected = shard && groups[Number(shard[0]) - 1];
+const selected = paginationOnly ? groups[2] : shard && groups[Number(shard[0]) - 1];
 const covers = (name) => !selected || selected[1] === name;
 const scenarios = selected ? [selected[0]] : ["git", "plain", "worktree"];
 if (covers("settings")) scenarios.push("usage");
@@ -154,6 +155,7 @@ for (const scenario of preferencesOnly ? ["git"] : usageOnly ? ["usage"] : scena
       new URL(r.request().url()).origin === origin ? r.continue() : r.abort(),
     );
     // Optional timing fixture. Only delay archive/undo within this disposable host.
+    const pagination = paginationOnly ? await import("./archive-pages.mjs") : null;
     const feedback = scenario === "plain" && process.argv.includes("--archive-feedback");
     let hold, release;
     let missing = false;
@@ -166,6 +168,7 @@ for (const scenario of preferencesOnly ? ["git"] : usageOnly ? ["usage"] : scena
     await ctx.routeWebSocket("**/*", (s) => {
       if (new URL(s.url()).origin !== origin.replace("http:", "ws:")) return s.close();
       const remote = s.connectToServer();
+      if (pagination) pagination.observe(s, remote);
       if (!feedback) return;
       s.onMessage((data) => {
         if (typeof data === "string" && hold && data.includes(hold)) {
@@ -380,7 +383,11 @@ for (const scenario of preferencesOnly ? ["git"] : usageOnly ? ["usage"] : scena
     await ui("file-explorer-tree-scroll").getByText("audit.ts", { exact: true }).first().click();
     const editor = ui("file-source-editor").locator(".cm-content").first();
     await expect(editor).toContainText("const before");
-    await editor.fill("const after = true;\n");
+    const extraLines =
+      scenario === "git" && covers("changes")
+        ? Array.from({ length: 240 }, (_, i) => "// synthetic line " + (i + 1) + "\n").join("")
+        : "";
+    await editor.fill("const after = true;\n" + extraLines);
     await expect
       .poll(() => readFileSync(source, "utf8"), { timeout: 10000 })
       .toContain("const after");
@@ -503,6 +510,18 @@ for (const scenario of preferencesOnly ? ["git"] : usageOnly ? ["usage"] : scena
           await expect.poll(hostState).toBe("absent");
           await expect(ui("workspace-archived-toast")).toContainText("Workspace archived");
         };
+        if (pagination) {
+          await archiveRow();
+          await pagination.verify({
+            page,
+            home,
+            serverId,
+            workspaceId,
+            hostState,
+            shots: process.env.BYSPACE_TEST_SHOTS,
+          });
+          continue;
+        }
         const renameWorkspace = async () => {
           await row.hover();
           await click(/^sidebar-workspace-kebab-/);
