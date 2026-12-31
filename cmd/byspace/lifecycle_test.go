@@ -52,7 +52,12 @@ func isolated(t *testing.T) *fixture {
 }
 
 func (f *fixture) cmd(args ...string) *exec.Cmd {
-	cmd := exec.Command(binary, append([]string{"--json", "--home", f.home}, args...)...)
+	format := "--json"
+	// These integration fixtures inspect the complete first-page descriptors.
+	if len(args) == 2 && (args[0] == "workspace" || args[0] == "project") && args[1] == "ls" {
+		format = "--raw-json"
+	}
+	cmd := exec.Command(binary, append([]string{format, "--home", f.home}, args...)...)
 	cmd.Env = f.env
 	return cmd
 }

@@ -63,12 +63,17 @@ const usage = `BySpace
   byspace relay [--listen host:port] [--allow-origin https://host]
     Run a standalone Relay in the foreground on loopback (default 127.0.0.1:8787).
 
+Use -v or --version to print the version. Project and workspace ls options:
+` + listHelp + `
 Use --home <directory> or BYSPACE_HOME to select an installation. Use --json for
 structured output. Web and relay are off for new installations. To enable Web,
 run byspace daemon config set features.webUi.enabled true and start or restart.
 `
 
 func printResult(w io.Writer, o options, out result) error {
+	if o.directoryList() && !o.raw {
+		return writeDirectoryList(w, o, out["rows"].([]listRow))
+	}
 	if o.cmd == "usage" {
 		return printUsage(w, o, out)
 	}

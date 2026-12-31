@@ -77,7 +77,11 @@ for (const scenario of preferencesOnly ? ["git"] : usageOnly ? ["usage"] : scena
       stdio: "pipe",
       encoding: "utf8",
     });
-  const cli = (...args) => JSON.parse(run(exe, "--json", "--home", home, ...args));
+  const cli = (...args) => {
+    // Fixture assertions need the original first-page descriptors, including labels.
+    const raw = ["workspace", "project"].includes(args[0]) && args[1] === "ls";
+    return JSON.parse(run(exe, raw ? "--raw-json" : "--json", "--home", home, ...args));
+  };
   let browser, started;
   try {
     mkdirSync(root);

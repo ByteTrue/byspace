@@ -34,6 +34,8 @@ func Preset(role string) []string {
 }
 
 type AccessRequest struct {
+	ListRows                                          bool   `json:",omitempty"`
+	WorkspaceListCursor                               string `json:",omitempty"`
 	Reason                                            string
 	KillTerminals                                     bool
 	HostArgs                                          []string
@@ -236,7 +238,13 @@ func (a *access) owner(r AccessRequest) result {
 	} else if r.Type == "fetch_agent_timeline_request" {
 		data, err = a.timeline(agentRead{AgentID: r.AgentID})
 	} else if r.Type == "project.list.request" || r.Type == "fetch_workspaces_request" {
-		data, err = a.directory(nil, directoryRequest{Type: r.Type})
+		q := directoryRequest{Type: r.Type}
+		if r.ListRows && r.Type == "fetch_workspaces_request" {
+			q.listRows = true
+			q.Page.Limit = 200
+			q.Page.Cursor = r.WorkspaceListCursor
+		}
+		data, err = a.directory(nil, q)
 	} else {
 		data, err = a.command(a.data.Accounts[0], r)
 	}

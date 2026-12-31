@@ -29,8 +29,19 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if len(args) > 0 && args[0] == "relay" {
 		return relay.Run(ctx, args[1:], stdout, stderr)
 	}
+	if len(args) == 1 && (args[0] == "--version" || args[0] == "-v") {
+		_, err := fmt.Fprintln(stdout, daemon.Version)
+		return err
+	}
 	if len(args) == 0 || slices.Contains(args, "--help") || slices.Contains(args, "-h") {
-		_, err := io.WriteString(stdout, usage)
+		help := usage
+		for i, arg := range args {
+			if (arg == "workspace" || arg == "project") && i+1 < len(args) && args[i+1] == "ls" {
+				help = "Usage: byspace " + arg + " ls [options]\n" + listHelp
+				break
+			}
+		}
+		_, err := io.WriteString(stdout, help)
 		return err
 	}
 	if len(args) == 2 && (args[0] == "__pty" || args[0] == "__worker" || args[0] == "__supervise") {
@@ -76,6 +87,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 }
 
 type options struct {
+	listOptions
 	behavior        string
 	noWait          bool
 	refresh         bool
@@ -93,12 +105,18 @@ type options struct {
 
 func parse(args []string) (options, error) {
 	o := options{access: map[string]string{}, setup: map[string]string{}}
+	inlineHome := false
 	for len(args) > 0 {
 		a := args[0]
 		args = args[1:]
 		if len(o.args) > 0 && (o.args[0] == "schedule" || o.args[0] == "heartbeat") && a != "--home" && a != "--host" && a != "--timeout" && a != "--json" {
 			o.args = append(o.args, a)
 			continue
+		}
+		if key, value, ok := strings.Cut(a, "="); ok && (key == "--format" || key == "--home") {
+			inlineHome = inlineHome || key == "--home"
+			a = key
+			args = append([]string{value}, args...)
 		}
 		switch a {
 		case "--cwd", "--workspace", "--profile", "--name", "--start", "--end":
@@ -149,6 +167,22 @@ func parse(args []string) (options, error) {
 			o.force = true
 		case "--string":
 			o.literal = true
+		case "--format", "-o":
+			if len(args) == 0 {
+				return o, errors.New("INVALID_FORMAT: expected table, json or yaml")
+			}
+			o.format, args = strings.ToLower(strings.TrimSpace(args[0])), args[1:]
+			if o.format == "" {
+				return o, errors.New("INVALID_FORMAT: empty format")
+			}
+		case "--quiet", "-q":
+			o.quiet = true
+		case "--no-headers":
+			o.noHeaders = true
+		case "--no-color":
+			o.noColor = true
+		case "--raw-json":
+			o.raw = true
 		case "--json":
 			o.json = true
 		case "--timeout":
@@ -168,6 +202,9 @@ func parse(args []string) (options, error) {
 			if a == "--host" {
 				o.host = args[0]
 			} else {
+				if o.home != "" && o.home != args[0] {
+					return o, errors.New("TARGET_AMBIGUOUS: Conflicting duplicate --home selectors.")
+				}
 				o.home = args[0]
 			}
 			args = args[1:]
@@ -184,6 +221,26 @@ func parse(args []string) (options, error) {
 	}
 	if len(o.args) > 0 {
 		o.cmd, o.args = o.args[0], o.args[1:]
+	}
+	if (inlineHome || o.listOptions != (listOptions{})) && !o.directoryList() {
+		return o, errors.New("INVALID_OPTIONS: list flags require project ls or workspace ls")
+	}
+	if o.raw && (o.json || o.listOptions != (listOptions{raw: true})) {
+		return o, errors.New("INVALID_OPTIONS: --raw-json cannot be combined with output flags")
+	}
+	if o.raw {
+		o.json = true
+	}
+	if o.json && o.directoryList() {
+		o.format = "json"
+	}
+	if o.format == "json" {
+		o.json = true
+	}
+	switch o.format {
+	case "", "table", "cli", "json", "yaml":
+	default:
+		return o, errors.New("INVALID_FORMAT: expected table, json or yaml")
 	}
 	if (o.noWait || o.behavior != "") && o.cmd != "agent" {
 		return o, errors.New("INVALID_OPTIONS: expected agent command")
@@ -283,6 +340,9 @@ func run(ctx context.Context, o options, stdout io.Writer) (result, error) {
 	}
 	if o.cmd == "provider" || o.cmd == "worktree" {
 		return localQuery(ctx, o)
+	}
+	if o.directoryList() && !o.raw {
+		return readDirectoryList(ctx, o, daemon.Access)
 	}
 	if o.cmd == "workspace" && len(o.args) == 1 && o.args[0] == "ls" {
 		return daemon.Access(ctx, o.home, daemon.AccessRequest{Type: "fetch_workspaces_request"})

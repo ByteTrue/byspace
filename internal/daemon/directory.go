@@ -17,6 +17,7 @@ import (
 )
 
 type directoryRequest struct {
+	listRows            bool
 	Providers           []string
 	Since               string
 	IncludeBackground   bool
@@ -336,7 +337,7 @@ func (a *access) directory(p *peer, r directoryRequest) (result, error) {
 	if w, ok := out["workspace"].(result); ok {
 		a.scriptDescriptor(w)
 	}
-	if entries, ok := out["entries"].([]result); ok && r.Type == "fetch_workspaces_request" {
+	if entries, ok := out["entries"].([]result); ok && r.Type == "fetch_workspaces_request" && !r.listRows {
 		for _, w := range entries {
 			a.scriptDescriptor(w)
 		}

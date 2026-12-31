@@ -1,0 +1,244 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"unicode"
+	"unicode/utf16"
+
+	"github.com/ByteTrue/byspace/internal/daemon"
+	"golang.org/x/term"
+)
+
+const listHelp = `  -o, --format <table|cli|json|yaml>   Default: table
+  --json                               Print an array of rows
+  -q, --quiet                          Print IDs only
+  --no-headers                         Omit the table heading
+  --no-color                           Disable table styling
+  --raw-json                           Legacy first-page response (BySpace)
+`
+
+type listOptions struct {
+	format                         string
+	quiet, noHeaders, noColor, raw bool
+}
+
+func (o options) directoryList() bool {
+	return (o.cmd == "project" || o.cmd == "workspace") && len(o.args) == 1 && o.args[0] == "ls"
+}
+
+type listColumn struct {
+	title, key string
+	width      int
+}
+
+var projectColumns = []listColumn{
+	{"PROJECT ID", "projectId", 20}, {"NAME", "name", 24}, {"KIND", "kind", 10}, {"PATH", "path", 42},
+}
+var workspaceColumns = []listColumn{
+	{"WORKSPACE ID", "workspaceId", 20}, {"PROJECT", "project", 20}, {"NAME", "name", 22},
+	{"ISOLATION", "isolation", 10}, {"STATUS", "status", 10}, {"CWD", "cwd", 42},
+	{"", "background", 0}, // Structured output only.
+}
+
+type listRow []any
+
+func projectListRow(m result) listRow {
+	return listRow{m["projectId"], m["projectDisplayName"], m["projectKind"], m["projectRootPath"]}
+}
+
+func workspaceListRow(m result) listRow {
+	project := m["projectDisplayName"]
+	if project == nil {
+		project = "No project"
+	}
+	isolation := "local"
+	if m["workspaceKind"] == "worktree" {
+		isolation = "worktree"
+	} else if m["projectId"] == nil || m["isPaseoOwnedDirectory"] == true {
+		isolation = "managed"
+	}
+	return listRow{m["id"], project, m["name"], isolation, m["status"], m["workspaceDirectory"], m["background"] == true}
+}
+
+type listReader func(context.Context, string, daemon.AccessRequest) (result, error)
+
+func readDirectoryList(ctx context.Context, o options, read listReader) (result, error) {
+	req := daemon.AccessRequest{Type: "project.list.request", ListRows: true}
+	key, projectRow := "projects", projectListRow
+	if o.cmd == "workspace" {
+		req.Type = "fetch_workspaces_request"
+		key, projectRow = "entries", workspaceListRow
+	}
+	rows := []listRow{}
+	cursors := map[string]bool{}
+	for {
+		page, err := read(ctx, o.home, req)
+		if err != nil {
+			return nil, err
+		}
+		entries, ok := page[key].([]any)
+		if !ok {
+			return nil, errors.New("INVALID_RESPONSE: missing list")
+		}
+		for _, item := range entries {
+			m, _ := item.(result)
+			row := projectRow(m)
+			if id, _ := row[0].(string); id == "" {
+				return nil, errors.New("INVALID_RESPONSE: missing list ID")
+			}
+			rows = append(rows, row)
+		}
+		if o.cmd == "project" {
+			break
+		}
+		info, _ := page["pageInfo"].(result)
+		next, _ := info["nextCursor"].(string)
+		if next == "" && info["hasMore"] == false {
+			break
+		}
+		if next == "" || cursors[next] {
+			return nil, errors.New("INVALID_RESPONSE: missing or repeated workspace cursor")
+		}
+		cursors[next] = true
+		req.WorkspaceListCursor = next
+	}
+	return result{"rows": rows}, nil
+}
+
+func displayCell(v any) string {
+	if v == nil {
+		return ""
+	}
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, fmt.Sprint(v))
+}
+
+func writeDirectoryList(w io.Writer, o options, rows []listRow) error {
+	cols := projectColumns
+	if o.cmd == "workspace" {
+		cols = workspaceColumns
+	}
+	if o.quiet {
+		for _, row := range rows {
+			if _, err := fmt.Fprintln(w, displayCell(row[0])); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if o.format == "json" || o.format == "yaml" {
+		return writeStructuredRows(w, cols, rows, o.format == "yaml")
+	}
+	if len(rows) == 0 {
+		return nil
+	}
+	bold := false
+	if file, ok := w.(*os.File); ok && !o.noColor && os.Getenv("NO_COLOR") == "" {
+		bold = term.IsTerminal(int(file.Fd()))
+	}
+	return writeListTable(w, cols, rows, !o.noHeaders, bold)
+}
+
+// Both formats use the schema's key order. Quoted JSON strings are YAML 1.2
+// scalars too, including Windows paths and names like "true" or "001".
+func writeStructuredRows(w io.Writer, cols []listColumn, rows []listRow, yaml bool) error {
+	if len(rows) == 0 {
+		_, err := fmt.Fprintln(w, "[]")
+		return err
+	}
+	var b strings.Builder
+	if !yaml {
+		b.WriteString("[\n")
+	}
+	for i, row := range rows {
+		if !yaml {
+			b.WriteString("  {\n")
+		}
+		for j, col := range cols {
+			value, err := json.Marshal(row[j])
+			if err != nil {
+				return err
+			}
+			if yaml {
+				if j == 0 {
+					b.WriteString("- ")
+				} else {
+					b.WriteString("  ")
+				}
+				fmt.Fprintf(&b, "%s: %s\n", col.key, value)
+			} else {
+				fmt.Fprintf(&b, "    %q: %s", col.key, value)
+				if j+1 < len(cols) {
+					b.WriteByte(',')
+				}
+				b.WriteByte('\n')
+			}
+		}
+		if !yaml {
+			b.WriteString("  }")
+			if i+1 < len(rows) {
+				b.WriteByte(',')
+			}
+			b.WriteByte('\n')
+		}
+	}
+	if !yaml {
+		b.WriteString("]\n")
+	}
+	_, err := io.WriteString(w, b.String())
+	return err
+}
+
+func writeListTable(w io.Writer, cols []listColumn, rows []listRow, headers, bold bool) error {
+	widths := make([]int, len(cols))
+	width := func(s string) int { return len(utf16.Encode([]rune(s))) }
+	for j, col := range cols {
+		if col.title == "" {
+			continue
+		}
+		widths[j] = col.width
+		for _, row := range rows {
+			widths[j] = max(widths[j], width(displayCell(row[j])))
+		}
+	}
+	line := func(row listRow) error {
+		cells := []string{}
+		for j, col := range cols {
+			if col.title == "" {
+				continue
+			}
+			s := col.title
+			if row != nil {
+				s = displayCell(row[j])
+			}
+			cells = append(cells, s+strings.Repeat(" ", widths[j]-width(s)))
+		}
+		s := strings.Join(cells, "  ")
+		if row == nil && bold {
+			s = "\x1b[1m" + s + "\x1b[22m"
+		}
+		_, err := fmt.Fprintln(w, s)
+		return err
+	}
+	if headers {
+		if err := line(nil); err != nil {
+			return err
+		}
+	}
+	for _, row := range rows {
+		if err := line(row); err != nil {
+			return err
+		}
+	}
+	return nil
+}
