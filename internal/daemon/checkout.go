@@ -86,7 +86,11 @@ func identifyCheckout(p result, path string) {
 	for root := path; ; root = filepath.Dir(root) {
 		git := filepath.Join(root, ".git")
 		if st, err := os.Lstat(git); err == nil && (st.IsDir() || st.Mode().IsRegular()) {
-			p["projectKind"] = "git"
+			// A parent marker identifies the project even on hosts that cannot
+			// offer Git worktrees. Keep the project key independent of PATH.
+			if _, err := exec.LookPath("git"); err == nil {
+				p["projectKind"] = "git"
+			}
 			if !st.IsDir() {
 				return
 			}
