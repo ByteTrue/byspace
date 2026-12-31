@@ -36,7 +36,11 @@ func checkoutAction(r checkoutRequest, unavailable error) result {
 	switch r.Type {
 	case "checkout_commit_request":
 		if strings.TrimSpace(r.Message) == "" {
-			return fail("NOT_ALLOWED", "A commit message is required")
+			// The standalone Commit button supplies no message. Use the offline fallback.
+			r.Message = "Update files"
+		}
+		if gitValue(dir, "config", "--local", "user.name") == "" || gitValue(dir, "config", "--local", "user.email") == "" {
+			return fail("UNKNOWN", "Set a local Git user.name and user.email before committing")
 		}
 		if r.AddAll == nil || *r.AddAll {
 			files, err := git("ls-files", "--modified", "--deleted", "--others", "--exclude-standard", "-z")
@@ -140,6 +144,10 @@ func checkoutAction(r checkoutRequest, unavailable error) result {
 				if gitValue(dir, "cat-file", "-t", "HEAD:"+name) != "blob" {
 					return fail("NOT_ALLOWED", "Select files only")
 				}
+				tracked = append(tracked, ":(literal)"+name)
+			} else if mode := gitValue(dir, "ls-files", "--stage", "-z", "--", ":(literal)"+name); (strings.HasPrefix(mode, "100644 ") || strings.HasPrefix(mode, "100755 ")) && strings.Count(mode, "\x00") == 1 && strings.HasSuffix(mode, " 0\t"+name+"\x00") {
+				// Only a normal stage-zero file with the exact confirmed path.
+				// Restoring both index and worktree removes an addition absent in HEAD.
 				tracked = append(tracked, ":(literal)"+name)
 			} else if gitValue(dir, "ls-files", "--others", "--exclude-standard", "-z", "--", ":(literal)"+name) == name+"\x00" {
 				untracked = append(untracked, name)

@@ -1,11 +1,12 @@
 package daemon
 
 import (
+	"path/filepath"
 	"strconv"
 	"strings"
 )
 
-func checkoutHistory(r checkoutRequest, err error) result {
+func (a *access) checkoutHistory(r checkoutRequest, err error) result {
 	out := result{"error": nil, "branches": []string{}, "exists": false, "resolvedRef": nil, "isRemote": false, "baseRef": nil, "commits": []result{}, "file": nil, "sha": r.Sha, "path": r.Path}
 	dir := ""
 	if err == nil {
@@ -67,6 +68,10 @@ func checkoutHistory(r checkoutRequest, err error) result {
 			r.Base.Kind = "empty"
 		}
 		diff := reviewDiff(r, nil)
+		if diff.Error != nil {
+			out["error"] = diff.Error
+			return out
+		}
 		for _, file := range diff.Files {
 			if file["path"] == r.Path && file["status"] == "ok" {
 				out["file"] = file
@@ -75,47 +80,141 @@ func checkoutHistory(r checkoutRequest, err error) result {
 		}
 		return out
 	}
-	base := gitValue(dir, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD")
-	if base == "" {
-		for _, ref := range []string{"main", "master", "trunk"} {
-			if _, err := localGit(dir, "", "show-ref", "--verify", "--quiet", "refs/heads/"+ref); err == nil {
-				base = "refs/heads/" + ref
-				break
-			}
-		}
-	}
-	out["baseRef"] = nullable(base)
-	// One log process returns both metadata and per-file counts. No shell or pager.
-	data, e := localGit(dir, "", "log", "--max-count=100", "--format=%x00%x00%H%x00%h%x00%s%x00%an%x00%aI", "--numstat", "-z", "--no-renames", "--no-textconv", "--no-ext-diff", "--ignore-submodules=all", "--", ":(literal).")
-	if e != nil {
+	// The wire protocol has a single range, not a cursor. Show the branch
+	// followed by the ten commits at its fork, never an arbitrary HEAD slice.
+	branch := gitValue(dir, "symbolic-ref", "--quiet", "--short", "HEAD")
+	if branch == "" || gitValue(dir, "rev-parse", "--verify", "HEAD") == "" {
 		return out
 	}
-	on := func(rev string) map[string]bool {
-		m := map[string]bool{}
-		if rev != "" {
-			for sha := range strings.SplitSeq(gitValue(dir, "rev-list", "--max-count=5000", rev, "--"), "\n") {
-				m[sha] = true
+	fail := func(message string) result { out["error"] = checkoutError("UNKNOWN", message); return out }
+	base := gitValue(dir, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD")
+	candidates := []string{base, "refs/heads/main", "refs/heads/master", "refs/heads/trunk", "refs/remotes/origin/main", "refs/remotes/origin/master", "refs/remotes/origin/trunk"}
+	if a != nil && a.db != nil && hasTreeStamp(a.db, dir) {
+		var saved string
+		a.db.QueryRow("SELECT json_extract(descriptor,'$.baseBranch') FROM workspaces WHERE cwd=? AND archived IS NULL AND json_extract(descriptor,'$.baseBranch') IS NOT NULL ORDER BY seq LIMIT 1", r.Cwd).Scan(&saved)
+		if saved == "HEAD" {
+			if trees, _ := registeredTrees(dir); len(trees) > 0 {
+				saved = trees[0].branch
 			}
 		}
-		return m
+		if saved != "" {
+			candidates = append([]string{saved, "refs/heads/" + saved}, candidates...)
+		}
 	}
-	remote, baseline := on("@{upstream}"), on(base)
-	for chunk := range strings.SplitSeq(data, "\x00\x00") {
-		fields := strings.Split(strings.TrimLeft(chunk, "\x00"), "\x00")
-		if len(fields) < 5 {
+	base = ""
+	for _, ref := range candidates {
+		if !strings.HasPrefix(ref, "refs/heads/") && !strings.HasPrefix(ref, "refs/remotes/") {
 			continue
 		}
-		files := []result{}
-		for _, line := range fields[5:] {
-			parts := strings.SplitN(strings.TrimPrefix(line, "\n"), "\t", 3)
-			if len(parts) != 3 || privateFile.MatchString(parts[2]) {
-				continue
-			}
-			add, _ := strconv.Atoi(parts[0])
-			del, _ := strconv.Atoi(parts[1])
-			files = append(files, result{"path": parts[2], "additions": add, "deletions": del})
+		if _, e := localGit(dir, "", "show-ref", "--verify", "--quiet", ref); e == nil {
+			base = ref
+			break
 		}
-		out["commits"] = append(out["commits"].([]result), result{"sha": fields[0], "shortSha": fields[1], "subject": fields[2], "authorName": fields[3], "authorDate": fields[4], "files": files, "isOnRemote": remote[fields[0]], "isOnBase": baseline[fields[0]]})
 	}
+	name := strings.TrimPrefix(base, "refs/heads/")
+	if tail, ok := strings.CutPrefix(base, "refs/remotes/"); ok {
+		_, name, _ = strings.Cut(tail, "/")
+	}
+	fork := "HEAD"
+	commits := []result{}
+	if base != "" && name != branch {
+		out["baseRef"] = name
+		workspace, ok := readCommitRange(dir, r.Cwd, base+"..HEAD", 1001, false)
+		if !ok || len(workspace) > 1000 {
+			return fail("Cannot load branch history within the 1000 commit limit")
+		}
+		commits = workspace
+		fork = gitValue(dir, "merge-base", base, "HEAD")
+	}
+	if fork != "" {
+		recent, ok := readCommitRange(dir, r.Cwd, fork, 10, true)
+		if !ok {
+			return fail("Cannot read base history")
+		}
+		commits = append(commits, recent...)
+	}
+	// --remotes only inspects existing local tracking references.
+	local, e := localGit(dir, "", "rev-list", "HEAD", "--not", "--remotes", "--")
+	if e != nil {
+		return fail("Cannot classify local commits")
+	}
+	unpushed := map[string]bool{}
+	for sha := range strings.SplitSeq(local, "\n") {
+		unpushed[sha] = true
+	}
+	for _, c := range commits {
+		c["isOnRemote"] = !unpushed[str(c["sha"])]
+	}
+	out["commits"] = commits
 	return out
+}
+
+func readCommitRange(dir, cwd, rev string, limit int, onBase bool) ([]result, bool) {
+	args := []string{"log", rev, "--max-count=" + strconv.Itoa(limit), "--root", "--diff-merges=first-parent", "--no-show-signature", "--no-relative", "-z", "--format=%x1e%H%x00%h%x00%an%x00%aI%x00%s", "--raw", "--numstat", "-M", "--no-textconv", "--no-ext-diff", "--ignore-submodules=all", "--"}
+	if dir != cwd {
+		rel, err := filepath.Rel(dir, cwd)
+		if err != nil {
+			return nil, false
+		}
+		args = append(args, ":(literal)"+filepath.ToSlash(rel))
+	}
+	data, e := localGit(dir, "", args...)
+	if e != nil || len(data) > 8<<20 {
+		return nil, false
+	}
+	fields := strings.Split(data, "\x00")
+	pop := func() string {
+		if len(fields) == 0 {
+			return ""
+		}
+		v := fields[0]
+		fields = fields[1:]
+		return v
+	}
+	var rows []result
+	var commit result
+	var statuses map[string]string
+	for len(fields) > 0 {
+		field := pop()
+		if sha, ok := strings.CutPrefix(field, "\x1e"); ok {
+			commit = result{"sha": sha, "shortSha": pop(), "authorName": pop(), "authorDate": pop(), "subject": pop(), "isOnBase": onBase, "files": []result{}}
+			rows = append(rows, commit)
+			statuses = map[string]string{}
+			continue
+		}
+		if commit == nil || field == "" {
+			continue
+		}
+		field = strings.TrimPrefix(field, "\n")
+		if strings.HasPrefix(field, ":") {
+			mode := field[strings.LastIndexByte(field, ' ')+1:]
+			if mode == "" {
+				return nil, false
+			}
+			if mode[0] == 'R' || mode[0] == 'C' {
+				pop()
+			}
+			statuses[pop()] = map[byte]string{'A': "added", 'C': "added", 'D': "deleted", 'R': "renamed", 'M': "modified", 'T': "modified"}[mode[0]]
+			continue
+		}
+		parts := strings.SplitN(field, "\t", 3)
+		if len(parts) != 3 {
+			continue
+		}
+		old, path := "", parts[2]
+		if path == "" {
+			old, path = pop(), pop()
+		}
+		if path == "" || privateFile.MatchString(old) || privateFile.MatchString(path) {
+			continue
+		}
+		add, _ := strconv.Atoi(parts[0])
+		del, _ := strconv.Atoi(parts[1])
+		file := result{"path": path, "additions": add, "deletions": del}
+		if status := statuses[path]; status != "" {
+			file["status"] = status
+		}
+		commit["files"] = append(commit["files"].([]result), file)
+	}
+	return rows, true
 }

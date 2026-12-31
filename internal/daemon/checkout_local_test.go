@@ -1,0 +1,183 @@
+package daemon
+
+import (
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+func localReviewFixture(t *testing.T) (checkoutRequest, func(...string) string, func(string, string)) {
+	t.Helper()
+	dir := t.TempDir()
+	git := func(args ...string) string {
+		t.Helper()
+		v, e := localGit(dir, "", args...)
+		if e != nil {
+			t.Fatal(args, e)
+		}
+		return v
+	}
+	write := func(name, body string) {
+		t.Helper()
+		if e := os.WriteFile(filepath.Join(dir, name), []byte(body), 0600); e != nil {
+			t.Fatal(e)
+		}
+	}
+	git("init", "-b", "main")
+	git("config", "--local", "user.name", "Fixture")
+	git("config", "--local", "user.email", "test@example.invalid")
+	write("a.txt", "one\n")
+	git("add", "a.txt")
+	git("commit", "-m", "first")
+	r := checkoutRequest{Cwd: dir}
+	r.Compare.Mode = "uncommitted"
+	return r, git, write
+}
+
+func TestLocalReviewCommit(t *testing.T) {
+	r, git, write := localReviewFixture(t)
+	r.Type = "checkout_commit_request"
+	write("a.txt", "after\n")
+	if out := checkoutAction(r, nil); out["success"] != true || git("log", "-1", "--format=%s") != "Update files" {
+		t.Fatal(out)
+	}
+	write(".env", "fixture\n")
+	if out := checkoutAction(r, nil); out["success"] == true {
+		t.Fatal("sensitive path accepted")
+	}
+	git("config", "--local", "--unset", "user.email")
+	if err := os.Remove(filepath.Join(r.Cwd, ".env")); err != nil {
+		t.Fatal(err)
+	}
+	write("a.txt", "later\n")
+	if out := checkoutAction(r, nil); out["success"] == true || git("diff", "--cached", "--name-only") != "" {
+		t.Fatal(out)
+	}
+}
+
+func TestLocalReviewChanges(t *testing.T) {
+	r, _, write := localReviewFixture(t)
+	long := strings.Repeat(strings.Repeat("x", 1023)+"\n", 600)
+	write("a.txt", long)
+	write("b.svg", "<svg/>\n")
+	write("c.txt", "form\ffeed\n")
+	write("d.txt", "bad\x00bytes")
+	write("e.txt", long)
+	for i := 0; i < 301; i++ {
+		write("note"+strconv.Itoa(i)+".txt", "line\n")
+	}
+	d := reviewDiff(r, nil)
+	if len(d.Files) != 306 || d.Large {
+		t.Errorf("count=%d large=%v error=%v", len(d.Files), d.Large, d.Error)
+	}
+	for _, f := range d.Files {
+		expected := 1
+		switch f["path"] {
+		case "a.txt", "e.txt":
+			expected = 600
+		case "d.txt":
+			if f["status"] != "binary" {
+				t.Error("NUL")
+			}
+			continue
+		}
+		if f["status"] != "ok" || f["additions"] != expected {
+			t.Errorf("%s %s +%d", f["path"], f["status"], f["additions"])
+		}
+	}
+	if kind, _ := classify("c.txt", []byte("form\ffeed\n")); kind != "text" {
+		t.Error(kind)
+	}
+}
+
+func TestLocalReviewHistory(t *testing.T) {
+	r, git, write := localReviewFixture(t)
+	r.Type = "checkout.commits.list.request"
+	r.Compare.Mode = ""
+	for i := 0; i < 11; i++ {
+		git("commit", "--allow-empty", "-m", "base")
+	}
+	git("switch", "-c", "topic")
+	git("mv", "a.txt", "moved.txt")
+	git("commit", "-m", "rename")
+	write("moved.txt", "edited\n")
+	git("commit", "-am", "edit")
+	out := new(access).checkoutHistory(r, nil)
+	rows := out["commits"].([]result)
+	if len(rows) != 12 || out["baseRef"] != "main" {
+		t.Fatalf("got %d base=%v err=%v", len(rows), out["baseRef"], out["error"])
+	}
+	for i, c := range rows {
+		if c["isOnBase"] != (i >= 2) || c["isOnRemote"] != false {
+			t.Fatal(c)
+		}
+	}
+	for i, status := range []string{"modified", "renamed"} {
+		files := rows[i]["files"].([]result)
+		if len(files) != 1 || files[0]["status"] != status || files[0]["path"] != "moved.txt" {
+			t.Fatal(files)
+		}
+	}
+	r.Type = "checkout.commits.file_diff.request"
+	r.Path = "moved.txt"
+	r.Sha = str(rows[0]["sha"])
+	if file, ok := new(access).checkoutHistory(r, nil)["file"].(result); !ok || file["additions"] != 1 || file["deletions"] != 1 {
+		t.Fatal(file)
+	}
+}
+
+func TestLocalReviewDiscard(t *testing.T) {
+	r, git, write := localReviewFixture(t)
+	write("staged.txt", "new file\n")
+	git("add", "staged.txt")
+	write("keep.txt", "keep\n")
+	r.Type = "checkout.discard_changes.request"
+	r.Paths = []string{"staged.txt"}
+	if out := checkoutAction(r, nil); out["success"] != true || git("status", "--porcelain") != "?? keep.txt" {
+		t.Fatal(out)
+	}
+}
+
+func TestLocalReviewReplacement(t *testing.T) {
+	r, git, write := localReviewFixture(t)
+	write("a.txt", "common\none\nend\n")
+	git("commit", "-am", "shared lines")
+	git("rm", "a.txt")
+	write("a.txt", "common\nnew\nend\n")
+	d := reviewDiff(r, nil)
+	if len(d.Files) != 1 || d.Files[0]["isDeleted"] != false || d.Files[0]["additions"] != 1 || d.Files[0]["deletions"] != 1 {
+		t.Fatal(d)
+	}
+}
+
+func TestLocalReviewOverflow(t *testing.T) {
+	r, _, write := localReviewFixture(t)
+	for i := 0; i <= reviewFileLimit; i++ {
+		write("note"+strconv.Itoa(i)+".md", "x")
+	}
+	d := reviewDiff(r, nil)
+	if !d.Large || d.Error == nil || len(d.Files) != 0 {
+		t.Fatal(len(d.Files), d.Error)
+	}
+}
+
+func TestLocalReviewBranchRange(t *testing.T) {
+	r, git, _ := localReviewFixture(t)
+	r.Type = "checkout.commits.list.request"
+	r.Compare.Mode = ""
+	fork := git("rev-parse", "HEAD")
+	git("switch", "-c", "topic")
+	for i := 0; i < 101; i++ {
+		git("commit", "--allow-empty", "-m", "topic "+strconv.Itoa(i))
+	}
+	git("switch", "main")
+	git("commit", "--allow-empty", "-m", "advanced main")
+	git("switch", "topic")
+	out := new(access).checkoutHistory(r, nil)
+	rows := out["commits"].([]result)
+	if len(rows) != 102 || rows[0]["subject"] != "topic 100" || rows[100]["isOnBase"] != false || rows[101]["sha"] != fork || rows[101]["isOnBase"] != true {
+		t.Fatal(len(rows), out["error"])
+	}
+}

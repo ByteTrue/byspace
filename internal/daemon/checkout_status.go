@@ -111,7 +111,7 @@ func (a *access) readCheckout(r checkoutRequest, err error) result {
 		}
 		return d.payload()
 	} else if r.Type != "checkout_status_request" {
-		return checkoutHistory(r, err)
+		return a.checkoutHistory(r, err)
 	}
 	data := result{"isGit": false, "isPaseoOwnedWorktree": false, "repoRoot": nil, "currentBranch": nil, "isDirty": nil, "baseRef": nil, "aheadBehind": nil, "aheadOfOrigin": nil, "behindOfOrigin": nil, "hasRemote": false, "remoteUrl": nil, "error": nil}
 	if err != nil {

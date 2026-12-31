@@ -119,6 +119,11 @@ for (const scenario of preferencesOnly ? ["git"] : usageOnly ? ["usage"] : scena
         "-m",
         "fixture",
       );
+      if (scenario === "git" && covers("changes")) {
+        run(git, "config", "--local", "user.name", "Fixture");
+        run(git, "config", "--local", "user.email", "fixture@example.invalid");
+        run(git, "switch", "-c", "review-topic");
+      }
     }
     started = cli(
       "onboard",
@@ -665,6 +670,15 @@ for (const scenario of preferencesOnly ? ["git"] : usageOnly ? ["usage"] : scena
       console.log("PASS Git multi-file changes");
       const { reviewFiles } = await import("./file-review.mjs");
       await reviewFiles({ page, ui, root, tab, shots: process.env.BYSPACE_TEST_SHOTS });
+      const { reviewLocalGit } = await import("./local-git.mjs");
+      await reviewLocalGit({
+        page,
+        ui,
+        root,
+        tab,
+        git: (...args) => run(git, ...args).trim(),
+        shots: process.env.BYSPACE_TEST_SHOTS,
+      });
     }
     if (covers("import")) {
       const sessions = path.join(home, "pi", ".pi", "agent", "sessions", "fixture");

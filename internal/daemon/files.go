@@ -109,12 +109,29 @@ func listEntries(root *os.Root, name string) (result, error) {
 	})
 	return result{"path": name, "entries": list}, nil
 }
+
+// Match the explorer's binary heuristic. Never treat NUL or invalid UTF-8 as text.
+func binaryText(b []byte) bool {
+	if !utf8.Valid(b) {
+		return true
+	}
+	suspicious := 0
+	for _, v := range b {
+		if v == 0 {
+			return true
+		}
+		if v < 32 && v != '\n' && v != '\r' && v != '\t' || v == 127 {
+			suspicious++
+		}
+	}
+	return suspicious*10 > len(b)*3
+}
 func classify(name string, b []byte) (string, string) {
 	ext := strings.ToLower(path.Ext(name))
 	if m := map[string]string{".png": "image/png", ".jpeg": "image/jpeg", ".jpg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".svg": "image/svg+xml"}[ext]; m != "" {
 		return "image", m
 	}
-	if !utf8.Valid(b) || strings.IndexFunc(string(b), func(r rune) bool { return r < 32 && r != '\n' && r != '\r' && r != '\t' }) >= 0 {
+	if binaryText(b) {
 		m := map[string]string{".pdf": "application/pdf", ".zip": "application/zip", ".gz": "application/gzip", ".mp3": "audio/mpeg", ".mp4": "video/mp4", ".woff2": "font/woff2"}[ext]
 		if m == "" {
 			m = "application/octet-stream"

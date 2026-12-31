@@ -10,6 +10,13 @@ import (
 	"unicode/utf8"
 )
 
+const (
+	// Keep metadata when patch generation reaches its per-snapshot ceiling.
+	reviewTrackedPatchLimit = 320
+	reviewFileLimit         = 1024
+	reviewPatchLimit        = 1 << 20
+)
+
 type diffSnapshot struct {
 	Base, Head, Merge string
 	Files             []result
@@ -114,6 +121,12 @@ func reviewDiff(r checkoutRequest, err error) diffSnapshot {
 	defer root.Close()
 	fields := strings.Split(changes, "\x00")
 	budget := 4 << 20
+	overflow := func() diffSnapshot {
+		d.Files = []result{}
+		d.Large = true
+		return fail("UNKNOWN", "More than 1024 changed files. Narrow the comparison.")
+	}
+	deleted := map[string]int{}
 	for len(fields) > 1 {
 		kind, name := fields[0], fields[1]
 		fields = fields[2:]
@@ -121,6 +134,9 @@ func reviewDiff(r checkoutRequest, err error) diffSnapshot {
 		if strings.HasPrefix(kind, "R") && len(fields) > 0 {
 			old, name = name, fields[0]
 			fields = fields[1:]
+		}
+		if r.Type == "checkout.commits.file_diff.request" && name != r.Path {
+			continue
 		}
 		if privateFile.MatchString(name) || privateFile.MatchString(old) || !utf8.ValidString(name) {
 			continue
@@ -139,9 +155,17 @@ func reviewDiff(r checkoutRequest, err error) diffSnapshot {
 		if old != "" {
 			file["oldPath"] = old
 		}
-		if len(d.Files) >= 300 || budget <= 0 {
+		if len(d.Files) >= reviewFileLimit {
+			return overflow()
+		}
+		if kind == "D" {
+			deleted[name] = len(d.Files)
+		}
+		if budget <= 0 || len(d.Files) >= reviewTrackedPatchLimit {
+			file["status"] = "too_large"
 			d.Large = true
-			break
+			d.Files = append(d.Files, file)
+			continue
 		}
 		selectPaths := []string{"--", ":(literal)" + name}
 		if old != "" {
@@ -151,8 +175,8 @@ func reviewDiff(r checkoutRequest, err error) diffSnapshot {
 		if err != nil {
 			return fail("UNKNOWN", "Cannot read patch")
 		}
-		budget -= len(patch)
-		if len(patch) > 512<<10 || strings.Count(patch, "\n") > 20000 || budget < 0 {
+		budget -= min(len(patch), reviewPatchLimit)
+		if len(patch) > reviewPatchLimit || strings.Count(patch, "\n") > 20000 || budget < 0 {
 			file["status"] = "too_large"
 			d.Large = true
 		} else if strings.Contains(patch, "\nBinary files ") || !utf8.ValidString(patch) {
@@ -175,35 +199,53 @@ func reviewDiff(r checkoutRequest, err error) diffSnapshot {
 			if name == "" || !utf8.ValidString(name) {
 				continue
 			}
-			if len(d.Files) >= 300 || budget <= 0 {
-				d.Large = true
-				break
-			}
+
 			st, e := safeEntry(root, name)
 			if e != nil || !st.Mode().IsRegular() {
 				continue
 			}
-			f, e := openRegular(root, name)
-			if e != nil {
-				continue
+			index, reappeared := deleted[name]
+			if !reappeared && len(d.Files) >= reviewFileLimit {
+				return overflow()
 			}
-			data, e := io.ReadAll(io.LimitReader(f, 512<<10+1))
-			f.Close()
-			if e != nil {
-				continue
-			}
-			budget -= len(data)
 			file := newDiffFile(name, "A")
-			if len(data) > 512<<10 || strings.Count(string(data), "\n") > 20000 || budget < 0 {
+			if reappeared {
+				file = d.Files[index]
+				file["isDeleted"] = false
+			} else {
+				d.Files = append(d.Files, file)
+			}
+			if reappeared && file["status"] != "ok" {
+				continue
+			}
+			if budget <= 0 || st.Size() > reviewPatchLimit {
 				file["status"] = "too_large"
 				d.Large = true
-			} else if kind, _ := classify(name, data); kind != "text" {
+				continue
+			}
+			f, e := openRegular(root, name)
+			if e != nil {
+				return fail("UNKNOWN", "Changed file unavailable. Refresh the comparison.")
+			}
+			data, e := io.ReadAll(io.LimitReader(f, reviewPatchLimit+1))
+			f.Close()
+			if e != nil {
+				return fail("UNKNOWN", "Cannot read changed file")
+			}
+			budget -= len(data)
+			if len(data) > reviewPatchLimit || strings.Count(string(data), "\n") > 20000 || budget < 0 {
+				file["status"] = "too_large"
+				d.Large = true
+			} else if binaryText(data) {
 				file["status"] = "binary"
 			} else if len(data) > 0 {
 				lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+				if reappeared && len(file["hunks"].([]result)) != 0 {
+					replacementPatch(file, lines)
+					continue
+				}
 				parsePatch(file, "@@ -0,0 +1,"+strconv.Itoa(len(lines))+" @@\n+"+strings.Join(lines, "\n+"))
 			}
-			d.Files = append(d.Files, file)
 		}
 	}
 	return d
@@ -251,4 +293,46 @@ func parsePatch(file result, patch string) {
 		h["lines"] = append(h["lines"].([]result), result{"type": kind, "content": strings.TrimSuffix(line[1:], "\r")})
 	}
 	file["hunks"] = hunks
+}
+
+// Git reports a staged deletion and its replacement separately. Keep one row,
+// and trim shared edges without copying either version to a temporary file.
+func replacementPatch(file result, lines []string) {
+	hunks := file["hunks"].([]result)
+	if len(hunks) == 0 {
+		return
+	}
+	before := hunks[0]["lines"].([]result)[1:]
+	for i := range lines {
+		lines[i] = strings.TrimSuffix(lines[i], "\r")
+	}
+	start := 0
+	for start < len(before) && start < len(lines) && before[start]["content"] == lines[start] {
+		start++
+	}
+	oldEnd, newEnd := len(before), len(lines)
+	for oldEnd > start && newEnd > start && before[oldEnd-1]["content"] == lines[newEnd-1] {
+		oldEnd--
+		newEnd--
+	}
+	file["deletions"], file["additions"] = oldEnd-start, newEnd-start
+	if start == oldEnd && start == newEnd {
+		file["hunks"] = []result{}
+		return
+	}
+	h := hunks[0]
+	h["newStart"] = 1
+	h["newCount"] = len(lines)
+	body := []result{{"type": "header", "content": "@@ -1," + strconv.Itoa(len(before)) + " +1," + strconv.Itoa(len(lines)) + " @@"}}
+	for _, line := range lines[:start] {
+		body = append(body, result{"type": "context", "content": line})
+	}
+	body = append(body, before[start:oldEnd]...)
+	for _, line := range lines[start:newEnd] {
+		body = append(body, result{"type": "add", "content": line})
+	}
+	for _, line := range lines[newEnd:] {
+		body = append(body, result{"type": "context", "content": line})
+	}
+	h["lines"] = body
 }

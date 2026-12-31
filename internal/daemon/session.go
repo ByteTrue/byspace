@@ -90,6 +90,7 @@ func (a *access) serverInfo(p *peer) result {
 		"features": result{
 			"projectSuggestions":  p.private && p.account == "owner" && current.can("workspace.read"),
 			"pushTokenRevocation": true, "pushNotificationPreferences": true,
+			"commitsList": true, "commitBaseClassification": true,
 			"speechSettings": true, "localTtsUnavailable": !ttsReady(), "mcpServer": true, "mcpServerOAuth": true,
 			"liveHeartbeats": true, "backgroundAgents": true, "providerSubagents": true, "providerSubagentArchive": true, "agentDetach": true, "daemonToolsConfig": true, "skillManagement": true, "agentProfiles": true, "metadataGenerationInstructions": true, "defaultSystemPrompt": true,
 			"workspaceScriptTunnels": true, "tunnelProviders": true, "workspaceSetupRun": true, "workspaceSetupObservation": true, "workspaceScriptManagement": true,

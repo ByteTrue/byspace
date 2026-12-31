@@ -134,7 +134,8 @@ func (a *access) saveFile(r fileRequest) (result, error) {
 	if r.ExpectedRevision != "" && v["revision"] != r.ExpectedRevision || r.ExpectedRevision == "" && v["modifiedAt"] != r.ExpectedModifiedAt {
 		return conflict()
 	}
-	if k, _ := classify("", current); r.ContentEncoding != "base64" && k == "binary" {
+	// Display accepts sparse control bytes. Preserve the stricter text overwrite check.
+	if k, _ := classify("", current); r.ContentEncoding != "base64" && (k == "binary" || strings.IndexFunc(string(current), func(r rune) bool { return r < 32 && r != '\n' && r != '\r' && r != '\t' }) >= 0) {
 		return nil, errors.New("Binary files cannot be edited")
 	}
 	st, e := safeEntry(root, r.Path)
