@@ -362,6 +362,19 @@ for (const scenario of preferencesOnly ? ["git"] : usageOnly ? ["usage"] : scena
     await page.reload();
     await toggle.waitFor();
     assert.equal(cli("workspace", "ls").entries[0].id, entries[0].id);
+    if (scenario === "plain" && covers("files")) {
+      await page.mouse.move(900, 600);
+      const fresh = page
+        .getByTestId(/^sidebar-workspace-row-/)
+        .filter({ visible: true })
+        .first();
+      await expect(fresh.getByText("now", { exact: true })).toBeVisible();
+      if (process.env.BYSPACE_TEST_SHOTS)
+        await page.screenshot({
+          path: path.join(process.env.BYSPACE_TEST_SHOTS, "parity-now.png"),
+        });
+      console.log("PASS blank workspace shows now after reload");
+    }
     if (scenario === "worktree") {
       const loc = path.resolve(entries[0].workspaceDirectory);
       assert.notEqual(loc, root);
@@ -447,6 +460,8 @@ for (const scenario of preferencesOnly ? ["git"] : usageOnly ? ["usage"] : scena
         }
         console.log("PASS refresh expanded folder and duplicate twice without overwrite");
         console.log("PASS create, collision, rename, collapse and expand");
+        const { checkFiles } = await import("./desktop-parity.mjs");
+        await checkFiles({ page, ui, click, root, entry });
       }
       if (covers("menu")) {
         // Retain the upstream header menu and Escape assertions without seeding a daemon.
@@ -655,6 +670,10 @@ for (const scenario of preferencesOnly ? ["git"] : usageOnly ? ["usage"] : scena
           firstId: entries[0].id,
           shots: process.env.BYSPACE_TEST_SHOTS,
         });
+      }
+      if (covers("files")) {
+        const { checkTimes } = await import("./desktop-parity.mjs");
+        await checkTimes({ page, click, home, id: entries[0].id });
       }
       console.log("PASS non-Git project, Files browse/edit, disk and refresh");
       continue;

@@ -25,6 +25,19 @@ func nullable(v string) any {
 	return v
 }
 
+// Older blank workspaces had no timestamp until their first status change.
+// Preserve explicit null (masked status) and actual transitions.
+func decodeWorkspace(data []byte, dst *result) error {
+	if err := json.Unmarshal(data, dst); err != nil {
+		return err
+	}
+	w := *dst
+	if _, ok := w["statusEnteredAt"]; !ok && w["status"] == "done" {
+		w["statusEnteredAt"] = w["createdAt"]
+	}
+	return nil
+}
+
 func (d *directoryTx) loadWorkspace(id string) (result, error) {
 	var b []byte
 	err := d.QueryRow("SELECT descriptor FROM workspaces WHERE id=? AND archived IS NULL", id).Scan(&b)
@@ -35,7 +48,7 @@ func (d *directoryTx) loadWorkspace(id string) (result, error) {
 		return nil, err
 	}
 	var w result
-	err = json.Unmarshal(b, &w)
+	err = decodeWorkspace(b, &w)
 	return w, err
 }
 
@@ -149,7 +162,7 @@ func (d *directoryTx) createWorkspace(r directoryRequest) (result, error) {
 	title := strings.TrimSpace(r.Title)
 	name := filepath.Base(path)
 	now := nowISO()
-	w := result{"id": id, "projectId": nil, "projectDisplayName": nil, "projectKind": nil, "projectRootPath": nil, "workspaceKind": "directory", "title": nullable(title), "status": "done", "activityAt": now, "createdAt": now, "labels": []string{}, "pinnedAt": nil, "branch": nil}
+	w := result{"id": id, "projectId": nil, "projectDisplayName": nil, "projectKind": nil, "projectRootPath": nil, "workspaceKind": "directory", "title": nullable(title), "status": "done", "statusEnteredAt": now, "lastUserMessageAt": nil, "activityAt": now, "createdAt": now, "labels": []string{}, "pinnedAt": nil, "branch": nil}
 	switch r.Source.Kind {
 	case "directory":
 		if !isDir(path) {
@@ -238,7 +251,7 @@ func (d *directoryTx) workspaces(r directoryRequest) (result, error) {
 			return nil, err
 		}
 		var w result
-		if err = json.Unmarshal(b, &w); err != nil {
+		if err = decodeWorkspace(b, &w); err != nil {
 			return nil, err
 		}
 		if !r.Filter.matches(w) {

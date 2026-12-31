@@ -93,6 +93,19 @@ func (a *access) editFile(p *peer, r fileRequest) {
 	})
 }
 
+// Permit page breaks in text, but retain the stricter control byte check on saves.
+func editableText(data []byte) bool {
+	if binaryText(data) {
+		return false
+	}
+	for _, b := range data {
+		if b < 32 && b != '\n' && b != '\r' && b != '\t' && b != '\f' {
+			return false
+		}
+	}
+	return true
+}
+
 // Session dispatch serializes daemon writers. Recheck disk after flushing
 // the sibling file, so intervening saves from local editors cause conflict.
 func (a *access) saveFile(r fileRequest) (result, error) {
@@ -134,8 +147,7 @@ func (a *access) saveFile(r fileRequest) (result, error) {
 	if r.ExpectedRevision != "" && v["revision"] != r.ExpectedRevision || r.ExpectedRevision == "" && v["modifiedAt"] != r.ExpectedModifiedAt {
 		return conflict()
 	}
-	// Display accepts sparse control bytes. Preserve the stricter text overwrite check.
-	if k, _ := classify("", current); r.ContentEncoding != "base64" && (k == "binary" || strings.IndexFunc(string(current), func(r rune) bool { return r < 32 && r != '\n' && r != '\r' && r != '\t' }) >= 0) {
+	if r.ContentEncoding != "base64" && (v["kind"] == "binary" || !editableText(current) || !editableText(b)) {
 		return nil, errors.New("Binary files cannot be edited")
 	}
 	st, e := safeEntry(root, r.Path)
