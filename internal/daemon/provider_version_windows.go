@@ -33,32 +33,68 @@ func installedFileVersion(id, path string) string {
 		}
 	}
 	if id == "pi" && strings.EqualFold(filepath.Base(path), "pi.cmd") {
-		root, err := os.OpenRoot(filepath.Dir(path))
-		if err != nil {
-			return ""
-		}
-		defer root.Close()
-		const pkg = "@earendil-works/pi-coding-agent"
-		f, err := root.Open("node_modules/" + pkg + "/package.json")
-		if err != nil {
-			return ""
-		}
-		defer f.Close()
-		st, err := f.Stat()
-		if err != nil || !st.Mode().IsRegular() || st.Size() > 65536 || !singleFileLink(f, st) {
-			return ""
-		}
-		b, err := io.ReadAll(io.LimitReader(f, 65537))
-		var info struct{ Name, Version string }
-		if err == nil && len(b) <= 65536 && json.Unmarshal(b, &info) == nil && info.Name == pkg && len(info.Version) <= 64 && packageRelease.MatchString(info.Version) {
-			return info.Version
-		}
-		return ""
+		return piInstallationVersion(filepath.Dir(path))
 	}
 	if !strings.EqualFold(filepath.Ext(path), ".exe") {
 		return ""
 	}
 	return windowsProductVersion(path)
+}
+
+func readPiMetadata(root *os.Root, name string, limit int64) []byte {
+	st, err := safeEntry(root, name)
+	if err != nil || !st.Mode().IsRegular() || st.Size() > limit {
+		return nil
+	}
+	f, err := root.Open(name)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	actual, err := f.Stat()
+	if err != nil || !os.SameFile(st, actual) || !singleFileLink(f, actual) {
+		return nil
+	}
+	b, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil || int64(len(b)) > limit {
+		return nil
+	}
+	return b
+}
+
+func piInstallationVersion(bin string) string {
+	const pkg = "@earendil-works/pi-coding-agent"
+	const manifest = "node_modules/" + pkg + "/package.json"
+	root, err := os.OpenRoot(bin)
+	if err != nil {
+		return ""
+	}
+	defer root.Close()
+	data := readPiMetadata(root, manifest, 65536)
+	var current string
+	if data == nil {
+		// Managed Pi's bin/pi-launcher.js selects install/releases/<version>.
+		// Only consult that layout when the launcher is present, without running it.
+		launcher, err := root.Lstat("pi-launcher.js")
+		if err != nil || !launcher.Mode().IsRegular() || !strings.EqualFold(filepath.Base(bin), "bin") {
+			return ""
+		}
+		parent, err := os.OpenRoot(filepath.Dir(bin))
+		if err != nil {
+			return ""
+		}
+		defer parent.Close()
+		current = strings.TrimSpace(string(readPiMetadata(parent, "install/current-version", 66)))
+		if len(current) > 64 || !packageRelease.MatchString(current) {
+			return ""
+		}
+		data = readPiMetadata(parent, "install/releases/"+current+"/"+manifest, 65536)
+	}
+	var info struct{ Name, Version string }
+	if json.Unmarshal(data, &info) != nil || info.Name != pkg || len(info.Version) > 64 || !packageRelease.MatchString(info.Version) || current != "" && info.Version != current {
+		return ""
+	}
+	return info.Version
 }
 
 func windowsProductVersion(path string) string {
