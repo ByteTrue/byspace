@@ -29,19 +29,17 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if len(args) > 0 && args[0] == "relay" {
 		return relay.Run(ctx, args[1:], stdout, stderr)
 	}
-	if len(args) == 1 && (args[0] == "--version" || args[0] == "-v") {
+	display := inspectDirectoryOutput(args)
+	if display.help {
+		_, err := io.WriteString(stdout, display.usage())
+		return err
+	}
+	if display.version || (len(args) == 1 && (args[0] == "--version" || args[0] == "-v")) {
 		_, err := fmt.Fprintln(stdout, daemon.Version)
 		return err
 	}
 	if len(args) == 0 || slices.Contains(args, "--help") || slices.Contains(args, "-h") {
-		help := usage
-		for i, arg := range args {
-			if (arg == "workspace" || arg == "project") && i+1 < len(args) && args[i+1] == "ls" {
-				help = "Usage: byspace " + arg + " ls [options]\n" + listHelp
-				break
-			}
-		}
-		_, err := io.WriteString(stdout, help)
+		_, err := io.WriteString(stdout, usage)
 		return err
 	}
 	if len(args) == 2 && (args[0] == "__pty" || args[0] == "__worker" || args[0] == "__supervise") {
@@ -70,14 +68,26 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		out, err = run(ctx, opt, stdout)
 	}
 	if err != nil {
-		if !opt.json {
+		structured := display.list && (display.format == "json" || display.format == "yaml")
+		if !opt.json && !structured {
 			return err
 		}
 		code, message, ok := strings.Cut(err.Error(), ": ")
 		if !ok || strings.ContainsAny(code, " /\\") {
 			code, message = "COMMAND_FAILED", err.Error()
 		}
-		b, _ := json.Marshal(result{"code": code, "message": message})
+		detail := result{"code": code, "message": message}
+		if structured {
+			if display.format == "yaml" {
+				// JSON-quoted scalars keep colons and line breaks unambiguous in YAML.
+				k, _ := json.Marshal(code)
+				v, _ := json.Marshal(message)
+				return fmt.Errorf("error:\n  code: %s\n  message: %s", k, v)
+			}
+			b, _ := json.MarshalIndent(result{"error": detail}, "", "  ")
+			return errors.New(string(b))
+		}
+		b, _ := json.Marshal(detail)
 		return errors.New(string(b))
 	}
 	if out == nil {

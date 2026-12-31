@@ -15,13 +15,79 @@ import (
 	"golang.org/x/term"
 )
 
-const listHelp = `  -o, --format <table|cli|json|yaml>   Default: table
+const listHelp = `  --home <path>                        Local data directory (BYSPACE_HOME or ~/.byspace)
+  -h, --help                           Show help
+  -v, --version                        Print the version
+  -o, --format <table|cli|json|yaml>    Default: table
   --json                               Print an array of rows
   -q, --quiet                          Print IDs only
   --no-headers                         Omit the table heading
   --no-color                           Disable table styling
   --raw-json                           Legacy first-page response (BySpace)
 `
+
+// Output hints only. Never select a home or dispatch an operation here.
+// Parsing can reject a duplicate --home before reaching the format flag.
+type directoryOutput struct {
+	cmd, format         string
+	list, help, version bool
+}
+
+func inspectDirectoryOutput(args []string) directoryOutput {
+	var d directoryOutput
+	var jsonFlag bool
+	for i := 0; i < len(args); i++ {
+		flag, value, inline := strings.Cut(args[i], "=")
+		switch flag {
+		case "--home", "--timeout", "-o", "--format":
+			if !inline && i+1 < len(args) {
+				i++
+				value = args[i]
+			}
+			if flag == "-o" || flag == "--format" {
+				d.format = strings.ToLower(strings.TrimSpace(value))
+			}
+		case "--json":
+			jsonFlag = true
+		case "-h", "--help", "help":
+			d.help = true
+		case "-v", "--version":
+			d.version = true
+		case "project", "workspace":
+			if d.cmd != "" || inline {
+				return directoryOutput{}
+			}
+			d.cmd = flag
+		case "ls":
+			if d.cmd == "" || d.list || inline {
+				return directoryOutput{}
+			}
+			d.list = true
+		default:
+			if !strings.HasPrefix(flag, "-") {
+				return directoryOutput{}
+			}
+		}
+	}
+	if d.cmd == "" {
+		return directoryOutput{}
+	}
+	if jsonFlag {
+		d.format = "json"
+	}
+	return d
+}
+
+func (d directoryOutput) usage() string {
+	description := "List projects"
+	if d.cmd == "workspace" {
+		description = "List active workspaces"
+	}
+	if d.list {
+		return "Usage: byspace " + d.cmd + " ls [options]\n\n" + description + "\n\nOptions:\n" + listHelp
+	}
+	return "Usage: byspace " + d.cmd + " [options] [command]\n\nManage " + d.cmd + "s\n\nCommands:\n  ls  " + description + "\n\nOptions:\n" + listHelp
+}
 
 type listOptions struct {
 	format                         string

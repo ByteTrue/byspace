@@ -238,9 +238,8 @@ func (a *access) owner(r AccessRequest) result {
 	} else if r.Type == "fetch_agent_timeline_request" {
 		data, err = a.timeline(agentRead{AgentID: r.AgentID})
 	} else if r.Type == "project.list.request" || r.Type == "fetch_workspaces_request" {
-		q := directoryRequest{Type: r.Type}
+		q := directoryRequest{Type: r.Type, listRows: r.ListRows}
 		if r.ListRows && r.Type == "fetch_workspaces_request" {
-			q.listRows = true
 			q.Page.Limit = 200
 			q.Page.Cursor = r.WorkspaceListCursor
 		}

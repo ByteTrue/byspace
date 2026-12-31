@@ -396,7 +396,13 @@ func (d *directoryTx) run(r directoryRequest) (result, error) {
 				return nil, err
 			}
 		}
-		rows, err := d.Query("SELECT descriptor FROM projects WHERE seq>? ORDER BY seq", after)
+		query := "SELECT descriptor FROM projects WHERE seq>? ORDER BY seq"
+		if r.listRows && r.Sync == nil {
+			// Registration inserts a row. Renaming updates it in place and advances
+			// seq for synchronization, without changing its registration order.
+			query = "SELECT descriptor FROM projects WHERE seq>? ORDER BY rowid"
+		}
+		rows, err := d.Query(query, after)
 		if err != nil {
 			return nil, err
 		}
