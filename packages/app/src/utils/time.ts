@@ -107,8 +107,13 @@ export function localCalendarDaysBetween(earlier: Date, later: Date): number {
 // options is what makes the runtime respect the user's OS-level 12h/24h
 // preference rather than the locale's default cycle.
 let cachedTimeFormatter: Intl.DateTimeFormat | null = null;
+let cachedTimeOffset: number | undefined;
 function getTimeFormatter(): Intl.DateTimeFormat {
-  if (cachedTimeFormatter) return cachedTimeFormatter;
+  // Intl captures the zone at construction. A running app can change zones
+  // while quota countdowns continue to use the device's current local date.
+  const offset = new Date().getTimezoneOffset();
+  if (cachedTimeFormatter && cachedTimeOffset === offset) return cachedTimeFormatter;
+  cachedTimeOffset = offset;
   const resolved = new Intl.DateTimeFormat(undefined, {
     hour: "numeric",
     minute: "2-digit",

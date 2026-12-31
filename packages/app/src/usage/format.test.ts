@@ -180,6 +180,18 @@ describe("exact quota times", () => {
     expect(at(2026, 10, 6, 15, 0)).toMatch(/^Fri, Nov 6, (3:00 PM|15:00)$/);
   });
 
+  it("uses the current local clock after the device changes zones", () => {
+    try {
+      vi.stubEnv("TZ", "UTC");
+      const before = new Date(2031, 0, 1, 12).getTime();
+      const reset = new Date(2031, 0, 1, 15).toISOString();
+      expect(formatResetTime(reset, before)?.replace(/\s/g, " ")).toMatch(/^(3:00 PM|15:00)$/);
+      vi.stubEnv("TZ", "Asia/Shanghai");
+      expect(formatResetTime(reset, before)?.replace(/\s/g, " ")).toMatch(/^(11:00 PM|23:00)$/);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
   it("counts calendar days across the spring daylight-saving transition", () => {
     vi.stubEnv("TZ", "America/New_York");
     try {

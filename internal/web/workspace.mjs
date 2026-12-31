@@ -28,12 +28,15 @@ const groups = [
   ["git", "settings"],
   ["worktree", "worktree"],
 ];
+const usageOnly = process.argv.slice(2).includes("--catalog-usage");
 const shard = process.env.PLAYWRIGHT_SHARD;
 if (shard !== undefined && !/^[1-8]\/8$/.test(shard))
   throw new Error("Expected PLAYWRIGHT_SHARD 1/8 through 8/8");
 const selected = shard && groups[Number(shard[0]) - 1];
 const covers = (name) => !selected || selected[1] === name;
-for (const scenario of selected ? [selected[0]] : ["git", "plain", "worktree"]) {
+const scenarios = selected ? [selected[0]] : ["git", "plain", "worktree"];
+if (covers("settings")) scenarios.push("usage");
+for (const scenario of usageOnly ? ["usage"] : scenarios) {
   const sandbox = mkdtempSync(path.join(tmpdir(), "byspace-ui-"));
   const bin = path.join(sandbox, "bin");
   const root = path.join(sandbox, "ExampleProject");
@@ -73,17 +76,29 @@ for (const scenario of selected ? [selected[0]] : ["git", "plain", "worktree"]) 
   try {
     mkdirSync(root);
     mkdirSync(bin);
-    // Only a local transcript is imported. No installed Pi profile is needed.
-    execFileSync(
-      "go",
-      ["build", "-o", path.join(bin, win ? "pi.exe" : "pi"), "./cmd/byspace/testdata/acp"],
-      {
-        cwd: fileURLToPath(new URL("../../", import.meta.url)),
-      },
-    );
+    // Resolve model and usage reads only against checkout-built fixtures.
+    const tools =
+      scenario === "usage"
+        ? [
+            ["codex", "usage"],
+            ["opencode", "acp"],
+          ]
+        : [["pi", "acp"]];
+    for (const [name, fixture] of tools) {
+      execFileSync(
+        "go",
+        [
+          "build",
+          "-o",
+          path.join(bin, name + (win ? ".exe" : "")),
+          "./cmd/byspace/testdata/" + fixture,
+        ],
+        { cwd: fileURLToPath(new URL("../../", import.meta.url)) },
+      );
+    }
     writeFileSync(env.GIT_CONFIG_GLOBAL, "");
     writeFileSync(source, "const before = true;\n");
-    if (scenario !== "plain") {
+    if (scenario === "git" || scenario === "worktree") {
       writeFileSync(path.join(root, "second.txt"), "before\n");
       run(git, "init", "-b", "main");
       run(git, "add", "audit.ts", "second.txt");
@@ -108,11 +123,19 @@ for (const scenario of selected ? [selected[0]] : ["git", "plain", "worktree"]) 
       "--no-mcp",
     );
     cli("daemon", "config", "set", "features.webUi.enabled", "true");
+    if (scenario === "usage")
+      cli(
+        "daemon",
+        "config",
+        "set",
+        "daemon.usage.sources",
+        JSON.stringify(["codex", "openrouter-host"]),
+      );
     const { listen } = cli("daemon", "restart");
     assert.match(listen, /^127\.0\.0\.1:\d+$/);
     const origin = "http://" + listen.replace("127.0.0.1", "localhost");
     browser = await chromium.launch({
-      executablePath: process.argv[2],
+      executablePath: process.argv[2] === "--catalog-usage" ? undefined : process.argv[2],
       args: ["--disable-background-networking", "--disable-sync", "--disable-component-update"],
     });
     const ctx = await browser.newContext({
@@ -139,6 +162,121 @@ for (const scenario of selected ? [selected[0]] : ["git", "plain", "worktree"]) 
     );
     await click("direct-host-submit");
     await page.getByRole("button", { name: "Skip setup", exact: true }).click();
+    if (scenario === "usage") {
+      // Only the fixture CLIs in this temporary PATH are visible to the host.
+      const reports = cli("usage", "ls");
+      const quota = reports.find((r) => r.sourceId === "codex");
+      assert.equal(quota.report.status, "available");
+      assert.equal(quota.report.windows.length, 4);
+      assert.equal(quota.report.windows[0].durationSeconds, 18000);
+      assert.equal(quota.report.windows[0].resetsAt, "2031-01-01T00:00:00Z");
+      assert.equal(quota.report.balances[0].unit, "credits");
+      assert.equal(quota.report.balances[0].remaining, 1234);
+      assert.equal(
+        reports.find((r) => r.sourceId === "openrouter-host").report.status,
+        "unavailable",
+      );
+      assert.deepEqual(
+        cli("provider", "models", "codex").models.map((m) => m.id),
+        ["catalog-visible"],
+      );
+      await page.goto(origin + "/settings/general");
+      await ui("settings-sidebar").waitFor();
+      if (!(await ui("settings-host-section-usage").isVisible()))
+        await click("settings-host-" + readFileSync(path.join(home, "server-id"), "utf8").trim());
+      await click("settings-host-section-usage");
+      const card = ui("usage-report-" + quota.id);
+      for (const text of [
+        "5-hour",
+        "42% used",
+        "Weekly",
+        "74% used",
+        "Individual spend limit",
+        "33% used",
+        "19% used",
+        "1,234 left",
+      ]) {
+        await expect(card.getByText(text, { exact: true })).toBeVisible();
+      }
+      await expect(card).toContainText("resets in");
+      await expect(ui("usage-card")).toContainText("This host cannot query OpenRouter usage");
+      const fetched = () => cli("usage", "inspect", quota.id).fetchedAt;
+      const before = fetched();
+      await card.getByTestId("usage-refresh").click();
+      await expect.poll(fetched).not.toBe(before);
+      await click("usage-options-menu");
+      await click("usage-display-remaining");
+      await expect(ui("usage-display-remaining")).toHaveAttribute("aria-selected", "true");
+      await page.mouse.click(0, 0);
+      await expect(card).toContainText("58% left");
+      await page.reload();
+      await expect(card).toContainText("58% left", { timeout: 15000 });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await expect(card).toContainText("67% left");
+      await expect
+        .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+        .toBeLessThanOrEqual(390);
+      await page.setViewportSize({ width: 1440, height: 900 });
+      writeFileSync(path.join(home, "fixture-signed-out"), "");
+      await card.getByTestId("usage-refresh").click();
+      await expect(ui("usage-card")).toContainText(
+        "Not signed in to Codex in this BySpace profile",
+      );
+      await expect(ui("usage-card")).toContainText("byspace provider login codex");
+      await expect(ui("usage-card")).not.toContainText("1,234");
+      console.log("PASS synthetic signed-out profile with no stale balance");
+      console.log(
+        "PASS synthetic Codex usage, named and spend windows, credits, reset, forced refresh and saved remaining mode",
+      );
+      await click("settings-host-section-providers");
+      await expect(ui("provider-row-claude")).toContainText("Not installed");
+      await click("provider-row-opencode");
+      await click("provider-refresh");
+      await expect(ui("provider-shown-model-opencode/fixture-free")).toContainText(
+        "Fixture Flash Free",
+        { timeout: 15000 },
+      );
+      assert.deepEqual(
+        cli("provider", "models", "opencode").models.map((m) => m.id),
+        ["demo/fast", "opencode/fixture-free"],
+      );
+      console.log(
+        "PASS synthetic connected and API catalog, excluded disconnected and hidden models",
+      );
+      await page.goto(origin);
+      await click("sidebar-add-project");
+      await ui("add-project-flow-input").fill(root);
+      await click("add-project-flow-submit");
+      await click("sidebar-global-new-workspace");
+      await click("combined-model-selector");
+      await ui("model-search-input").fill("Fixture Flash");
+      await expect(
+        ui("combobox-desktop-container").getByText("Fixture Flash Free", { exact: true }),
+      ).toBeVisible();
+      await page.keyboard.press("Escape");
+      console.log("PASS synthetic OpenCode model search without sending a message");
+      writeFileSync(path.join(home, "opencode", "fixture-unconfigured"), "");
+      await page.goto(origin + "/settings/general");
+      await ui("settings-sidebar").waitFor();
+      if (!(await ui("settings-host-section-providers").isVisible()))
+        await click("settings-host-" + readFileSync(path.join(home, "server-id"), "utf8").trim());
+      await click("settings-host-section-providers");
+      await click("provider-row-opencode");
+      await click("provider-refresh");
+      await expect
+        .poll(() => cli("provider", "ls").entries.find((r) => r.provider === "opencode").status)
+        .toBe("error");
+      await expect(ui("provider-status")).toHaveAttribute("role", "button");
+      await click("provider-status");
+      await expect(ui("provider-error")).toContainText("OpenCode reports no connected providers");
+      assert.equal(
+        cli("provider", "ls").entries.find((r) => r.provider === "opencode").models,
+        undefined,
+      );
+      await expect(page.getByTestId("provider-shown-model-opencode/fixture-free")).toHaveCount(0);
+      console.log("PASS synthetic unconfigured OpenCode diagnosis and stale catalog removal");
+      continue;
+    }
     await click("sidebar-add-project");
     if (scenario === "plain") {
       await ui("add-project-flow-input").fill(root.slice(0, -4));

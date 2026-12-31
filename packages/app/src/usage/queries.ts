@@ -429,6 +429,12 @@ export function useReportRefresh(
       queryClient.setQueryData<UsageReportEntry[]>(queryKey, (reports) =>
         reports ? replaceReport(reports, attempted.id, next) : reports,
       );
+      // A sign-out can replace an account-specific id with the host's signed-out
+      // report. Reconcile the visible host list without forcing other providers
+      // to refresh or copying the old account's balance into a new report.
+      if (!next && agentId === undefined) {
+        void queryClient.invalidateQueries({ queryKey, exact: true, refetchType: "active" });
+      }
     },
     onError: (_error, attempted) => recordUsageRefreshFailure(queryClient, queryKey, [attempted]),
   });

@@ -5,6 +5,7 @@ import {
   applyPushedReport,
   nextUsagePollDelayMs,
   resolveUsageReport,
+  resolveBalance,
   markUsageRefreshFailure,
   displayPercent,
   resolveAgentUsageView,
@@ -298,6 +299,22 @@ describe("displayPercent", () => {
     ...input,
   });
 
+  it("distinguishes spending in dollars from a credit balance", () => {
+    expect(
+      resolveBalance(
+        { id: "extra", label: "Extra usage", used: 5, limit: 20, unit: "usd" },
+        i18n.t,
+        "en",
+      ),
+    ).toEqual({ amountText: "$5.00 / $20.00", usedPct: 25 });
+    expect(
+      resolveBalance(
+        { id: "credits", label: "Credits", remaining: 1234, unit: "credits" },
+        i18n.t,
+        "en",
+      ).amountText,
+    ).toBe("1,234 left");
+  });
   it("reads the share used or the share left", () => {
     expect(displayPercent(window({ usedPct: 31 }), "used")).toBe(31);
     expect(displayPercent(window({ usedPct: 31 }), "remaining")).toBe(69);

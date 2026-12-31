@@ -3,10 +3,17 @@
  */
 import type { DaemonClient } from "@byspace/client/internal/daemon-client";
 import { waitFor } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi, onTestFinished } from "vitest";
+import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { useUsageDisplay } from "./display";
 import { connectReconnectingHost } from "@/test/reconnecting-host";
-import { useAgentUsage, useHostReportsUsage, useHostUsage, useUsageHostReports } from "./queries";
+import {
+  useAgentUsage,
+  useHostReportsUsage,
+  useHostUsage,
+  useUsageHostReports,
+  useReportRefresh,
+} from "./queries";
 
 type UsageList = Awaited<ReturnType<DaemonClient["listUsageReports"]>>;
 
@@ -35,6 +42,36 @@ async function connectUsageHost(serverId: string, reports = [REPORT]) {
 }
 
 describe("useUsageHostReports", () => {
+  it("reconciles a disappeared card without forcing refresh on other sources", async () => {
+    const serverId = "usage-id-changed";
+    const calls: boolean[] = [];
+    const connection = await connectReconnectingHost({
+      serverId,
+      features: { usageSources: true },
+      answers: {
+        listUsageReports: async (input) => {
+          calls.push(input?.forceRefresh === true);
+          const reports = input?.reportIds
+            ? []
+            : [{ ...REPORT, id: calls.length === 1 ? REPORT.id : "signed-out" }];
+          return { requestId: "usage", reports } as UsageList;
+        },
+      },
+    });
+    const client = vi.spyOn(getHostRuntimeStore(), "getClient").mockReturnValue(connection.client);
+    onTestFinished(() => {
+      client.mockRestore();
+    });
+    const { result } = connection.render(() => ({
+      list: useUsageHostReports({ serverId }),
+      card: useReportRefresh(serverId, REPORT),
+    }));
+    await waitFor(() => expect(result.current.list.reports[0]?.id).toBe(REPORT.id));
+    result.current.card.refresh();
+    await waitFor(() => expect(result.current.list.reports[0]?.id).toBe("signed-out"));
+    expect(calls).toEqual([false, true, false]);
+  });
+
   it("keeps a host's reports while it is away", async () => {
     const { connection } = await connectUsageHost("usage-kept");
     const { result } = connection.render(() => useUsageHostReports({ serverId: "usage-kept" }));
