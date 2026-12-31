@@ -1,3 +1,4 @@
+import { userEvent } from "vitest/browser";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { EnrichedMarkdownText, preloadMarkdownParser } from "react-native-enriched-markdown";
@@ -43,7 +44,7 @@ async function renderAndPressImages(markdown: string, imageAlts: string[]) {
   for (const alt of imageAlts) {
     let image: HTMLElement | null = null;
     await expect.poll(() => (image = container.querySelector(`img[alt="${alt}"]`))).not.toBeNull();
-    image!.click();
+    await userEvent.click(image!);
   }
   return pressed;
 }

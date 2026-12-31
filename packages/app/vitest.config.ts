@@ -31,6 +31,14 @@ function lucideIconStub(file) {
 // A scoped entry for local component checks. Keep the regular browser suite
 // intact, including the fixtures needed by the transport tests.
 const componentTests = [
+  "src/screens/workspace/workspace-local-feedback.browser.test.tsx",
+  "src/file-panels/markdown-preview/index.browser.test.tsx",
+  "src/components/markdown/list-items.browser.test.tsx",
+  "src/components/markdown/math.browser.test.tsx",
+  "src/components/markdown/table-image.browser.test.tsx",
+  "src/workspace-switcher/internal/workspace-switcher-hud.browser.test.tsx",
+  "src/components/project-edit-sheet.browser.test.tsx",
+  "src/workspace-labels/swatch.browser.test.tsx",
   "src/file-explorer/filter/index.browser.test.tsx",
   "src/components/sidebar/sidebar-workspace-row-content.browser.test.tsx",
   "src/components/sidebar/empty-states.browser.test.tsx",
@@ -304,6 +312,8 @@ export default defineConfig({
     },
     // Bundle the CJS dependencies of the excluded gesture-handler package for the browser.
     include: [
+      // Parse Markdown front matter without restarting the browser mid-test.
+      ...(localComponents ? ["yaml"] : []),
       "react/jsx-runtime",
       "react/compiler-runtime",
       "expo-router/react-navigation",

@@ -1,6 +1,7 @@
-import React, { act } from "react";
+import { userEvent } from "vitest/browser";
+import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render } from "@testing-library/react";
+import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { CoreRegistriesProvider } from "@/core-actions/testing";
 import { WorkspaceSwitcherHud } from "./workspace-switcher-hud";
@@ -115,6 +116,11 @@ describe("WorkspaceSwitcherHud focus and ARIA composite-widget behavior", () => 
     expect(row2?.id).toBeTruthy();
     expect(hud?.getAttribute("aria-activedescendant")).toBe(row2?.id);
     expect(row0?.getAttribute("aria-selected")).toBe("false");
+    await act(async () => {
+      await userEvent.keyboard("{Escape}");
+    });
+    await expect.poll(() => document.contains(hud)).toBe(false);
+    await expect.poll(() => document.activeElement === opener).toBe(true);
   });
 
   it("shows a workspace with no project without a project icon or name", async () => {
