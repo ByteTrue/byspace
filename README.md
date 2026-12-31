@@ -21,6 +21,12 @@ This exports the Web and desktop clients and builds `build/byspace.exe`. Wails c
 
 On Apple Silicon macOS install the Xcode command line tools. On Linux x86-64 install a C compiler and GTK 4, WebKitGTK 6 and XScreenSaver development files. For either desktop use the same npm steps with the variables exported in your shell and launch with `npm run dev:desktop`. For CLI and embedded Web only, use `npm run build:headless` after installing dependencies. Both builds write `build/byspace` (`build/byspace.exe` on Windows). With no arguments the headless build prints help and the desktop build opens Wails.
 
+### Windows x64 portable metadata check
+
+After exporting both clients, open an x64 Visual Studio Developer PowerShell with Windows SDK `rc.exe` and MSVC `cvtres.exe` on PATH. From the repository root run `npm run build:windows:portable`. This optional build prints a new `build/portable-*/byspace.exe` path. Keep the EXE alone for evaluation. It embeds the desktop icon and the package version in Windows file properties. The regular development commands above do not add these resources.
+
+Use native Windows amd64 Go defaults and run this build alone. It temporarily places `cmd/byspace/portable_windows_amd64.syso` in the main package. If interrupted, check for that generated file before any other build. This unsigned WebView2-dependent sample omits the optional speech libraries. It provides no installer or upgrade validation. Historical Electron packaging instructions in docs/release.md and docs/testing.md do not apply to this Go build.
+
 ### Optional Windows x64 local speech build
 
 After exporting both clients, stage only `onnxruntime.dll` and `sherpa-onnx-c-api.dll` from the verified `sherpa-onnx-win-x64@1.12.28` package in `internal/daemon/tts_bundle/`. Run `npm run build:wails:tts` for the local test executable. The build checks the two pinned hashes. The Go executable embeds both images. Its private worker uses a temporary directory under local application data, verifies the files again and loads by absolute path. The regular builds omit these libraries.

@@ -98,3 +98,6 @@ app.json
 .serena/
 
 !packages/app/gpui/app.json
+
+# Temporary Windows SDK resource object for the portable build
+/cmd/byspace/portable_windows_amd64.syso
