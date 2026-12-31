@@ -21,7 +21,15 @@ export function pinnedNotice(component, lock, license) {
     throw Error("Review npm license and locked package: " + component);
   }
   const { file, ...provenance } = pin;
-  const prefix = "npm metadata: " + pin.registry + "\nUpstream: " + pin.source + "\n";
+  const prefix =
+    "npm metadata: " +
+    pin.registry +
+    "\nUpstream: " +
+    pin.source +
+    "\n" +
+    (pin.confirmation
+      ? "Maintainer confirmation for earlier versions: " + pin.confirmation + "\n"
+      : "");
   if (!file) {
     return { provenance, review: missing, text: prefix + missing };
   }

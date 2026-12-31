@@ -73,7 +73,12 @@
     "registry": "https://registry.npmjs.org/standard-navigation/0.0.5",
     "integrity": "sha512-YAmzwAiiQVocZxO/VGPFiQHcu5pKiz09QIGC0MK6aRMoa3E0QkoTQgcqJr7ZZ3OMiNhu4DkaGElFI5htjOIDbw==",
     "gitHead": "0016fae7800b9f27bab91326697b740a6d2266dc",
-    "source": "https://raw.githubusercontent.com/react-navigation/standard-navigation/0016fae7800b9f27bab91326697b740a6d2266dc/package.json",
-    "tree": "https://api.github.com/repos/react-navigation/standard-navigation/git/trees/0016fae7800b9f27bab91326697b740a6d2266dc?recursive=1"
+    "source": "https://raw.githubusercontent.com/react-navigation/standard-navigation/33f3d3c976a24bad9fe32583939318bc143fa41b/LICENSE",
+    "tree": "https://api.github.com/repos/react-navigation/standard-navigation/git/trees/0016fae7800b9f27bab91326697b740a6d2266dc?recursive=1",
+    "packageSource": "https://raw.githubusercontent.com/react-navigation/standard-navigation/0016fae7800b9f27bab91326697b740a6d2266dc/package.json",
+    "licenseCommit": "33f3d3c976a24bad9fe32583939318bc143fa41b",
+    "confirmation": "https://github.com/react-navigation/standard-navigation/issues/7#issuecomment-6474665803",
+    "file": "standard-navigation.LICENSE",
+    "sha256": "77aa111867b23a7dd45fd66c958c410a0a4b09f2f49e1ea0c16af01d1582d291"
   }
 }
