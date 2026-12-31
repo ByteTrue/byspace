@@ -118,8 +118,8 @@ func (a *access) directoryFrame(p *peer, raw []byte) bool {
 	} else if json.Unmarshal(raw, &r) != nil || r.RequestID == "" {
 		err = errors.New("invalid_request: Invalid request")
 	} else {
-		if r.Type == "fetch_workspace_request" {
-			r.localWorkspaceLookup = p.localConnection() && p.account == "owner"
+		if r.Type == "fetch_workspace_request" || r.Type == "open_project_request" {
+			r.localWorkspaceLookup = p.localConnection() && p.account == "owner" && a.caller(p).can("workspace.read")
 		}
 		if r.Type == "project.icon.set.request" {
 			var icon struct{ Source avatarSource }
@@ -549,6 +549,11 @@ func expand(path string) string {
 }
 func isDir(path string) bool { info, err := os.Stat(path); return err == nil && info.IsDir() }
 func suggestions(r directoryRequest) result {
+	// Without a workspace, a blank search has no matches. Return before
+	// expanding paths or reading the home directory.
+	if strings.TrimSpace(r.Query) == "" {
+		return result{"directories": []string{}, "entries": []result{}, "error": nil}
+	}
 	base := expand(r.Cwd)
 	if base == "" {
 		base, _ = os.UserHomeDir()
@@ -559,7 +564,7 @@ func suggestions(r directoryRequest) result {
 	}
 	path = expand(path)
 	dir, query := filepath.Split(path)
-	if r.Query == "" || r.Query == "~" || strings.HasSuffix(r.Query, "/") || strings.HasSuffix(r.Query, "\\") {
+	if r.Query == "~" || strings.HasSuffix(r.Query, "/") || strings.HasSuffix(r.Query, "\\") {
 		dir, query = path, ""
 	}
 	dirs, entries := []string{}, []result{}

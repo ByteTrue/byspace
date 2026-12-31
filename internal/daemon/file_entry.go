@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 )
@@ -94,7 +95,32 @@ func changeEntry(root *os.Root, r fileRequest) (string, error) {
 		if dest == r.Path {
 			return dest, nil
 		}
-		if _, e := root.Lstat(dest); !errors.Is(e, os.ErrNotExist) {
+		if target, e := root.Lstat(dest); !errors.Is(e, os.ErrNotExist) {
+			if e == nil && runtime.GOOS == "windows" && st.Mode().IsRegular() && target.Mode().IsRegular() &&
+				path.Dir(dest) == path.Dir(r.Path) && strings.EqualFold(path.Base(r.Path), name) && os.SameFile(st, target) {
+				// This is a spelling change of one directory entry. Verify a
+				// single-link file and use one rename, never a temporary move.
+				parent, err := root.OpenRoot(path.Dir(r.Path))
+				if err != nil {
+					return "", err
+				}
+				defer parent.Close()
+				from := path.Base(r.Path)
+				file, err := openRegular(parent, from)
+				if err != nil {
+					return "", err
+				}
+				opened, err := file.Stat()
+				file.Close()
+				if err != nil || !os.SameFile(st, opened) {
+					return "", os.ErrExist
+				}
+				current, err := parent.Lstat(name)
+				if err != nil || !os.SameFile(opened, current) {
+					return "", os.ErrExist
+				}
+				return dest, parent.Rename(from, name)
+			}
 			return "", os.ErrExist
 		}
 		if repo, e := repository(r.Cwd); e == nil && insideDir(repo, r.Cwd) {

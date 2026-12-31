@@ -192,7 +192,15 @@ func (d *directoryTx) createWorkspace(r directoryRequest) (result, error) {
 		}
 		if r.Type == "open_project_request" {
 			var prior string
-			err := d.QueryRow("SELECT id FROM workspaces WHERE cwd=? AND archived IS NULL ORDER BY seq DESC LIMIT 1", path).Scan(&prior)
+			query := "SELECT id FROM workspaces WHERE cwd=? AND archived IS NULL ORDER BY seq DESC LIMIT 1"
+			if r.localWorkspaceLookup {
+				// Opening an existing directory should not switch workspaces
+				// just because another descriptor was edited more recently.
+				query = `SELECT id FROM workspaces WHERE cwd=? AND archived IS NULL
+ AND coalesce(json_extract(descriptor,'$.background'),0)=0
+ ORDER BY coalesce(julianday(json_extract(descriptor,'$.createdAt')),1e99),id LIMIT 1`
+			}
+			err := d.QueryRow(query, path).Scan(&prior)
 			if err == nil {
 				w, err = d.loadWorkspace(prior)
 				out["workspace"] = w
