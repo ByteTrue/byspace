@@ -161,6 +161,25 @@ func TestExplorerUpload(t *testing.T) {
 	}
 }
 
+func TestExplorerRankedSearch(t *testing.T) {
+	f, addr := startPrivate(t)
+	c, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	root := t.TempDir()
+	for _, name := range []string{"a", "b", "c", "d", "e", "f", "g", "h"} {
+		if err := os.Mkdir(filepath.Join(root, name+"-project-search-output"), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(root, "pso"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	rpc(t, c, record{"type": "workspace.create.request", "source": record{"kind": "directory", "path": root}}, "workspace.create.response")
+	search := rpc(t, c, record{"type": "directory_suggestions_request", "cwd": filepath.ToSlash(root), "query": "pso", "limit": 1}, "directory_suggestions_response")
+	if list := search["directories"].([]any); len(list) != 1 || list[0] != "pso" {
+		t.Fatal(search)
+	}
+}
+
 func TestExplorerEntries(t *testing.T) {
 	f, addr := startPrivate(t)
 	c, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])

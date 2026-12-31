@@ -102,6 +102,11 @@ for (const scenario of usageOnly ? ["usage"] : scenarios) {
       writeFileSync(path.join(root, "second.txt"), "before\n");
       run(git, "init", "-b", "main");
       run(git, "add", "audit.ts", "second.txt");
+      if (scenario === "git" && covers("changes")) {
+        const { seedSearch } = await import("./file-review.mjs");
+        seedSearch(root);
+        run(git, "add", ".gitignore", "z docs/needle.md");
+      }
       run(
         git,
         "-c",
@@ -601,12 +606,27 @@ for (const scenario of usageOnly ? ["usage"] : scenarios) {
         });
         assert.ok(JSON.stringify(cli("project", "ls").projects[0]).includes("Local Notes"));
         console.log("PASS Project settings rename and reload");
+        const { reviewFilter } = await import("./project-filter.mjs");
+        await reviewFilter({
+          page,
+          origin,
+          ui,
+          click,
+          sandbox,
+          cli,
+          firstId: entries[0].id,
+          shots: process.env.BYSPACE_TEST_SHOTS,
+        });
       }
       console.log("PASS non-Git project, Files browse/edit, disk and refresh");
       continue;
     }
     if (covers("changes")) {
-      assert.match(run(git, "diff", "--", "audit.ts"), /\+const after/);
+      assert.match(
+        run(git, "diff", "--", "audit.ts"),
+        /-const before = true;\r?\n\+const after = true;/,
+      );
+      assert.match(run(git, "diff", "--", "second.txt"), /-before\r?\n\+after/);
       await tab("changes_tree");
       await page
         .locator('[data-testid^="diff-tree-file-"][data-testid$="-toggle"]')
@@ -617,6 +637,8 @@ for (const scenario of usageOnly ? ["usage"] : scenarios) {
       await expect(ui("changes-tree-panel")).toContainText("audit.ts");
       await expect(ui("changes-tree-panel")).toContainText("second.txt");
       console.log("PASS Git multi-file changes");
+      const { reviewFiles } = await import("./file-review.mjs");
+      await reviewFiles({ page, ui, root, tab, shots: process.env.BYSPACE_TEST_SHOTS });
     }
     if (covers("import")) {
       const sessions = path.join(home, "pi", ".pi", "agent", "sessions", "fixture");

@@ -7,6 +7,8 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -173,6 +175,8 @@ func (a *access) searchEntries(r directoryRequest) result {
 	dirs := []string{}
 	entries := []result{}
 	out := result{"directories": dirs, "entries": entries, "error": nil}
+	// Match the file explorer wire format before the same exact root checks.
+	r.Cwd = filepath.FromSlash(r.Cwd)
 	root, e := a.fileRoot(r.Cwd)
 	if e != nil {
 		out["error"] = e.Error()
@@ -197,7 +201,32 @@ func (a *access) searchEntries(r directoryRequest) result {
 		}
 		return true
 	}
-	var candidates []result
+	type candidate struct {
+		name, kind string
+		rank       int
+	}
+	rank := func(name string) int {
+		if query == "" {
+			return 0
+		}
+		lower := strings.ToLower(name)
+		base := path.Base(lower)
+		switch {
+		case lower == query:
+			return 0
+		case base == query:
+			return 1
+		case strings.HasPrefix(base, query):
+			return 2
+		case strings.Contains(base, query):
+			return 3
+		case strings.Contains(lower, query):
+			return 4
+		default:
+			return 5
+		}
+	}
+	var candidates []candidate
 	fs.WalkDir(root.FS(), ".", func(name string, d fs.DirEntry, err error) error {
 		if err != nil || name == "." {
 			return nil
@@ -214,10 +243,11 @@ func (a *access) searchEntries(r directoryRequest) result {
 		want := d.IsDir() && (r.IncludeDirectories == nil || *r.IncludeDirectories) || !d.IsDir() && r.IncludeFiles
 		if want && match(name) {
 			if _, e := safeEntry(root, name); e == nil {
-				candidates = append(candidates, result{"kind": kind, "path": name})
+				candidates = append(candidates, candidate{name, kind, rank(name)})
 			}
 		}
-		if len(candidates) >= r.Limit*4 {
+		// Bound search work independently of the requested result count.
+		if len(candidates) >= 10000 {
 			return fs.SkipAll
 		}
 		if query == "" && d.IsDir() {
@@ -225,29 +255,33 @@ func (a *access) searchEntries(r directoryRequest) result {
 		}
 		return nil
 	})
-	ignoredPaths := map[string]bool{}
-	if len(candidates) > 0 {
+	// A late exact match must outrank an earlier fuzzy match. Apply the
+	// result limit only after filtering ignored paths, in bounded Git batches.
+	slices.SortStableFunc(candidates, func(a, b candidate) int { return a.rank - b.rank })
+batches:
+	for batch := range slices.Chunk(candidates, 512) {
+		ignoredPaths := map[string]bool{}
 		var input strings.Builder
-		for _, v := range candidates {
-			input.WriteString(str(v["path"]) + "\x00")
+		for _, v := range batch {
+			input.WriteString(v.name)
+			input.WriteByte(0)
 		}
 		if b, e := localGit(r.Cwd, input.String(), "check-ignore", "--stdin", "-z"); e == nil {
 			for _, s := range strings.Split(b, "\x00") {
 				ignoredPaths[s] = true
 			}
 		}
-	}
-	for _, v := range candidates {
-		s := str(v["path"])
-		if ignoredPaths[s] {
-			continue
-		}
-		if v["kind"] == "directory" {
-			dirs = append(dirs, s)
-		}
-		entries = append(entries, v)
-		if len(entries) == r.Limit {
-			break
+		for _, v := range batch {
+			if ignoredPaths[v.name] {
+				continue
+			}
+			if v.kind == "directory" {
+				dirs = append(dirs, v.name)
+			}
+			entries = append(entries, result{"kind": v.kind, "path": v.name})
+			if len(entries) == r.Limit {
+				break batches
+			}
 		}
 	}
 	out["entries"], out["directories"] = entries, dirs
