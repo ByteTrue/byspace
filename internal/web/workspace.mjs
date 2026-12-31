@@ -200,6 +200,42 @@ for (const scenario of ["git", "plain", "worktree"]) {
       await tab("files");
       await ui("file-explorer-tree-scroll").getByText("audit.ts", { exact: true }).first().click();
       await expect(editor).toContainText("const after");
+      // Retain the upstream header menu and Escape assertions without seeding a daemon.
+      const menu = ui("workspace-header-menu");
+      await click("workspace-header-menu-trigger");
+      const copyPath = menu.getByRole("menuitem", { name: "Copy workspace path" });
+      await expect(copyPath).toBeVisible();
+      await expect(menu.getByRole("menuitem", { name: "Commit" })).toHaveCount(0);
+      await page.keyboard.press("Escape");
+      await expect(menu).toBeHidden();
+      // Both clipboard paths stay inside this disposable page. Never read the OS clipboard.
+      await page.evaluate(() => {
+        Object.defineProperty(navigator, "clipboard", {
+          configurable: true,
+          value: {
+            writeText: async () => {
+              throw new Error("denied");
+            },
+          },
+        });
+        const original = document.execCommand.bind(document);
+        document.execCommand = (command, ...args) =>
+          command.toLowerCase() === "copy" ? false : original(command, ...args);
+      });
+      await click("workspace-header-menu-trigger");
+      await copyPath.click();
+      await page.getByText("Copy failed", { exact: true }).first().waitFor();
+      await page.evaluate(() => {
+        navigator.clipboard.writeText = async (value) => {
+          window.fixtureCopy = value;
+        };
+      });
+      await click("workspace-header-menu-trigger");
+      await copyPath.click();
+      await expect
+        .poll(() => page.evaluate(() => window.fixtureCopy))
+        .toBe(root.split(path.sep).join("/"));
+      console.log("PASS workspace menu Escape, refused clipboard and exact synthetic copy");
       console.log("PASS non-Git project, Files browse/edit, disk and refresh");
       continue;
     }
@@ -242,6 +278,45 @@ for (const scenario of ["git", "plain", "worktree"]) {
       .first()
       .click();
     await page.getByText("Synthetic import reply", { exact: false }).first().waitFor();
+    // Same interaction as add-changed-file-to-chat.spec.ts using an imported local transcript.
+    // Nothing is sent to the provider.
+    const composer = ui("message-input-root");
+    await expect(composer).toBeVisible({ timeout: 15000 });
+    if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
+    await tab("files");
+    const sourceRow = ui("file-explorer-tree-scroll")
+      .getByText("second.txt", { exact: true })
+      .first();
+    await expect(sourceRow).toBeVisible();
+    const row = await sourceRow.boundingBox();
+    const target = await composer.boundingBox();
+    assert.ok(row && target);
+    const x = row.x + row.width / 2,
+      y = row.y + row.height / 2;
+    for (const cancel of [true, false]) {
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      try {
+        await page.mouse.move(x - 12, y);
+        await expect(ui("workspace-file-drag-preview")).toContainText("second.txt");
+        if (cancel) await page.keyboard.press("Escape");
+        else
+          await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, {
+            steps: 12,
+          });
+      } finally {
+        await page.mouse.up();
+      }
+      await expect(page.getByTestId("workspace-file-drag-preview")).toHaveCount(0);
+      await expect(page.getByTestId("composer-workspace-file-attachment-pill")).toHaveCount(
+        cancel ? 0 : 1,
+      );
+    }
+    await expect(ui("composer-workspace-file-attachment-pill")).toContainText("second.txt");
+    await expect(page.getByTestId("workspace-tab-file_second.txt")).toHaveCount(0);
+    console.log(
+      "PASS explorer drag, Escape cancellation and composer attachment without opening a tab",
+    );
     const imported = cli("agent", "ls").entries;
     assert.equal(imported.length, 1);
     assert.equal(imported[0].agent.workspaceId, entries[0].id);
@@ -251,6 +326,14 @@ for (const scenario of ["git", "plain", "worktree"]) {
     await ui("settings-sidebar").waitFor();
     if (!(await ui("settings-host-section-tools").isVisible()))
       await click("settings-host-" + readFileSync(path.join(home, "server-id"), "utf8").trim());
+    await click("settings-host-section-providers");
+    await expect(ui("provider-row-codex")).toContainText("Not installed");
+    await click("provider-row-codex");
+    await expect(ui("provider-status")).toContainText("Not installed");
+    await click("settings-host-section-usage");
+    await page.getByText("No usage data", { exact: true }).first().waitFor();
+    assert.deepEqual(cli("usage", "ls"), []);
+    console.log("PASS missing Codex CLI and empty usage agree with local CLI");
     await click("settings-host-section-tools");
     const prompt = "host-page-append-system-prompt-";
     await click(prompt + "edit");

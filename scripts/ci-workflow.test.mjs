@@ -290,7 +290,7 @@ test("focused contracts stay inside existing required checks", () => {
   const server = jobs.get("server-tests-ubuntu")?.join("\n") ?? "";
   const desktop = jobs.get("desktop-tests-ubuntu")?.join("\n") ?? "";
 
-  assert.match(changes, /scripts\/daemon-launch-contract\.test\.mjs/);
+  assert.match(changes, /scripts\/byspace-entry\.test\.mjs/);
   assert.doesNotMatch(changes, /Install dependencies|npm run build/);
 
   assert.match(server, /test:hub-cli-contract/);
@@ -306,11 +306,18 @@ test("focused contracts stay inside existing required checks", () => {
   assert.ok(!jobs.has("playwright-desktop"));
 });
 
+test("typecheck builds the active Expo dependencies and packs the Go client SDK", () => {
+  const job = jobBlocks(readFileSync(ciWorkflowPath, "utf8")).get("typecheck").join("\n");
+  assert.match(job, /npm run build:app-deps/);
+  assert.match(job, /npm pack --dry-run --ignore-scripts --workspace=@byspace\/client/);
+  assert.doesNotMatch(job, /build:server|@getpaseo\/(server|desktop|cli)\b|trace-daemon/);
+});
+
 test("ordinary CI keeps app tests without prebuilding Android modules", () => {
   const source = readFileSync(ciWorkflowPath, "utf8");
   const app = jobBlocks(source).get("app-tests").join("\n");
   assert.match(app, /npm run build:app-deps/);
-  assert.match(app, /npm run test --workspace=@getpaseo\/app/);
+  assert.match(app, /npm run test --workspace=@byspace\/app/);
   assert.doesNotMatch(source, /test:android|expo prebuild|gradlew|actions\/setup-java/);
 });
 
@@ -650,7 +657,7 @@ test("quality preserves commands and routes each domain independently after fail
       "npm exec --no -- lockfile-lint --path package-lock.json --type npm --allowed-hosts npm --allowed-urls https://github.com/getpaseo/zod-aot/releases/download/v0.21.9-paseo.1/zod-aot-0.21.9-paseo.1.tgz --validate-https --validate-integrity",
       "npm run lint",
       "node --test scripts/oxlint/paseo-plugin.test.mjs",
-      "node --test scripts/published-package-deps.test.mjs",
+      "node --test scripts/byspace-entry.test.mjs",
     ],
     relay: ["npm run build:relay", "npm run test --workspace=@getpaseo/relay"],
     sdk: [
@@ -658,11 +665,11 @@ test("quality preserves commands and routes each domain independently after fail
       "npm run build:plugin",
       "npm run test --workspace=@getpaseo/plugin",
       "npm run test --workspace=@getpaseo/protocol",
-      "npm run test --workspace=@getpaseo/client",
+      "npm run test --workspace=@byspace/client",
       "npm run test --workspace=@getpaseo/highlight",
       "npm run build:workflows",
       "npm run test --workspace=@getpaseo/workflows",
-      "npm run typecheck:examples --workspace=@getpaseo/client",
+      "npm run typecheck:examples --workspace=@byspace/client",
     ],
     nix_hash: ["./scripts/update-nix.sh --check"],
   };
