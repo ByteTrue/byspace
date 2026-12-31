@@ -15,7 +15,7 @@ import (
 	"github.com/tetratelabs/wazero/api"
 
 	"github.com/ByteTrue/byspace/internal/local"
-	ghostty "github.com/ByteTrue/byspace/packages/server/src/terminal/ghostty-vt/wasm"
+	ghostty "github.com/ByteTrue/byspace/third_party/ghostty-vt"
 )
 
 // One WASM instance per PTY worker. No WASI, system imports, filesystem or
