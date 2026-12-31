@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"net"
 	"os"
 	"reflect"
 	"slices"
@@ -13,6 +14,10 @@ import (
 
 	"github.com/gorilla/websocket"
 )
+
+func (p *peer) localConnection() bool {
+	return p.private || p.ws != nil && p.ws.link == nil && p.ws.Conn != nil && net.ParseIP(sourceIP(p.ws.RemoteAddr().String())).IsLoopback()
+}
 
 // Shared with the desktop host packaged in this binary.
 const Version = "0.23.2"
@@ -105,7 +110,7 @@ func (a *access) serverInfo(p *peer) result {
 			"terminal-grapheme-widths": true, "terminal-input-mode-replay": true,
 			"terminalCollection": true, "terminal-restore-modes": true, "terminal-size-ownership": true, "workspaceTerminals": true, "terminalCreateWithId": true, "terminalsSurviveRestart": true,
 			"fsEntryOps": current.can("workspace.write"), "fsEntryDuplicate": current.can("workspace.write"),
-			"usageSources":      true,
+			"usageSources": true, "usageSetting": p.localConnection() && p.account == "owner" && current.can("daemon.manage") && current.can("daemon.read"),
 			"creationLifecycle": true, "agentRequestReceipts": true, "workspaceRequestReceipts": true,
 			"providersSnapshot": true, "providersSnapshotCwd": true, "importSessionSearch": true, "importSessionWorkspaceTarget": true, "providerInstallation": true,
 			"checkoutRemoteOps": true, "checkoutRefresh": true, "checkoutDiscardChanges": true, "forgeCheckDetails": true, "forgeProviders": true, "diffSubscription": true, "checkoutDiffAll": true,
@@ -487,6 +492,10 @@ func (a *access) dispatch(p *peer, r AccessRequest) {
 		patch := r.Type == "set_daemon_config_request"
 		if patch {
 			response = "set_daemon_config_response"
+			if _, changesUsage := r.Config["usage"]; changesUsage && (!p.localConnection() || p.account != "owner" || !caller.can("daemon.read")) {
+				err = denied
+				break
+			}
 			if r.Config["features"] != nil && p.account != "owner" {
 				err = denied
 				break

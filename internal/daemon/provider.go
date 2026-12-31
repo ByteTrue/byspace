@@ -1,14 +1,40 @@
 package daemon
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 )
 
 const codexInstallURL = "https://developers.openai.com/codex/cli"
+
+// Built-in order and documentation from packages/protocol/src/provider-manifest.ts.
+func orderProviderDisplay(entries []result) {
+	manifest := []struct{ id, slug string }{
+		{"claude", "claude-code"}, {"codex", "codex"}, {"copilot", "github-copilot"},
+		{"opencode", "opencode"}, {"pi", "pi"}, {"omp", "omp"},
+	}
+	ranks := map[string]int{}
+	for i, item := range manifest {
+		ranks[item.id] = i + 1
+	}
+	rank := func(row result) int {
+		if n := ranks[str(row["provider"])]; n != 0 {
+			return n
+		}
+		return len(manifest) + 1
+	}
+	slices.SortStableFunc(entries, func(x, y result) int { return cmp.Compare(rank(x), rank(y)) })
+	for _, entry := range entries {
+		if n := ranks[str(entry["provider"])]; n != 0 {
+			entry["docsUrl"] = "https://paseo.sh/docs/supported-providers/" + manifest[n-1].slug
+		}
+	}
+}
 
 func codexEntry() (result, error) {
 	_, err := exec.LookPath("codex")
@@ -52,7 +78,8 @@ func (a *access) providerFrame(p *peer, raw []byte) bool {
 		} else if models != nil {
 			entry["models"] = models
 		}
-		entries := a.instanceEntries(entry, models, r.Cwd)
+		display := r.Type == "get_providers_snapshot_request" || r.Type == "refresh_providers_snapshot_request"
+		entries := a.orderedProviderEntries(entry, models, r.Cwd, display)
 		selected := entry
 		if r.Provider != "" {
 			selected = nil
@@ -103,7 +130,13 @@ func (a *access) providerFrame(p *peer, raw []byte) bool {
 				if selected["status"] == "unavailable" {
 					installed = "not_installed"
 				}
-				out["installation"] = result{"inspection": result{"status": installed}, "installUrl": url, "updateUrl": url, "canUpdate": installed == "installed" && a.canUpdateTool(p, r.Provider)}
+				inspection := result{"status": installed}
+				if installed == "installed" && p.localConnection() && p.account == "owner" {
+					if version := a.providerVersion(r.Provider); version != "" {
+						inspection["version"] = version
+					}
+				}
+				out["installation"] = result{"inspection": inspection, "installUrl": url, "updateUrl": url, "canUpdate": installed == "installed" && a.canUpdateTool(p, r.Provider)}
 			}
 		case "provider.installation.update.subscribe.request":
 			out["update"], out["error"] = a.sessions.updates[r.Provider], nil
@@ -225,4 +258,19 @@ func (a *access) codexModels() ([]result, error) {
 		params["cursor"] = out["nextCursor"]
 	}
 	return nil, errors.New("Codex model list exceeds page limit")
+}
+
+func (a *access) providerVersion(id string) string {
+	if id != "pi" && id != "antigravity" {
+		return ""
+	}
+	tool, cfg, ok := a.resolveTool(id)
+	if !ok || tool.id != id || cfg["command"] != nil || len(object(cfg["env"])) != 0 {
+		return ""
+	}
+	path, err := a.toolPath(id, tool, cfg)
+	if err != nil {
+		return ""
+	}
+	return installedFileVersion(id, path)
 }

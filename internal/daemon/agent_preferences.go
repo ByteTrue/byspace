@@ -43,6 +43,15 @@ func (a *access) agentPreferences(patch result) (result, error) {
 	for k, v := range patch {
 		path := "daemon." + k
 		switch k {
+		case "usage":
+			// Only toggle checks for existing sources. Source grants are not preferences.
+			usage := object(v)
+			enabled, ok := usage["enabled"].(bool)
+			if !ok || len(usage) != 1 {
+				return nil, invalid
+			}
+			fields["daemon.usage.enabled"] = enabled
+			continue
 		case "features":
 			if err := a.speechFields(fields, object(v)); err != nil {
 				return nil, err
@@ -124,6 +133,9 @@ func (a *access) agentPreferences(patch result) (result, error) {
 	}
 	if err := a.savePreferences(fields); err != nil {
 		return nil, err
+	}
+	if _, changed := fields["daemon.usage.enabled"]; changed {
+		a.configureUsage(a.relay.live)
 	}
 	return result{"config": a.clientSettings}, nil
 }

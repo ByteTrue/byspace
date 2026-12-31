@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"net"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -133,7 +132,7 @@ func (a *access) providerHistory(p *peer, r agentRead, raw []byte) {
 	}
 	// Limit offline listings to the local owner on the desktop or direct loopback.
 	// Imports always require the original exact workspace and launch checks.
-	localPeer := p.private || p.ws != nil && p.ws.link == nil && p.ws.Conn != nil && net.ParseIP(sourceIP(p.ws.RemoteAddr().String())).IsLoopback()
+	localPeer := p.localConnection()
 	localList := !importing && localPeer && p.account == a.data.Accounts[0].ID && a.caller(p).can("workspace.write") && !req.NewWorkspace && thread == ""
 	all := localList && req.Cwd == "" && req.WorkspaceID == "" && len(req.Providers) == 1
 	staticPi := localList && provider == "pi" && custom && tool.id == "pi"

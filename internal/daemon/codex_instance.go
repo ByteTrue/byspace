@@ -51,6 +51,12 @@ func (a *access) codexDir(id string) (string, error) {
 	return dir, local.Prepare(dir)
 }
 func (a *access) instanceEntries(base result, models []result, cwd string) []result {
+	return a.orderedProviderEntries(base, models, cwd, false)
+}
+
+// Keep display metadata independent of tool selection and dispatch. Apply saved
+// ordering and group derived instances after the manifest's default order.
+func (a *access) orderedProviderEntries(base result, models []result, cwd string, display bool) []result {
 	entries := []result{}
 	parent := object(a.sessions.instances["codex"])
 	for _, id := range append([]string{"codex"}, slices.Sorted(maps.Keys(a.sessions.instances))...) {
@@ -79,6 +85,13 @@ func (a *access) instanceEntries(base result, models []result, cwd string) []res
 		entries = append(entries, item)
 	}
 	entries = append(entries, a.toolEntries(cwd)...)
+	return a.arrangeProviders(entries, display)
+}
+
+func (a *access) arrangeProviders(entries []result, display bool) []result {
+	if display {
+		orderProviderDisplay(entries)
+	}
 	order := func(row result) (float64, bool) {
 		v, ok := object(a.sessions.instances[str(row["provider"])])["order"].(float64)
 		return v, ok

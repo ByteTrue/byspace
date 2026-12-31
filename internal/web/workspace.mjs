@@ -31,7 +31,9 @@ const groups = [
 const projectRemoval = process.argv.includes("--project-removal");
 const paginationOnly = process.argv.includes("--archive-pages");
 const preferencesOnly = process.argv.includes("--preferences");
-const usageOnly = process.argv.slice(2).includes("--catalog-usage");
+const providerPreferences = process.argv.includes("--provider-preferences");
+const noQuota = providerPreferences && process.argv.includes("--no-quota");
+const usageOnly = providerPreferences || process.argv.slice(2).includes("--catalog-usage");
 const shard = process.env.PLAYWRIGHT_SHARD;
 if (shard !== undefined && !/^[1-8]\/8$/.test(shard))
   throw new Error("Expected PLAYWRIGHT_SHARD 1/8 through 8/8");
@@ -81,12 +83,12 @@ for (const scenario of preferencesOnly ? ["git"] : usageOnly ? ["usage"] : scena
     mkdirSync(bin);
     // Resolve model and usage reads only against checkout-built fixtures.
     const tools =
-      scenario === "usage"
+      scenario === "usage" && !noQuota
         ? [
             ["codex", "usage"],
             ["opencode", "acp"],
           ]
-        : projectRemoval || process.argv.includes("--empty-import") || process.argv.includes("--static-pi")
+        : noQuota || projectRemoval || process.argv.includes("--empty-import") || process.argv.includes("--static-pi")
           ? []
           : [["pi", "acp"]];
     for (const [name, fixture] of tools) {
@@ -138,7 +140,19 @@ for (const scenario of preferencesOnly ? ["git"] : usageOnly ? ["usage"] : scena
       "--no-mcp",
     );
     cli("daemon", "config", "set", "features.webUi.enabled", "true");
-    if (scenario === "usage")
+    if (providerPreferences && !noQuota) {
+      writeFileSync(path.join(home, "fixture-usage-count"), "");
+      if (win) {
+        // Inert fixture, not a runnable provider. Only Windows install metadata is inspected.
+        writeFileSync(path.join(bin, "pi.cmd"), "");
+        const pkg = path.join(bin, "node_modules", "@earendil-works", "pi-coding-agent");
+        mkdirSync(pkg, { recursive: true });
+        writeFileSync(path.join(pkg, "package.json"), JSON.stringify({
+          name: "@earendil-works/pi-coding-agent", version: "1.23.45-fixture",
+        }));
+      }
+    }
+    if (scenario === "usage" && !noQuota)
       cli(
         "daemon",
         "config",
@@ -204,6 +218,11 @@ for (const scenario of preferencesOnly ? ["git"] : usageOnly ? ["usage"] : scena
     );
     await click("direct-host-submit");
     await page.getByRole("button", { name: "Skip setup", exact: true }).click();
+    if (providerPreferences) {
+      const { checkPreferences } = await import("./provider-preferences.mjs");
+      await checkPreferences({ page, origin, home, ui, click, cli, noQuota, win });
+      continue;
+    }
     if (scenario === "usage") {
       // Only the fixture CLIs in this temporary PATH are visible to the host.
       const reports = cli("usage", "ls");
