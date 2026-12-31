@@ -30,6 +30,14 @@ export function releasePreviewObjectUrl(url: string) {
   URL.revokeObjectURL(url);
 }
 
+// The last four characters can encode one, two or three bytes. As with
+// atob, accept omitted padding only when the final group is decodable.
+export function fitsOriginalBudget(length: number, padding: number): boolean {
+  if (!Number.isSafeInteger(length) || length <= 0 || ![0, 1, 2].includes(padding)) return false;
+  if (padding ? length % 4 !== 0 : length % 4 === 1) return false;
+  return Math.floor(((length - padding) * 3) / 4) <= maxOriginalBytes;
+}
+
 function decode(base64: string) {
   const binary = atob(base64);
   const bytes = new Uint8Array(binary.length);
@@ -52,12 +60,19 @@ export function originalPreview(source: string) {
   if (!match) return null;
   const type = match[1]!.toLowerCase();
   const start = match[0].length;
-  if (source.length - start > 4 * Math.floor(maxOriginalBytes / 3) || source.includes("#"))
+  // Bound the scan before stripping the ASCII whitespace ignored by atob.
+  if (source.length - start > 4 * Math.ceil(maxOriginalBytes / 3)) return null;
+  const payload = source.slice(start).replace(/[\t\n\f\r ]+/g, "");
+  const padding = payload.endsWith("==") ? 2 : payload.endsWith("=") ? 1 : 0;
+  if (
+    !fitsOriginalBudget(payload.length, padding) ||
+    /[^A-Za-z0-9+/]/.test(payload.slice(0, payload.length - padding))
+  )
     return null;
   try {
-    const ext = extension(type, decode(source.slice(start, start + 16)));
+    const ext = extension(type, decode(payload.slice(0, 16)));
     if (!ext) return null;
-    return { name: "image." + ext, blob: () => new Blob([decode(source.slice(start))], { type }) };
+    return { name: "image." + ext, blob: () => new Blob([decode(payload)], { type }) };
   } catch {
     return null;
   }
