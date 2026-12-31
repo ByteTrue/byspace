@@ -4,7 +4,7 @@ import path from "node:path";
 import { expect } from "@playwright/test";
 
 // Only seed archived rows in the disposable workspace fixture. Never start a provider.
-export async function checkArchive({ page, home, workspaceId, serverId, screenshots }) {
+export async function checkArchive({ page, home, workspaceId, serverId, hostState, screenshots }) {
   const db = new DatabaseSync(path.join(home, "byspace.db"));
   const older = randomUUID();
   try {
@@ -114,6 +114,7 @@ export async function checkArchive({ page, home, workspaceId, serverId, screensh
   await panel.getByTestId("command-center-unarchive-" + serverId + ":" + workspaceId).click();
   await page.keyboard.press("Escape");
   await page.getByTestId("sidebar-workspace-row-" + serverId + ":" + workspaceId).waitFor();
+  await expect.poll(hostState).toBe("active");
   await capture("restore");
   await page.reload();
   await page.getByTestId("sidebar-workspace-row-" + serverId + ":" + workspaceId).click();

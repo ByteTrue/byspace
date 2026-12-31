@@ -436,7 +436,23 @@ for (const scenario of usageOnly ? ["usage"] : scenarios) {
         console.log("PASS workspace menu Escape, refused clipboard and exact synthetic copy");
       }
       if (covers("workspace")) {
-        const row = ui(/^sidebar-workspace-row-/);
+        const serverId = readFileSync(path.join(home, "server-id"), "utf8").trim();
+        const workspaceId = entries[0].id;
+        const key = serverId + ":" + workspaceId;
+        const row = page.getByTestId("sidebar-workspace-row-" + key);
+        // The sidebar hides and restores rows optimistically. Verify the committed
+        // transitions on the same Go host before reloading or seeding archived rows.
+        const hostState = () => {
+          const entry = cli("workspace", "ls").entries.find((w) => w.id === workspaceId);
+          return !entry ? "absent" : entry.archivingAt ? "archiving" : "active";
+        };
+        const archiveRow = async () => {
+          page.once("dialog", (d) => void d.accept());
+          await row.hover();
+          await click("sidebar-workspace-archive-button-" + key);
+          await expect(row).toBeHidden();
+          await expect.poll(hostState).toBe("absent");
+        };
         const renameWorkspace = async () => {
           await row.hover();
           await click(/^sidebar-workspace-kebab-/);
@@ -478,28 +494,24 @@ for (const scenario of usageOnly ? ["usage"] : scenarios) {
         await expect(urgent).toHaveAttribute("aria-checked", "false");
         await page.keyboard.press("Escape");
         console.log("PASS create, reload and remove workspace label");
-        page.once("dialog", (d) => void d.accept());
-        await row.hover();
-        await click(/^sidebar-workspace-archive-button-/);
-        await expect(row).toBeHidden();
+        await archiveRow();
         await page.getByRole("button", { name: /^Undo/ }).click();
         await expect(row).toBeVisible();
+        await expect.poll(hostState).toBe("active");
         await page.reload();
         await expect(row).toBeVisible({ timeout: 15000 });
         assert.equal(cli("workspace", "ls").entries[0].id, entries[0].id);
         assert.match(readFileSync(source, "utf8"), /const after/);
         await expect(row).toContainText("Draft workspace");
         console.log("PASS archive, Undo and reload preserve workspace identity and files");
-        page.once("dialog", (d) => void d.accept());
-        await row.hover();
-        await click(/^sidebar-workspace-archive-button-/);
-        await expect(row).toBeHidden();
+        await archiveRow();
         const { checkArchive } = await import("./archive.mjs");
         await checkArchive({
           page,
           home,
-          workspaceId: entries[0].id,
-          serverId: readFileSync(path.join(home, "server-id"), "utf8").trim(),
+          workspaceId,
+          serverId,
+          hostState,
           screenshots: process.env.BYSPACE_TEST_SHOTS,
         });
         await page.reload();
