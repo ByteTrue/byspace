@@ -152,4 +152,25 @@ if (process.env.BYSPACE_SERVE_SIM_PREVIEW === "1") {
   };
 }
 
+// An opt-in offline export records the inputs to the production serializer.
+// Keep the inventory outside the assets embedded in the executable.
+if (/^portable-[a-zA-Z0-9]{6}$/.test(process.env.BYSPACE_NOTICE_GRAPH ?? "")) {
+  const fs = require("node:fs");
+  const serialize = config.serializer.customSerializer;
+  const target = process.env.BYSPACE_WEB_PLATFORM === "electron" ? "desktop" : "web";
+  const inventory = path.resolve(
+    projectRoot,
+    "../../build",
+    process.env.BYSPACE_NOTICE_GRAPH,
+    target + "-modules.json",
+  );
+  config.serializer.customSerializer = function (entry, pre, graph, ...rest) {
+    const modules = [...pre, ...graph.dependencies.values()]
+      .map((mod) => path.relative(projectRoot, mod.path).replaceAll("\\", "/"))
+      .sort();
+    fs.writeFileSync(inventory, JSON.stringify(modules), { flag: "wx" });
+    return serialize.call(this, entry, pre, graph, ...rest);
+  };
+}
+
 module.exports = config;

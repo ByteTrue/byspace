@@ -178,7 +178,9 @@ test.describe("desktop header controls", () => {
     await page.goto("/privacy");
     await waitForHydration(page);
 
-    const headerNav = page.getByRole("navigation", { name: "Primary navigation" });
+    const headerNav = page.getByRole("navigation", {
+      name: "Primary navigation",
+    });
     await expect(headerNav).toBeVisible();
     await expect(headerNav).toBeInViewport({ ratio: 1 });
   });
@@ -197,8 +199,10 @@ for (const viewport of [
       await waitForHydration(page);
 
       const header = page.locator("header").first();
-      const brand = header.getByRole("link", { name: "Paseo" });
-      const nav = header.getByRole("navigation", { name: "Primary navigation" });
+      const brand = header.getByRole("link", { name: "BySpace" });
+      const nav = header.getByRole("navigation", {
+        name: "Primary navigation",
+      });
       const github = header.getByRole("link", { name: /GitHub/ });
       const [headerBox, brandBox, navBox, githubBox] = await Promise.all([
         header.boundingBox(),
@@ -264,7 +268,7 @@ test.describe("mobile navigation and docs drawers", () => {
     });
 
     await test.step("puts every row on one left rail at one height", async () => {
-      const logoLeft = await dialog.getByRole("link", { name: "Paseo" }).evaluate(leftEdge);
+      const logoLeft = await dialog.getByRole("link", { name: "BySpace" }).evaluate(leftEdge);
       const rows = await dialog
         .locator("nav a, section a, section button")
         .evaluateAll(measureDrawerRows);

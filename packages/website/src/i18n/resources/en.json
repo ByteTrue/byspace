@@ -32,7 +32,7 @@
     "blog": "Blog",
     "docs": "Docs",
     "changelog": "Changelog",
-    "download": "Download",
+    "download": "Build guide",
     "sponsor": "Sponsor",
     "hub": "Hub",
     "githubStars": "GitHub, {{stars}} stars",
@@ -58,7 +58,7 @@
     "allProviders": "All providers",
     "alternatives": "Alternatives",
     "community": "Community",
-    "download": "Download",
+    "download": "Build guide",
     "desktop": "Desktop",
     "webApp": "Web App"
   },

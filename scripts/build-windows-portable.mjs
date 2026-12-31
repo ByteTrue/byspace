@@ -1,5 +1,6 @@
 // Run from the repository root after exporting both clients.
 
+import { collectNotices, stagePortable } from "./windows-notices.mjs";
 import { execFileSync } from "node:child_process";
 import {
   constants,
@@ -28,15 +29,14 @@ const match = /^(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]+)?$/.exec(version);
 if (
   !match ||
   match.slice(1).some((part) => Number(part) > 65535) ||
-  !readFileSync("internal/daemon/session.go", "utf8").includes(
-    `const Version = "${version}"`,
-  )
+  !readFileSync("internal/daemon/session.go", "utf8").includes(`const Version = "${version}"`)
 ) {
   throw new Error("Check package and daemon versions before packaging.");
 }
 const numeric = [...match.slice(1).map(Number), 0].join(",");
 mkdirSync("build", { recursive: true });
 const dir = mkdtempSync(resolve("build", "portable-"));
+const notices = collectNotices(dir);
 const rc = join(dir, "byspace.rc");
 const res = join(dir, "byspace.res");
 const obj = join(dir, "byspace.syso");
@@ -87,16 +87,8 @@ const exe = join(dir, "byspace.exe");
 // Refuse a stale object or a second packaging build.
 copyFileSync(obj, resource, constants.COPYFILE_EXCL);
 try {
-  run("go", [
-    "build",
-    "-tags",
-    "desktop,production",
-    "-trimpath",
-    "-o",
-    exe,
-    "./cmd/byspace",
-  ]);
+  run("go", ["build", "-tags", "desktop,production", "-trimpath", "-o", exe, "./cmd/byspace"]);
 } finally {
   unlinkSync(resource);
 }
-console.log(exe);
+console.log(stagePortable(dir, exe, version, notices));

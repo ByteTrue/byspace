@@ -3,7 +3,7 @@ import { DISCORD_URL } from "~/community";
 import { PAGE_CONTAINER_CLASS, PAGE_INSET_CLASS, PAGE_RAIL_CLASS } from "~/components/page-frame";
 import { SponsorsSection } from "~/components/sponsorship";
 import { getAlternativePages } from "~/data/alternative-pages";
-import { appStoreUrl, playStoreUrl, webAppUrl } from "~/downloads";
+import { sourceUrl, windowsGuide } from "~/downloads";
 import { useLocale, useLocalizePath } from "~/i18n";
 import { PLUGINS_LINKED } from "~/plugins/launch";
 
@@ -96,19 +96,12 @@ export function SiteFooter({
         <div className="space-y-2">
           <ExternalLink href={DISCORD_URL}>Discord</ExternalLink>
           <ExternalLink href="https://www.reddit.com/r/PaseoAI/">Reddit</ExternalLink>
-          <ExternalLink href="https://github.com/getpaseo/paseo">GitHub</ExternalLink>
+          <ExternalLink href={sourceUrl}>GitHub</ExternalLink>
         </div>
       </div>
       <div className="space-y-3">
         <p className={COLUMN_HEADING_CLASS}>{t("footer.download")}</p>
-        <div className="space-y-2">
-          <ExternalLink href={appStoreUrl}>App Store</ExternalLink>
-          <ExternalLink href={playStoreUrl}>Google Play</ExternalLink>
-          <ExternalLink href="https://github.com/getpaseo/paseo/releases">
-            {t("footer.desktop")}
-          </ExternalLink>
-          <ExternalLink href={webAppUrl}>{t("footer.webApp")}</ExternalLink>
-        </div>
+        <div className="space-y-2">{page("/download", windowsGuide(locale).title)}</div>
       </div>
     </div>
   );

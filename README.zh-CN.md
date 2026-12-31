@@ -30,7 +30,7 @@ Apple Silicon macOS 需安装 Xcode 命令行工具。Linux x86-64 桌面需要 
 
 开发命令共用 `.dev/byspace-home`，初始监听地址为 `127.0.0.1:6868`。Web 开发会显式开启界面并关闭 Relay。直接给主程序传入 `--help` 可查看常规用法。普通新安装使用 `~/.byspace` 和端口 6867，默认关闭 Web 与 Relay。请勿指向原版安装目录。容器用法见 [Docker 指南](public-docs/server/docker.md)。
 
-只改 Go 代码时，可用 `npm run build:wails`（桌面）或 `npm run build:go`（无桌面）复用已有前端资源。修改 Expo 后请重新完整构建。构建后可运行 `npm run test:entry` 验证入口。保留的上游 Node 服务、CLI 和 Electron 工作区供内部兼容性对照，请通过上面的 BySpace 命令启动。
+只改 Go 代码时，可用 `npm run build:wails`（桌面）或 `npm run build:go`（无桌面）复用已有前端资源。修改 Expo 后请重新完整构建。构建后可运行 `npm run test:entry` 验证入口。详见 [Windows x64 本地评估包与许可核对](public-docs/installation.zh-CN.md)。
 
 ## 归属与许可
 

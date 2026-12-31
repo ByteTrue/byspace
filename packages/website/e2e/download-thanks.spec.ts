@@ -1,48 +1,22 @@
-import { expect, test, type Page } from "./fixtures";
+import { expect, test, waitForHydration } from "./fixtures";
 
-const APPLE_SILICON_DMG = /\/getpaseo\/paseo\/releases\/download\/v[^/]+\/Paseo-[^/]+-arm64\.dmg$/;
-
-async function openDownloadPage(page: Page) {
-  // Serve a stand-in file so the test never downloads a real release.
-  await page.route(APPLE_SILICON_DMG, (route) =>
-    route.fulfill({
-      status: 200,
-      headers: {
-        "content-type": "application/octet-stream",
-        "content-disposition": "attachment; filename=Paseo.dmg",
-      },
-      body: "dmg",
-    }),
-  );
-  await page.goto("/download");
+for (const file of [
+  "https://github.com/getpaseo/paseo/releases/download/v1/Paseo.dmg",
+  "https://github.com/ByteTrue/byspace/releases/download/v1/unverified.exe",
+  "https://example.invalid/file",
+  "not a URL",
+  "",
+]) {
+  test(`legacy thanks link never starts a download for ${file}`, async ({ page }) => {
+    const requests: string[] = [];
+    await page.route("**/releases/download/**", (route) => {
+      requests.push(route.request().url());
+      return route.abort();
+    });
+    await page.goto("/download/thanks?file=" + encodeURIComponent(file));
+    await waitForHydration(page);
+    await expect(page.getByRole("main")).toContainText("No public installer");
+    await expect(page.getByRole("main").getByRole("link")).toHaveCount(2);
+    expect(requests).toEqual([]);
+  });
 }
-
-async function clickAppleSilicon(page: Page) {
-  await page.getByRole("link", { name: "Apple Silicon", exact: true }).click();
-}
-
-test("a download button opens the thanks page and requests the file", async ({ page }) => {
-  await openDownloadPage(page);
-  // The seeded release, not whatever GitHub publishes today: tests must not depend on the live API.
-  await expect(page.getByText("v0.15.0")).toBeVisible();
-
-  const fileRequest = page.waitForRequest(APPLE_SILICON_DMG);
-  await clickAppleSilicon(page);
-
-  await fileRequest;
-  await expect(page).toHaveURL(/\/download\/thanks\?file=/);
-  await expect(page.getByRole("heading", { name: "Thanks for downloading Paseo" })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Try again" })).toHaveAttribute(
-    "href",
-    APPLE_SILICON_DMG,
-  );
-});
-
-test("the thanks page starts a browser download", async ({ page }) => {
-  await openDownloadPage(page);
-
-  const download = page.waitForEvent("download");
-  await clickAppleSilicon(page);
-
-  expect((await download).url()).toMatch(APPLE_SILICON_DMG);
-});

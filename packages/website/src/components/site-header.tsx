@@ -7,11 +7,10 @@ import { DiscordIcon, GitHubIcon } from "~/components/brand-icons";
 import { ghostControlClass, MenuRowContent, menuRowClass } from "~/components/controls";
 import { SlideOverDrawer } from "~/components/drawer";
 import { LanguageSelector } from "~/components/language-selector";
-import { PaseoLockup } from "~/components/paseo-brand";
+import { sourceUrl } from "~/downloads";
 import { ThemeToggle } from "~/components/theme-toggle";
 import { splitLocalePath, useLocalizePath } from "~/i18n";
 import { PLUGINS_LINKED } from "~/plugins/launch";
-import { useStars } from "~/routes/__root";
 import "~/styles.css";
 
 const NAV_ITEMS = [
@@ -24,7 +23,7 @@ const NAV_ITEMS = [
   { path: "/sponsor", key: "nav.sponsor" as const },
 ] as const;
 
-const GITHUB_URL = "https://github.com/getpaseo/paseo";
+const GITHUB_URL = sourceUrl;
 
 function isNavPathActive(currentPath: string, itemPath: string): boolean {
   return currentPath === itemPath || currentPath.startsWith(`${itemPath}/`);
@@ -34,7 +33,6 @@ export function SiteHeader() {
   const { t } = useTranslation();
   const localize = useLocalizePath();
   const location = useLocation();
-  const { stars } = useStars();
   const hydrated = useHydrated();
   const currentPath = splitLocalePath(location.pathname).path;
 
@@ -64,10 +62,10 @@ export function SiteHeader() {
       <a
         href={localize("/")}
         onClick={closeMenu}
-        aria-label="Paseo"
+        aria-label="BySpace"
         className="inline-flex items-center rounded-md text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
-        <PaseoLockup className="h-[20px] w-auto" />
+        <span className="text-xl font-semibold">BySpace</span>
       </a>
     ),
     [closeMenu, localize],
@@ -77,10 +75,10 @@ export function SiteHeader() {
     <header className="grid grid-cols-[1fr_auto] items-center gap-6 lg:grid-cols-[1fr_auto_1fr]">
       <a
         href={localize("/")}
-        aria-label="Paseo"
+        aria-label="BySpace"
         className="inline-flex shrink-0 items-center justify-self-start rounded-md text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
-        <PaseoLockup className="h-[22px] w-auto" />
+        <span className="text-xl font-semibold">BySpace</span>
       </a>
 
       {/* Below xl the links close up, so the row still fits centered between the two sides. */}
@@ -122,12 +120,11 @@ export function SiteHeader() {
           href={GITHUB_URL}
           target="_blank"
           rel="noopener noreferrer"
-          aria-label={stars ? t("nav.githubStars", { stars }) : "GitHub"}
+          aria-label="GitHub"
           title="GitHub"
           className={ghostControlClass({ shape: "label" })}
         >
           <GitHubIcon width="16" height="16" />
-          {stars && <span className="tabular-nums">{stars}</span>}
         </a>
       </div>
 
@@ -161,7 +158,9 @@ export function SiteHeader() {
               href={localize(item.path)}
               onClick={closeMenu}
               aria-current={isNavPathActive(currentPath, item.path) ? "page" : undefined}
-              className={menuRowClass({ active: isNavPathActive(currentPath, item.path) })}
+              className={menuRowClass({
+                active: isNavPathActive(currentPath, item.path),
+              })}
             >
               {t(item.key)}
             </a>
@@ -178,10 +177,10 @@ export function SiteHeader() {
             href={GITHUB_URL}
             target="_blank"
             rel="noopener noreferrer"
-            aria-label={stars ? t("nav.githubStars", { stars }) : "GitHub"}
+            aria-label="GitHub"
             className={menuRowClass()}
           >
-            <MenuRowContent label="GitHub" value={stars} trailing="external">
+            <MenuRowContent label="GitHub" trailing="external">
               <GitHubIcon width="16" height="16" />
             </MenuRowContent>
           </a>

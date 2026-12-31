@@ -32,7 +32,7 @@
     "blog": "博客",
     "docs": "文档",
     "changelog": "更新日志",
-    "download": "下载",
+    "download": "构建指南",
     "sponsor": "赞助",
     "hub": "Hub",
     "githubStars": "GitHub，{{stars}} 颗星",
@@ -58,7 +58,7 @@
     "allProviders": "所有 Provider",
     "alternatives": "替代方案",
     "community": "社区",
-    "download": "下载",
+    "download": "构建指南",
     "desktop": "桌面版",
     "webApp": "网页版"
   },
