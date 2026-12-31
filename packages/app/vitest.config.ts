@@ -30,6 +30,16 @@ function lucideIconStub(file) {
 
 // A scoped entry for local component checks. Keep the regular browser suite
 // intact, including the fixtures needed by the transport tests.
+const componentTests = [
+  "src/file-explorer/filter/index.browser.test.tsx",
+  "src/components/sidebar/sidebar-workspace-row-content.browser.test.tsx",
+  "src/components/sidebar/empty-states.browser.test.tsx",
+  "src/components/sidebar/sidebar-section-header.browser.test.tsx",
+  "src/file-panels/source/find/index.web.browser.test.tsx",
+  "src/screens/workspace/explorer-sidebar/frame.browser.test.tsx",
+  "src/screens/workspace/tabs/tab-strip.browser.test.tsx",
+  "src/screens/workspace/workspace-tabs-scroll.browser.test.tsx",
+];
 const localComponents = process.env.BYSPACE_LOCAL_COMPONENTS === "1";
 
 export default defineConfig({
@@ -217,12 +227,7 @@ export default defineConfig({
         test: {
           name: "browser",
           fileParallelism: false,
-          include: localComponents
-            ? [
-                "src/file-explorer/filter/index.browser.test.tsx",
-                "src/components/sidebar/sidebar-workspace-row-content.browser.test.tsx",
-              ]
-            : ["src/**/*.browser.{test,spec}.{ts,tsx}"],
+          include: localComponents ? componentTests : ["src/**/*.browser.{test,spec}.{ts,tsx}"],
           setupFiles: localComponents ? [] : [path.resolve(__dirname, "vitest.browser.setup.ts")],
           browser: {
             enabled: true,
@@ -281,6 +286,7 @@ export default defineConfig({
   // so it scans the native files and dies on imports react-native-web has no answer for.
   // Unbundled, the same imports go through the resolver below and land on the web files.
   optimizeDeps: {
+    ...(localComponents ? { entries: componentTests } : {}),
     // Expo's public navigation barrel also loads screens. Match Metro's web-first resolution
     // while optimizing its CJS dependencies, including DebugContainer.web.js.
     esbuildOptions: {

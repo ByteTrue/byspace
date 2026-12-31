@@ -13,7 +13,8 @@ import {
   type PointerCapabilitiesSource,
 } from "@/hooks/pointer-capabilities";
 import { i18n } from "@/i18n/i18next";
-import { ensurePanelsRegistered } from "@/panels/register-panels";
+import { newTabPanelRegistration } from "@/panels/new-tab-panel";
+import { registerPanel } from "@/panels/panel-registry";
 import { TabStrip, type TabStripProps } from "@/screens/workspace/tabs/tab-strip";
 import {
   createTestTabPresentationResolver,
@@ -26,7 +27,9 @@ import { workspaceRef } from "@/workspace/ref";
 import type { WorkspaceTab } from "@/workspace-tabs/model";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
-ensurePanelsRegistered();
+
+// Only the drag preview needs panel registration. All fixture tabs are blank.
+registerPanel(newTabPanelRegistration);
 
 // The strip reads no data; the shortcut hints on its buttons need the app keybindings.
 const queryClient = new QueryClient();
@@ -159,25 +162,37 @@ describe("TabStrip", () => {
     await expect.element(chip("b")).toHaveAttribute("aria-selected", "false");
     await expect.element(chip("c")).toHaveAttribute("aria-selected", "true");
 
-    await chip("b").click();
+    await act(async () => {
+      await chip("b").click();
+    });
     expect(onSelect.mock.calls).toEqual([["b"]]);
 
-    await userEvent.hover(chip("a"));
-    await closeButton("a").click();
+    await act(async () => {
+      await userEvent.hover(chip("a"));
+    });
+    await act(async () => {
+      await closeButton("a").click();
+    });
     expect(onClose.mock.calls).toEqual([["a"]]);
     expect(onSelect.mock.calls).toEqual([["b"]]);
   });
 
   it("shows the close control of the hovered tab, including while the pointer is on it", async () => {
     await renderStrip(["a", "b", "c"]);
-    await userEvent.hover(chip("a"));
+    await act(async () => {
+      await userEvent.hover(chip("a"));
+    });
     await expect.poll(() => isCloseShown("a")).toBe(true);
     expect(isCloseShown("b")).toBe(false);
 
-    await userEvent.hover(closeButton("a"));
+    await act(async () => {
+      await userEvent.hover(closeButton("a"));
+    });
     await expect.poll(() => isCloseShown("a")).toBe(true);
 
-    await userEvent.hover(chip("b"));
+    await act(async () => {
+      await userEvent.hover(chip("b"));
+    });
     await expect.poll(() => isCloseShown("b")).toBe(true);
     expect(isCloseShown("a")).toBe(false);
   });
@@ -324,7 +339,9 @@ describe("TabStrip", () => {
 
     // Focusing an unselected tab chip and pressing Enter activates it without lifting.
     act(() => (chip("b").element() as HTMLElement).focus());
-    await userEvent.keyboard("[Enter]");
+    await act(async () => {
+      await userEvent.keyboard("[Enter]");
+    });
     expect(onSelect).toHaveBeenCalledWith("b");
     expect(
       document.querySelector('[data-testid="workspace-tabs-scroll-insertion-indicator"]'),
@@ -333,8 +350,12 @@ describe("TabStrip", () => {
     // Focusing the tab Close button and pressing Enter or Space closes without lifting.
     const closeA = page.getByTestId("workspace-new-tab-close-a").element() as HTMLElement;
     act(() => closeA.focus());
-    await userEvent.keyboard("[Enter]");
-    await userEvent.keyboard("[Space]");
+    await act(async () => {
+      await userEvent.keyboard("[Enter]");
+    });
+    await act(async () => {
+      await userEvent.keyboard("[Space]");
+    });
     expect(onClose).toHaveBeenCalledTimes(2);
     expect(onClose).toHaveBeenCalledWith("a");
     expect(
@@ -344,8 +365,12 @@ describe("TabStrip", () => {
 
     // Space on the tab chip lifts it; ArrowRight previews; Escape cancels without reordering.
     act(() => (chip("a").element() as HTMLElement).focus());
-    await userEvent.keyboard("[Space]");
-    await userEvent.keyboard("[ArrowRight]");
+    await act(async () => {
+      await userEvent.keyboard("[Space]");
+    });
+    await act(async () => {
+      await userEvent.keyboard("[ArrowRight]");
+    });
     await expect
       .poll(
         () =>
@@ -353,16 +378,24 @@ describe("TabStrip", () => {
           null,
       )
       .toBe(true);
-    await userEvent.keyboard("[Escape]");
+    await act(async () => {
+      await userEvent.keyboard("[Escape]");
+    });
     expect(
       document.querySelector('[data-testid="workspace-tabs-scroll-insertion-indicator"]'),
     ).toBeNull();
     expect(reorders).toEqual([]);
 
     // Space -> ArrowRight -> Enter commits the reorder.
-    await userEvent.keyboard("[Space]");
-    await userEvent.keyboard("[ArrowRight]");
-    await userEvent.keyboard("[Enter]");
+    await act(async () => {
+      await userEvent.keyboard("[Space]");
+    });
+    await act(async () => {
+      await userEvent.keyboard("[ArrowRight]");
+    });
+    await act(async () => {
+      await userEvent.keyboard("[Enter]");
+    });
     expect(reorders).toEqual([{ paneId: "pane", tabIds: ["b", "a", "c"] }]);
   });
 
@@ -460,7 +493,9 @@ describe("TabStrip", () => {
     expect(getComputedStyle(chip("zsh").element()).paddingRight).toBe("8px");
     expect(getComputedStyle(chip("diff").element()).paddingRight).toBe("8px");
 
-    await userEvent.hover(chip("zsh"));
+    await act(async () => {
+      await userEvent.hover(chip("zsh"));
+    });
     await expect.poll(() => isCloseShown("zsh")).toBe(true);
     expect(getComputedStyle(chip("zsh").element()).paddingRight).toBe("8px");
     expect(closeScrim("zsh")).not.toBeNull();

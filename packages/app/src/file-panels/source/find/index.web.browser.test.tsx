@@ -44,18 +44,6 @@ async function createTestI18n() {
   return instance;
 }
 
-function findKeyEvent(): KeyboardEventInit {
-  const isMac = getShortcutOs() === "mac";
-  return {
-    key: "f",
-    code: "KeyF",
-    metaKey: isMac,
-    ctrlKey: !isMac,
-    bubbles: true,
-    cancelable: true,
-  };
-}
-
 describe("web FileFind overlay in FileEditorView", () => {
   it("opens on Cmd/Ctrl+F, navigates, replaces, closes on Escape, and returns typing to the editor", async () => {
     const i18n = await createTestI18n();
@@ -103,61 +91,58 @@ describe("web FileFind overlay in FileEditorView", () => {
       await vi.waitFor(() => expect(onReady).toHaveBeenCalledTimes(1));
 
       // Trigger Find shortcut from outside the editor (document listener).
-      act(() => {
-        document.dispatchEvent(new KeyboardEvent("keydown", findKeyEvent()));
+      await act(async () => {
+        const modifier = getShortcutOs() === "mac" ? "Meta" : "Control";
+        await userEvent.keyboard("{" + modifier + ">}f{/" + modifier + "}");
       });
 
       const queryInput = (await view.findByLabelText("Find in pane")) as HTMLInputElement;
       await vi.waitFor(() => expect(document.activeElement).toBe(queryInput));
 
       // Type query and check match count.
-      act(() => {
-        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-        setter?.call(queryInput, "alpha");
-        queryInput.dispatchEvent(new Event("input", { bubbles: true }));
+      await act(async () => {
+        await userEvent.type(queryInput, "alpha");
       });
       await vi.waitFor(() => expect(view.getByRole("status").textContent).toBe("1 of 2"));
 
       // Navigate to the second match.
       const nextButton = view.getByLabelText("Next match");
-      act(() => {
-        nextButton.click();
+      await act(async () => {
+        await userEvent.click(nextButton);
       });
       await vi.waitFor(() => expect(view.getByRole("status").textContent).toBe("2 of 2"));
 
       // Expand Replace, fill replacement, and replace the active match.
-      act(() => {
-        view.getByLabelText("Toggle replace").click();
+      await act(async () => {
+        await userEvent.click(view.getByLabelText("Toggle replace"));
       });
       const replaceInput = (await view.findByLabelText("Replace with")) as HTMLInputElement;
-      act(() => {
-        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-        setter?.call(replaceInput, "gamma");
-        replaceInput.dispatchEvent(new Event("input", { bubbles: true }));
+      await act(async () => {
+        await userEvent.type(replaceInput, "gamma");
       });
       await vi.waitFor(() => expect(replaceInput.value).toBe("gamma"));
 
-      act(() => {
-        view.getByText("Replace").click();
+      await act(async () => {
+        await userEvent.click(view.getByText("Replace"));
       });
       await vi.waitFor(() => {
         expect(model.getSnapshot().content).toBe("alpha\nbeta\ngamma\n");
       });
 
       // Focus a child button inside PaneFind and press Escape — bubbles to widget.
-      nextButton.focus();
+      act(() => nextButton.focus());
       expect(document.activeElement).toBe(nextButton);
-      act(() => {
-        nextButton.dispatchEvent(
-          new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
-        );
+      await act(async () => {
+        await userEvent.keyboard("{Escape}");
       });
       await vi.waitFor(() => expect(view.queryByLabelText("Find in pane")).toBeNull());
 
       // Focus returns to CodeMirror's content element and real typing updates the model.
       const cmContent = view.container.querySelector(".cm-content") as HTMLElement;
       expect(document.activeElement).toBe(cmContent);
-      await userEvent.keyboard("!");
+      await act(async () => {
+        await userEvent.keyboard("!");
+      });
       await vi.waitFor(() => {
         expect(model.getSnapshot().content).toContain("!");
       });

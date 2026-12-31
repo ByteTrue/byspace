@@ -67,12 +67,16 @@ describe("SidebarSectionHeader fold indicator", () => {
 
       expect(container.querySelector(`[data-testid="${testID}-chevron"]`)).toBeNull();
 
-      await page.getByTestId(testID).hover();
+      await act(async () => {
+        await page.getByTestId(testID).hover();
+      });
       const chevron = container.querySelector(`[data-testid="${testID}-chevron"]`);
       expect(chevron).not.toBeNull();
       expect(chevron!.querySelector("[data-icon]")?.getAttribute("data-icon")).toBe(expectedIcon);
 
-      await page.getByTestId(testID).click();
+      await act(async () => {
+        await page.getByTestId(testID).click();
+      });
       expect(onToggle).toHaveBeenCalledTimes(1);
     }
   });

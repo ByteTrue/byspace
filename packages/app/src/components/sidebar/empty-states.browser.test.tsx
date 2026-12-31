@@ -1,5 +1,6 @@
+import { userEvent } from "vitest/browser";
 import React from "react";
-import { cleanup, render } from "@testing-library/react";
+import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nextProvider } from "react-i18next";
 import { i18n } from "@/i18n/i18next";
@@ -20,23 +21,27 @@ function renderEmptyState(node: React.ReactElement) {
 }
 
 describe("SidebarProjectEmptyState", () => {
-  it("invokes onAddProject and onImportSession on click", () => {
+  it("invokes onAddProject and onImportSession on click", async () => {
     const onAddProject = vi.fn();
     const onImportSession = vi.fn();
     const { getByRole } = renderEmptyState(
       <SidebarProjectEmptyState onAddProject={onAddProject} onImportSession={onImportSession} />,
     );
 
-    getByRole("button", { name: "Add project" }).click();
+    await act(async () => {
+      await userEvent.click(getByRole("button", { name: "Add project" }));
+    });
     expect(onAddProject).toHaveBeenCalledTimes(1);
 
-    getByRole("button", { name: "Import session" }).click();
+    await act(async () => {
+      await userEvent.click(getByRole("button", { name: "Import session" }));
+    });
     expect(onImportSession).toHaveBeenCalledTimes(1);
   });
 });
 
 describe("SidebarFilterEmptyState", () => {
-  it("clears both label and project filters when clicked", () => {
+  it("clears both label and project filters when clicked", async () => {
     useSidebarViewStore.getState().toggleLabelFilter("bug");
     useSidebarViewStore.getState().toggleProjectFilter("project-1");
     expect(useSidebarViewStore.getState().labelFilter.labels).toEqual(["bug"]);
@@ -44,7 +49,9 @@ describe("SidebarFilterEmptyState", () => {
 
     const { getByRole } = renderEmptyState(<SidebarFilterEmptyState />);
 
-    getByRole("button", { name: "Clear filters" }).click();
+    await act(async () => {
+      await userEvent.click(getByRole("button", { name: "Clear filters" }));
+    });
 
     expect(useSidebarViewStore.getState().labelFilter.labels).toEqual([]);
     expect(useSidebarViewStore.getState().projectFilters).toEqual([]);

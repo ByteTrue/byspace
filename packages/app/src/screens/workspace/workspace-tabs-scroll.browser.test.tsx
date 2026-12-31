@@ -13,15 +13,12 @@ function createScrollableStrip(): HTMLDivElement {
   const strip = document.createElement("div");
   strip.style.width = "800px";
   strip.style.height = "20px";
-  strip.style.overflow = "scroll";
+  strip.style.overflowX = "auto";
+  strip.style.overflowY = "hidden";
   const content = document.createElement("div");
   content.style.width = "1600px";
   content.style.height = "1px";
   strip.append(content);
-  Object.defineProperties(strip, {
-    clientWidth: { configurable: true, value: 800 },
-    scrollWidth: { configurable: true, value: 1600 },
-  });
   document.body.append(strip);
   return strip;
 }
@@ -134,6 +131,8 @@ describe("useWorkspaceTabsScroll", () => {
     expect(strip.scrollLeft).toBe(48);
     strip.dispatchEvent(wheel(1, { deltaMode: 2 }));
     expect(strip.scrollLeft).toBe(800);
+    strip.dispatchEvent(wheel(-120));
+    expect(strip.scrollLeft).toBe(680);
 
     hook.unmount();
     strip.remove();

@@ -7,7 +7,7 @@ import { MobilePanelsProvider } from "@/mobile-panels/provider";
 import { ShellLayoutProvider } from "@/shell-layout/provider";
 import { ViewportProvider } from "@/shell-layout/viewport-provider";
 import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
-import { mouse } from "@/test/resize";
+import { mouse as moveMouse } from "@/test/resize";
 import { ExplorerFrame } from "./frame";
 import { makeShellIntent } from "./testing";
 
@@ -15,6 +15,12 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 const WORKSPACE_STYLE = { flexDirection: "row", height: 200 } as const;
 const FILL = { flex: 1 };
+
+async function mouse(...args: Parameters<typeof moveMouse>) {
+  await act(async () => {
+    await moveMouse(...args);
+  });
+}
 
 beforeEach(() => {
   useWorkspaceLayoutStore.setState({ explorerSidebarWidthByWorkspace: {} });
@@ -107,7 +113,10 @@ it("sizes dock allocation synchronously on Frame 1 from ShellLayout without onLa
     const initialRenderCount = workspaceRenders;
     const dock = host.querySelector('[role="complementary"]');
 
-    await page.viewport(620, 600);
+    await act(async () => {
+      await page.viewport(620, 600);
+      await expect.poll(() => Dimensions.get("window").width).toBe(620);
+    });
     await expect.poll(dockWidth).toBe(260);
     // Workspace itself did not subscribe to trailing layout; ExplorerFrame updated in place
     expect(workspaceRenders).toBe(initialRenderCount);
