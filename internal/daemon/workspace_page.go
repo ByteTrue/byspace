@@ -135,6 +135,31 @@ func workspacePage(r directoryRequest, entries, empty []result) (result, error) 
 	return out, err
 }
 
+// Snapshot status ordering uses only the already projected fields.
+func snapshotPriority(a result) float64 {
+	if len(array(a["pendingPermissions"])) > 0 || a["attentionReason"] == "permission" {
+		return 0
+	}
+	if a["requiresAttention"] == true && a["attentionReason"] == "error" {
+		return 1
+	}
+	waiting := a["waitingOn"]
+	if waiting == nil {
+		work := object(a["backgroundWork"])
+		waiting = work["runningCount"]
+		if waiting == nil {
+			waiting = work["count"]
+		}
+	}
+	if a["status"] == "running" || waitingCount(waiting) > 0 {
+		return 2
+	}
+	if a["status"] == "initializing" {
+		return 3
+	}
+	return 4
+}
+
 // History receives already filtered local rows. The ordering never changes
 // the caller's visibility or looks up additional rows.
 func passiveHistoryPage(r agentRead, entries []result) (result, error) {
@@ -150,6 +175,10 @@ func passiveHistoryPage(r agentRead, entries []result) (result, error) {
 		key := directoryPageKey{ID: str(a["id"]), Sort: order, Values: result{}}
 		for _, s := range order {
 			fields := map[string][]string{"created_at": {"createdAt"}, "updated_at": {"updatedAt", "lastActivityAt"}, "archived_at": {"archivedAt"}}
+			if s.Key == "status_priority" {
+				key.Values[s.Key] = snapshotPriority(a)
+				continue
+			}
 			if s.Key == "title" {
 				key.Values[s.Key] = strings.Map(func(r rune) rune {
 					if r >= 'A' && r <= 'Z' {

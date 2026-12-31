@@ -77,15 +77,20 @@ func (a *access) timelineIndex(r agentRead) (result, error) {
 		}
 		if r.Type == "agent.timeline.list_prompts.request" {
 			if item["type"] == "user_message" {
-				chars := []rune(strings.Join(strings.Fields(text), " "))
-				prompts = append(prompts, result{"seq": seq, "timestamp": row["timestamp"], "preview": string(chars[:min(160, len(chars))])})
+				prompts = append(prompts, result{"seq": seq, "timestamp": row["timestamp"], "preview": promptPreview(text)})
 			}
 			continue
 		}
 		if query == "" {
 			break
 		}
-		count := strings.Count(normalizeSearch(text), query)
+		text = strings.ReplaceAll(text, "\r", "")
+		count := 0
+		if item["type"] == "assistant_message" {
+			count = markdownMatches(text, query)
+		} else {
+			count = strings.Count(normalizeSearch(text), query)
+		}
 		if count == 0 {
 			continue
 		}

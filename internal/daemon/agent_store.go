@@ -288,6 +288,8 @@ type agentRead struct {
 		AfterSeq   int
 	}
 	Filter struct {
+		Statuses                                                           []string
+		RequiresAttention                                                  *bool
 		WorkspaceID, Cwd                                                   string
 		ArchivedOnly, IncludeArchived, ExcludeSubagents, IncludeBackground bool
 		Query                                                              string
@@ -311,6 +313,9 @@ func (a *access) timeline(r agentRead) (result, error) {
 		r.Limit = -1
 	} else if r.Limit <= 0 || r.Limit > 200 {
 		r.Limit = 200
+	}
+	if r.Direction == "" && (r.Cursor.Epoch != "" || r.Cursor.Seq != 0) {
+		r.Direction = "after"
 	}
 	reset := r.Cursor.Epoch != "" && (r.Cursor.Epoch != epoch || r.Cursor.Seq > maxSeq+1 || r.Direction == "after" && r.Cursor.Seq > maxSeq)
 	if r.Direction == "" || reset {

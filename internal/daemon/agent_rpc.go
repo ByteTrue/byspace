@@ -24,6 +24,9 @@ func (a *access) agentList(r agentRead) (result, error) {
 		return nil, e
 	}
 	defer rows.Close()
+	// Snapshot reads use sorted cursors. Never cap a sync delta at the snapshot
+	// page size, since doing so would acknowledge unseen changes.
+	snapshot := r.Type == "fetch_agents_request" && r.Sync == nil && !r.Filter.IncludeBackground
 	tokens := strings.Fields(strings.ToLower(r.Search))
 	entries := []result{}
 	removals := []result{}
@@ -49,6 +52,13 @@ func (a *access) agentList(r agentRead) (result, error) {
 		if r.Filter.ArchivedOnly && agent["archivedAt"] == nil || r.Filter.ExcludeSubagents && object(agent["labels"])[parentAgentLabel] != nil {
 			continue
 		}
+		if snapshot {
+			f := r.Filter
+			if agent["internal"] == true || len(f.Statuses) > 0 && !slices.Contains(f.Statuses, str(agent["status"])) ||
+				f.RequiresAttention != nil && (agent["requiresAttention"] == true) != *f.RequiresAttention {
+				continue
+			}
+		}
 		fields := []string{str(agent["title"])}
 		if r.Filter.WorkspaceID == "" {
 			fields = append(fields, str(w["name"]), str(w["branch"]), str(w["projectDisplayName"]))
@@ -68,6 +78,14 @@ func (a *access) agentList(r agentRead) (result, error) {
 	}
 	if e = rows.Err(); e != nil {
 		return nil, e
+	}
+	if snapshot {
+		for _, k := range r.Sort {
+			if !slices.Contains([]string{"created_at", "updated_at", "archived_at", "title", "status_priority"}, k.Key) {
+				return nil, errors.New("invalid_sort: Invalid directory sort")
+			}
+		}
+		return passiveHistoryPage(r, entries)
 	}
 	if r.Type == "fetch_agent_history_request" {
 		// The passive history UI uses time order. Leave live status ranking alone.
@@ -206,12 +224,12 @@ func (a *access) agentFrame(p *peer, raw []byte) bool {
 			}
 		}
 		out, err = a.agentList(r)
+		if errors.Is(err, errDirectoryCursor) {
+			fail("invalid_cursor")
+			return true
+		}
 		if err != nil && r.Type == "fetch_agent_history_request" {
-			code := "fetch_agent_history_failed"
-			if errors.Is(err, errDirectoryCursor) {
-				code = "invalid_cursor"
-			}
-			fail(code)
+			fail("fetch_agent_history_failed")
 			return true
 		}
 		if err == nil && len(r.Subscribe) > 0 {
