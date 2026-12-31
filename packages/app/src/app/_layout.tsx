@@ -87,6 +87,7 @@ import { isWeb } from "@/constants/platform";
 import { HorizontalScrollProvider } from "@/contexts/horizontal-scroll-context";
 import { SessionProvider } from "@/contexts/session-context";
 import { SidebarCalloutProvider } from "@/contexts/sidebar-callout-context";
+import { WindowsImageMenu } from "@/components/image-context-menu/windows";
 import { ToastProvider } from "@/contexts/toast-context";
 import { WorkspaceTabCloseErrorToasts } from "@/workspace-tabs/close";
 import { VoiceProvider } from "@/contexts/voice-context";
@@ -901,6 +902,7 @@ function RootOverlayProviders({ children }: { children: ReactNode }) {
         <DragProvider>
           <BottomSheetModalProvider>
             {children}
+            <WindowsImageMenu />
             <WorkspaceTabCloseErrorToasts />
             <DictationToasts />
           </BottomSheetModalProvider>

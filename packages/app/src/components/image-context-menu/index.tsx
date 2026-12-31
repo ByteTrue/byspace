@@ -79,6 +79,32 @@ export function ImageContextMenu({
   onDismissed,
   testID = "image-context-menu",
 }: ImageContextMenuProps): ReactElement | null {
+  if (!supportsImageContextMenu || !uri || !anchorRect) return null;
+  return (
+    <ImageMenuSurface
+      open={open}
+      anchorRect={anchorRect}
+      onClose={onClose}
+      onDismissed={onDismissed}
+      testID={testID}
+      onCopy={() => copyImageFromUri(uri)}
+      onSave={() => saveImageFromUri(uri, suggestImageFileName(uri, suggestedFileName))}
+    />
+  );
+}
+
+export function ImageMenuSurface({
+  open,
+  anchorRect,
+  onClose,
+  onDismissed,
+  testID = "image-context-menu",
+  onCopy,
+  onSave,
+}: Omit<ImageContextMenuProps, "uri" | "suggestedFileName"> & {
+  onCopy: () => Promise<void>;
+  onSave: () => Promise<unknown>;
+}): ReactElement {
   const { t } = useTranslation();
   const toast = useOptionalToast();
 
@@ -90,24 +116,21 @@ export function ImageContextMenu({
   );
 
   const handleCopy = useCallback(() => {
-    if (!uri) return;
-    void copyImageFromUri(uri).then(
+    void onCopy().then(
       () => toast?.copied(t("workspace.imageActions.imageCopiedLabel")),
       (error) => {
         console.warn("[ImageContextMenu] Failed to copy image", error);
         toast?.error(t("workspace.imageActions.copyFailed"));
       },
     );
-  }, [t, toast, uri]);
+  }, [t, toast, onCopy]);
 
   const handleSave = useCallback(() => {
-    if (!uri) return;
-    const fileName = suggestImageFileName(uri, suggestedFileName);
-    void saveImageFromUri(uri, fileName).catch((error) => {
+    void onSave().catch((error) => {
       console.warn("[ImageContextMenu] Failed to save image", error);
       toast?.error(t("workspace.imageActions.saveFailed"));
     });
-  }, [suggestedFileName, t, toast, uri]);
+  }, [t, toast, onSave]);
 
   const copyIcon = useMemo(
     () => <ThemedCopy size={ICON_SIZE.sm} uniProps={mutedIconMapping} />,
@@ -117,10 +140,6 @@ export function ImageContextMenu({
     () => <ThemedDownload size={ICON_SIZE.sm} uniProps={mutedIconMapping} />,
     [],
   );
-
-  if (!supportsImageContextMenu || !uri || !anchorRect) {
-    return null;
-  }
 
   return (
     <ContextMenu

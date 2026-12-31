@@ -1,0 +1,105 @@
+import { useEffect, useState } from "react";
+import { isWeb } from "@/constants/platform";
+import { usePointerCapabilities } from "@/hooks/pointer-capabilities";
+import { getDesktopWindowChromeMode } from "@/desktop/host";
+import { saveBrowserBlob } from "@/utils/save-local-file";
+import { ImageMenuSurface } from "./index";
+
+type ImageAction = (action: "copy" | "save", png: Blob) => Promise<void>;
+
+const deliver: ImageAction = async (action, png) => {
+  if (action === "copy") {
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+  } else {
+    saveBrowserBlob(png, "image.png");
+  }
+};
+
+export function WindowsImageMenu() {
+  if (
+    !isWeb ||
+    typeof window === "undefined" ||
+    window.top !== window ||
+    window.location.origin !== "http://wails.localhost" ||
+    getDesktopWindowChromeMode() !== "native-windows"
+  )
+    return null;
+  return <RenderedImageMenu onAction={deliver} />;
+}
+
+// Limit the RGBA canvas to 64 MiB before PNG encoding.
+const maxPixels = 16_777_216;
+
+function eligible(image: HTMLImageElement) {
+  const src = image.currentSrc;
+  return (
+    image.isConnected &&
+    image.complete &&
+    image.naturalWidth > 0 &&
+    image.naturalHeight > 0 &&
+    image.naturalWidth * image.naturalHeight <= maxPixels &&
+    (/^data:image\/(png|jpeg|webp|gif);base64,/i.test(src) ||
+      src.startsWith("blob:" + location.origin + "/"))
+  );
+}
+
+interface ImageSelection {
+  image: HTMLImageElement;
+  source: string;
+  x: number;
+  y: number;
+}
+
+// Only the already decoded frame. Never fetch or navigate to the source URL.
+async function pixels({ image, source }: ImageSelection) {
+  if (!navigator.userActivation?.isActive) throw new Error("Image action requires user input");
+  if (!eligible(image) || image.currentSrc !== source) throw new Error("Image changed");
+  const canvas = document.createElement("canvas");
+  canvas.width = image.naturalWidth;
+  canvas.height = image.naturalHeight;
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("Image conversion unavailable");
+  context.drawImage(image, 0, 0, canvas.width, canvas.height);
+  return new Promise<Blob>((resolve, reject) =>
+    canvas.toBlob(
+      (blob) => (blob ? resolve(blob) : reject(new Error("Image conversion failed"))),
+      "image/png",
+    ),
+  );
+}
+
+export function RenderedImageMenu({ onAction }: { onAction: ImageAction }) {
+  const { finePointer } = usePointerCapabilities();
+  const [selection, setSelection] = useState<ImageSelection | null>(null);
+  useEffect(() => {
+    if (!finePointer) {
+      setSelection(null);
+      return;
+    }
+    function open(event: MouseEvent) {
+      const image = event.target;
+      if (
+        !event.isTrusted ||
+        event.defaultPrevented ||
+        !(image instanceof HTMLImageElement) ||
+        image.isContentEditable ||
+        !eligible(image)
+      )
+        return;
+      event.preventDefault();
+      setSelection({ image, source: image.currentSrc, x: event.clientX, y: event.clientY });
+    }
+    document.addEventListener("contextmenu", open);
+    return () => document.removeEventListener("contextmenu", open);
+  }, [finePointer]);
+  if (!selection || !finePointer) return null;
+  return (
+    <ImageMenuSurface
+      open
+      anchorRect={{ x: selection.x, y: selection.y, width: 0, height: 0 }}
+      onClose={() => setSelection(null)}
+      onCopy={async () => onAction("copy", await pixels(selection))}
+      onSave={async () => onAction("save", await pixels(selection))}
+    />
+  );
+}
