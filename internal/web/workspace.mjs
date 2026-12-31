@@ -85,7 +85,9 @@ for (const scenario of preferencesOnly ? ["git"] : usageOnly ? ["usage"] : scena
             ["codex", "usage"],
             ["opencode", "acp"],
           ]
-        : [["pi", "acp"]];
+        : process.argv.includes("--empty-import")
+          ? []
+          : [["pi", "acp"]];
     for (const [name, fixture] of tools) {
       execFileSync(
         "go",
@@ -686,6 +688,12 @@ for (const scenario of preferencesOnly ? ["git"] : usageOnly ? ["usage"] : scena
       });
     }
     if (covers("import")) {
+      if (process.argv.includes("--empty-import")) {
+        const { emptyImport, versionBadge } = await import("./project-local.mjs");
+        await emptyImport({ page, ui, click });
+        await versionBadge({ page, ui, click, origin, home });
+        continue;
+      }
       const sessions = path.join(home, "pi", ".pi", "agent", "sessions", "fixture");
       mkdirSync(sessions, { recursive: true });
       const transcript = [
@@ -760,6 +768,8 @@ for (const scenario of preferencesOnly ? ["git"] : usageOnly ? ["usage"] : scena
       assert.equal(cli("workspace", "ls").entries.length, 1);
     }
     if (covers("settings")) {
+      const { versionBadge } = await import("./project-local.mjs");
+      await versionBadge({ page, ui, click, origin, home });
       await page.goto(origin + "/settings/general");
       await ui("settings-sidebar").waitFor();
       if (!(await ui("settings-host-section-tools").isVisible()))

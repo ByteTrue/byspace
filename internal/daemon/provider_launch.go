@@ -112,6 +112,9 @@ func (a *access) toolPath(id string, tool providerTool, cfg result) (string, err
 		}
 	}
 	path, e := exec.LookPath(command)
+	if errors.Is(e, exec.ErrNotFound) {
+		return "", missingProviderCLI(tool.label)
+	}
 	if e != nil || !filepath.IsAbs(path) {
 		return "", errors.New(tool.label + " CLI not found")
 	}

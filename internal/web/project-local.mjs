@@ -132,11 +132,16 @@ export async function checkSetup({ page, ui, click, root, git }) {
     await click("save-button");
     await expect(warning).toBeVisible();
     expect(JSON.stringify(JSON.parse(readFileSync(file, "utf8")).worktree.setup)).toContain(marker);
+    await warning.scrollIntoViewIfNeeded();
+    await expect(warning).toBeInViewport();
     await shot(page, "setup-saved");
     git("add", "--", "byspace.json");
     await page.reload();
     await setup.waitFor();
     await expect(warning).toBeVisible();
+    await warning.scrollIntoViewIfNeeded();
+    await expect(warning).toBeInViewport();
+    await shot(page, "setup-staged");
     git(
       "-c",
       "user.name=Fixture",
@@ -152,10 +157,44 @@ export async function checkSetup({ page, ui, click, root, git }) {
     await setup.waitFor();
     await expect(warning).toHaveCount(0);
     await expect(setup).toHaveValue(marker);
+    await setup.scrollIntoViewIfNeeded();
     await shot(page, "setup-committed");
     console.log("PASS Setup warning on save, persists when staged, clears after local commit");
   } catch (error) {
     await shot(page, "setup-failure");
     throw error;
   }
+}
+
+export async function emptyImport({ page, ui, click }) {
+  await page.getByRole("button", { name: "Workspace actions" }).click();
+  await click("workspace-header-import-agent");
+  try {
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect(ui("import-session-search")).toBeVisible();
+      await expect(page.getByText("No recent sessions to import.", { exact: true })).toBeVisible();
+      await expect(page.getByText(/Could not load .* sessions|CLI not found/)).toHaveCount(0);
+      await shot(page, "no-cli-" + width);
+    }
+    console.log("PASS no default CLIs, ordinary empty list at 1440 and 390");
+  } catch (error) {
+    await shot(page, "no-cli-failure");
+    throw error;
+  }
+}
+
+export async function versionBadge({ page, ui, click, origin, home }) {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(origin + "/settings/general");
+  await ui("settings-sidebar").waitFor();
+  if (!(await ui("settings-host-section-daemon").isVisible()))
+    await click("settings-host-" + readFileSync(path.join(home, "server-id"), "utf8").trim());
+  await click("settings-host-section-daemon");
+  const version = JSON.parse(
+    readFileSync(new URL("../../package.json", import.meta.url), "utf8"),
+  ).version;
+  await expect(ui("host-page-identity")).toContainText("v" + version);
+  await shot(page, "daemon");
+  console.log("PASS daemon badge v" + version);
 }

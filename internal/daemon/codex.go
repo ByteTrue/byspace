@@ -158,6 +158,9 @@ func codexCommand(ctx context.Context, dir, cwd, action string) (*exec.Cmd, erro
 	// Resolve only the installed provider. The workspace never supplies executable,
 	// arguments, environment, or an inherited login from the daemon's parent.
 	cmd := exec.CommandContext(ctx, "codex", action)
+	if errors.Is(cmd.Err, exec.ErrNotFound) {
+		return nil, missingProviderCLI("Codex")
+	}
 	if cmd.Err != nil {
 		return nil, errors.New("Codex CLI not found")
 	}

@@ -14,6 +14,9 @@ import (
 	"github.com/gorilla/websocket"
 )
 
+// Shared with the desktop host packaged in this binary.
+const Version = "0.23.2"
+
 // A physical connection, never clientId, owns the writer, liveness and subscriptions.
 type peer struct {
 	clientID                   string
@@ -83,7 +86,7 @@ func (a *access) serverInfo(p *peer) result {
 		credentialID = p.credential
 	}
 	return result{
-		"status": "server_info", "protocolVersion": 1,
+		"status": "server_info", "protocolVersion": 1, "version": Version,
 		"serverId": a.serverID, "hostname": name, "capabilities": a.speechCapabilities(),
 		"permissions": current.Permissions, "currentAccount": current.summary(),
 		"currentCredentialId": credentialID,

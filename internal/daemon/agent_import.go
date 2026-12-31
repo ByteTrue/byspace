@@ -11,6 +11,16 @@ import (
 	"time"
 )
 
+// Distinguish an absent built-in CLI from configured tools or failed history reads.
+type missingProviderCLI string
+
+func (e missingProviderCLI) Error() string { return string(e) + " CLI not found" }
+
+func emptyDefaultListing(err error, configured, importing bool) bool {
+	var missing missingProviderCLI
+	return !configured && !importing && errors.As(err, &missing)
+}
+
 // Registration and all imported messages commit together. Reading an existing
 // timeline never replaces it with an unrelated provider snapshot.
 func importRows(tx *sql.Tx, s result, items []historyItem) error {
@@ -95,6 +105,14 @@ func (a *access) providerHistory(p *peer, r agentRead, raw []byte) {
 		}
 	}
 	tool, cfg, custom := a.resolveTool(provider)
+	_, configured := a.sessions.instances[provider]
+	reportListingError := func(err error) {
+		if emptyDefaultListing(err, configured, importing) {
+			reply("fetch_recent_provider_sessions_response", result{"entries": []result{}, "filteredAlreadyImportedCount": 0})
+			return
+		}
+		fail(err.Error())
+	}
 	if importing && ((!custom && !agentUUID.MatchString(thread)) || thread == "" || len(thread) > 1024 || a.imported(provider, thread)) {
 		fail("Invalid or already imported thread")
 		return
@@ -110,7 +128,7 @@ func (a *access) providerHistory(p *peer, r agentRead, raw []byte) {
 		var e error
 		launch, e = a.providerLaunch(provider)
 		if e != nil {
-			fail(e.Error())
+			reportListingError(e)
 			return
 		}
 	} else {
@@ -161,7 +179,7 @@ func (a *access) providerHistory(p *peer, r agentRead, raw []byte) {
 			return
 		}
 		if err != nil {
-			fail(err.Error())
+			reportListingError(err)
 			return
 		}
 		if !importing {

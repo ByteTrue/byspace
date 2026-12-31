@@ -40,3 +40,14 @@ func TestPiImportTitle(t *testing.T) {
 		}
 	}
 }
+
+func TestMissingDefaultListing(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	_, cliErr := codexCommand(context.Background(), t.TempDir(), t.TempDir(), "app-server")
+	_, piErr := new(access).toolPath("pi", providerTool{id: "pi", label: "Pi", argv: []string{"pi"}}, nil)
+	for _, err := range []error{cliErr, piErr} {
+		if !emptyDefaultListing(err, false, false) || emptyDefaultListing(err, true, false) || emptyDefaultListing(err, false, true) || emptyDefaultListing(os.ErrPermission, false, false) || emptyDefaultListing(os.ErrNotExist, false, false) {
+			t.Fatalf("only the unconfigured missing CLI should yield an empty listing: %v", err)
+		}
+	}
+}

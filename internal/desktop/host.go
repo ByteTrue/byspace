@@ -20,7 +20,7 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-var Version = "0.23.2"
+var Version = daemon.Version
 
 type fields = map[string]any
 type settings struct {
