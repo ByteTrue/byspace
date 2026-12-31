@@ -234,7 +234,11 @@ func (t *voiceTurn) speak(m codexMessage, text string) bool {
 			return
 		}
 		if e != nil {
-			t.run.toolReply(m, nil, "Speech synthesis failed")
+			message := "Speech synthesis failed"
+			if e == errSpeechRuntime || e == errSpeechModel {
+				message = e.Error()
+			}
+			t.run.toolReply(m, nil, message)
 			return
 		}
 		t.playing = newAgentID()

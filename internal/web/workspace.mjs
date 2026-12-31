@@ -10,8 +10,9 @@ import { chromium, expect } from "@playwright/test";
 
 const win = process.platform === "win32";
 const exe = fileURLToPath(new URL("../../build/byspace" + (win ? ".exe" : ""), import.meta.url));
+const buildInfo = execFileSync("go", ["version", "-m", exe], { encoding: "utf8" });
 assert.match(
-  execFileSync("go", ["version", "-m", exe], { encoding: "utf8" }),
+  buildInfo,
   /path\s+github.com\/ByteTrue\/byspace\/cmd\/byspace/,
 );
 const git = execFileSync(win ? "where.exe" : "which", ["git"], { encoding: "utf8" }).split(
@@ -88,7 +89,7 @@ for (const scenario of preferencesOnly ? ["git"] : usageOnly ? ["usage"] : scena
             ["codex", "usage"],
             ["opencode", "acp"],
           ]
-        : noQuota || projectRemoval || process.argv.includes("--empty-import") || process.argv.includes("--static-pi")
+        : preferencesOnly || noQuota || projectRemoval || process.argv.includes("--empty-import") || process.argv.includes("--static-pi")
           ? []
           : [["pi", "acp"]];
     for (const [name, fixture] of tools) {
@@ -340,7 +341,12 @@ for (const scenario of preferencesOnly ? ["git"] : usageOnly ? ["usage"] : scena
     }
     if (scenario === "git" && covers("settings")) {
       const { preferences } = await import("./preferences.mjs");
-      await preferences({ page, origin, shots: process.env.BYSPACE_TEST_SHOTS });
+      await preferences({
+        page,
+        origin,
+        shots: process.env.BYSPACE_TEST_SHOTS,
+        nativeTts: /-tags=[^\r\n]*\bbyspace_tts\b/.test(buildInfo),
+      });
       if (preferencesOnly) continue;
       await page.goto(origin);
     }

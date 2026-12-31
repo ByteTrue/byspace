@@ -1,6 +1,6 @@
 import { expect } from "@playwright/test";
 import path from "node:path";
-export async function preferences({ page, origin, shots }) {
+export async function preferences({ page, origin, shots, nativeTts }) {
   const shot = async (name) => {
     if (shots) await page.screenshot({ path: path.join(shots, "prefs-" + name + ".png") });
   };
@@ -25,21 +25,28 @@ export async function preferences({ page, origin, shots }) {
   if (process.platform === "win32") {
     await toggle("settings-host-section-voice").click();
     const unavailable = "This host lacks the local speech synthesis runtime";
-    await expect(toggle("voice-voice-mode")).toContainText(unavailable);
+    if (nativeTts) await expect(toggle("voice-voice-mode")).not.toContainText(unavailable);
+    else await expect(toggle("voice-voice-mode")).toContainText(unavailable);
     await expect(toggle("voice-dictation")).not.toContainText(unavailable);
     await shot("voice");
     await toggle("voice-site-voiceMode.tts").click();
     const sheet = toggle("voice-provider-sheet");
-    await expect(sheet.getByTestId("voice-local-tts-unavailable")).toContainText(unavailable);
+    const warning = sheet.getByTestId("voice-local-tts-unavailable");
+    if (nativeTts) {
+      await expect(warning).toHaveCount(0);
+      const download = sheet.getByTestId("voice-model-download-kokoro-int8-multi-lang-v1_1");
+      await download.scrollIntoViewIfNeeded();
+      await expect(download).toBeVisible();
+    } else await expect(warning).toContainText(unavailable);
     await expect(sheet.getByTestId("voice-local-models")).toContainText("Kokoro");
-    await expect(sheet).not.toContainText("Recommended");
+    if (!nativeTts) await expect(sheet).not.toContainText("Recommended");
     await shot("tts");
     await sheet.getByText("Cancel", { exact: true }).click();
     await toggle("voice-site-voiceMode.stt").click();
     await expect(sheet.getByTestId("voice-local-models")).toBeVisible();
     await expect(sheet.getByTestId("voice-local-tts-unavailable")).toHaveCount(0);
     await sheet.getByText("Cancel", { exact: true }).click();
-    console.log("PASS Windows local TTS warning in Voice and Speaking only, no model download");
+    console.log("PASS Windows Voice / Speaking runtime status without downloading", { nativeTts });
   }
   await goto("sidebar");
   const usage = "sidebar-nav-toggle-usage";

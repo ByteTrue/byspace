@@ -79,9 +79,12 @@ func (a *access) modelUsed(m *speechModel) bool {
 	return false
 }
 
+var errSpeechArchive = errors.New("Downloaded model size or SHA-256 does not match the catalog. No model was installed.")
+
 type modelDownload struct {
-	bytes  atomic.Int64
-	status string
+	verificationFailed bool
+	bytes              atomic.Int64
+	status             string
 }
 
 func (a *access) modelFrame(p *peer, r speechRequest) {
@@ -112,6 +115,9 @@ func (a *access) modelFrame(p *peer, r speechRequest) {
 				row["status"], row["receivedBytes"], row["totalBytes"] = downloading.status, downloading.bytes.Load(), m.DownloadSizeBytes
 				if !busy {
 					row["error"] = "Model download or verification failed"
+					if downloading.verificationFailed {
+						row["error"] = errSpeechArchive.Error()
+					}
 				}
 			}
 			out["models"] = append(out["models"].([]result), row)
@@ -156,6 +162,7 @@ func (a *access) modelFrame(p *peer, r speechRequest) {
 				defer a.mu.Unlock()
 				if err != nil {
 					d.status = "failed"
+					d.verificationFailed = errors.Is(err, errSpeechArchive)
 				} else {
 					delete(a.speechDownloads, m.ID)
 				}
@@ -206,10 +213,8 @@ func (m *speechModel) install(ctx context.Context, path string, d *modelDownload
 	if res.StatusCode != 200 {
 		return invalid
 	}
-	hash := sha256.New()
-	n, e := io.Copy(io.MultiWriter(file, hash, d), io.LimitReader(res.Body, m.DownloadSizeBytes+1))
-	if e != nil || n != m.DownloadSizeBytes || fmt.Sprintf("%x", hash.Sum(nil)) != m.SHA256 {
-		return errors.New("Invalid model archive")
+	if e = m.receiveArchive(file, res.Body, res.ContentLength, d); e != nil {
+		return e
 	}
 	if _, e = file.Seek(0, 0); e != nil {
 		return e
@@ -261,4 +266,19 @@ func (m *speechModel) install(ctx context.Context, path string, d *modelDownload
 		return invalid
 	}
 	return os.Rename(dir, path)
+}
+
+func (m *speechModel) receiveArchive(file io.Writer, body io.Reader, length int64, d *modelDownload) error {
+	if length >= 0 && length != m.DownloadSizeBytes {
+		return errSpeechArchive
+	}
+	hash := sha256.New()
+	n, e := io.Copy(io.MultiWriter(file, hash, d), io.LimitReader(body, m.DownloadSizeBytes+1))
+	if e != nil {
+		return e
+	}
+	if n != m.DownloadSizeBytes || fmt.Sprintf("%x", hash.Sum(nil)) != m.SHA256 {
+		return errSpeechArchive
+	}
+	return nil
 }

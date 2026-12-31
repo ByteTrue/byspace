@@ -17,6 +17,9 @@ import (
 	"time"
 )
 
+var errSpeechRuntime = errors.New("Local speech runtime could not load the verified Sherpa ONNX 1.12.28 libraries")
+var errSpeechModel = errors.New("Local speech model is missing or incompatible")
+
 const localTTSUnavailable = "Verified local speech synthesis runtime unavailable. BySpace will not pass replies in process arguments."
 
 // The operator supplies the official offline recognition tool and pins its digest via

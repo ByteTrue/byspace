@@ -109,6 +109,7 @@
     "build:go": "node scripts/check-exports.mjs web && go build -tags headless -trimpath -o build/ ./cmd/byspace",
     "build:desktop-assets": "cd internal/desktop && node export.mjs",
     "build:wails": "node scripts/check-exports.mjs web desktop && go build -tags desktop,production -trimpath -o build/ ./cmd/byspace",
+    "build:wails:tts": "node scripts/check-exports.mjs web desktop && node scripts/check-tts-windows.mjs && go build -tags desktop,production,byspace_tts -trimpath -o build/ ./cmd/byspace",
     "build:headless": "npm run build:web && npm run build:go"
   },
   "devDependencies": {

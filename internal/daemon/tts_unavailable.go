@@ -1,4 +1,4 @@
-//go:build !linux || !amd64 || android || !byspace_tts
+//go:build (!linux && !windows) || !amd64 || android || !byspace_tts
 
 package daemon
 

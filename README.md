@@ -21,6 +21,12 @@ This exports the Web and desktop clients and builds `build/byspace.exe`. Wails c
 
 On Apple Silicon macOS install the Xcode command line tools. On Linux x86-64 install a C compiler and GTK 4, WebKitGTK 6 and XScreenSaver development files. For either desktop use the same npm steps with the variables exported in your shell and launch with `npm run dev:desktop`. For CLI and embedded Web only, use `npm run build:headless` after installing dependencies. Both builds write `build/byspace` (`build/byspace.exe` on Windows). With no arguments the headless build prints help and the desktop build opens Wails.
 
+### Optional Windows x64 local speech build
+
+After exporting both clients, stage only `onnxruntime.dll` and `sherpa-onnx-c-api.dll` from the verified `sherpa-onnx-win-x64@1.12.28` package in `internal/daemon/tts_bundle/`. Run `npm run build:wails:tts` for the local test executable. The build checks the two pinned hashes. The Go executable embeds both images. Its private worker uses a temporary directory under local application data, verifies the files again and loads by absolute path. The regular builds omit these libraries.
+
+This only provides speech synthesis. Voice mode also needs a supported input service and an installed model. Settings > Voice > Speaking lists model availability. If a download differs from the catalog size or SHA-256, installation stops. Keep the model outside the repository. Sherpa ONNX is Apache-2.0 and ONNX Runtime is MIT. Review third-party notices and the separate model, voice and language-data terms before any redistribution, including eSpeak NG's GPL terms.
+
 ## Try the embedded Web client
 
 1. After building, run `npm run dev` (also `npm run dev:win` on Windows). Keep it running. Open [localhost:6868](http://localhost:6868) on this machine.
