@@ -282,6 +282,76 @@ function createAgent(input: Partial<BySpaceAgent> = {}): BySpaceAgent {
   };
 }
 
+test("workspace contract: local metadata update and rejection keep the right snapshot", async () => {
+  const { client, ws } = await connectClient({ workspaceMetadataUpdate: true });
+  try {
+    const handle = client.workspaces.ref(createWorkspace({ metadata: { old: true } }));
+    for (const accepted of [true, false]) {
+      const patch = { old: null, title: accepted ? "next" : "rejected" };
+      const result = handle.setMetadata(patch);
+      const request = parseSentSessionMessage(ws.sent.at(-1));
+      if (request?.type !== "workspace.metadata.update.request") await result;
+      expect(request).toMatchObject({ type: "workspace.metadata.update.request", workspaceId: handle.id, patch });
+      ws.message(sessionMessage({
+        type: "workspace.metadata.update.response",
+        payload: {
+          requestId: request.requestId,
+          workspaceId: handle.id,
+          accepted,
+          metadata: accepted ? { title: "next" } : null,
+          error: accepted ? null : "Workspace not found",
+        },
+      }));
+      if (accepted) await result;
+      else await expect(result).rejects.toThrow("Workspace not found");
+      expect(handle.metadata).toEqual({ title: "next" });
+    }
+  } finally {
+    await client.close();
+  }
+});
+
+test("workspace contract: missing support refuses before transmission", async () => {
+  const { client, ws } = await connectClient({});
+  try {
+    const count = ws.sent.length;
+    await expect(client.workspaces.ref("w").setMetadata({})).rejects.toThrow("Update the host");
+    await expect(client.workspaces.list({ filter: { includeBackground: true } })).rejects.toThrow("Update the host");
+    expect(ws.sent).toHaveLength(count);
+  } finally {
+    await client.close();
+  }
+});
+
+test("workspace contract: list cancellation before and during a single request", async () => {
+  const { client, ws } = await connectClient({});
+  try {
+    for (const early of [true, false]) {
+      const controller = new AbortController();
+      if (early) controller.abort();
+      const count = ws.sent.length;
+      const pending = client.workspaces.list({ signal: controller.signal });
+      controller.abort();
+      if (ws.sent.length > count) {
+        const request = parseSentSessionMessage(ws.sent.at(-1));
+        expect(request).not.toHaveProperty("signal");
+        ws.message(sessionMessage({
+          type: "fetch_workspaces_response",
+          payload: {
+            requestId: request.requestId,
+            entries: [],
+            pageInfo: { nextCursor: null, prevCursor: null, hasMore: false },
+          },
+        }));
+      }
+      await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+      expect(ws.sent).toHaveLength(count + (early ? 0 : 1));
+    }
+  } finally {
+    await client.close();
+  }
+});
+
 test("createBySpaceClient exposes workspace list through the daemon client", async () => {
   const { client, ws } = await connectClient();
 

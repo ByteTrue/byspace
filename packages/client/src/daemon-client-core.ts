@@ -3852,13 +3852,15 @@ export class DaemonClientCore {
       const subscription = this.observeWorkspaces(options);
       return { ...(await subscription.ready), subscription };
     }
-    const resolvedRequestId = this.createRequestId(options?.requestId);
+    const { signal, requestId, ...query } = options ?? {};
+    const resolvedRequestId = this.createRequestId(requestId);
     const message = this.codec.parseInbound({
       type: "fetch_workspaces_request",
-      ...options,
+      ...query,
       requestId: resolvedRequestId,
     });
     return this.sendRequest({
+      signal,
       requestId: resolvedRequestId,
       message,
       options: { skipQueue: true },
@@ -4775,7 +4777,7 @@ export class DaemonClientCore {
     patch: Record<string, JsonValue>,
     requestId?: string,
   ): Promise<Record<string, JsonValue>> {
-    this.requireEntityMetadata();
+    if (this.hostFeatures()?.workspaceMetadataUpdate !== true) this.requireEntityMetadata();
     const payload =
       await this.sendNamespacedCorrelatedSessionRequest<"workspace.metadata.update.response">({
         requestId,

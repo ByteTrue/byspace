@@ -396,6 +396,7 @@ export type BySpaceWorkspaceListOptions = Omit<
   "type" | "requestId"
 > & {
   requestId?: string;
+  signal?: AbortSignal;
 };
 
 export interface BySpaceWorkspaceListResult {
@@ -403,6 +404,8 @@ export interface BySpaceWorkspaceListResult {
   requestId: string;
   subscriptionId?: string | null;
   entries: BySpaceWorkspace[];
+  emptyProjects: FetchWorkspacesResponseMessage["payload"]["emptyProjects"];
+  sync?: FetchWorkspacesResponseMessage["payload"]["sync"];
   pageInfo: FetchWorkspacesResponseMessage["payload"]["pageInfo"];
 }
 
@@ -466,7 +469,7 @@ export interface BySpaceWorkspaceHandle {
   current(): BySpaceWorkspace | null;
   refresh(options?: { requestId?: string }): Promise<BySpaceWorkspace | null>;
   setTitle(title: string | null, requestId?: string): Promise<{ title: string | null }>;
-  /** Top-level keys replace; `null` removes the key. Needs a host with `entityMetadata`. */
+  /** Top-level keys replace; `null` removes the key. Requires workspace update support or `entityMetadata`. */
   setMetadata(patch: Record<string, JsonValue>): Promise<void>;
   setPinned(pinned: boolean): Promise<{ pinnedAt: string | null }>;
   /** `color` applies only when the label is new; an existing label keeps its own. */

@@ -85,6 +85,12 @@ func (p *peer) emit(kind string, payload result) {
 	p.offer(msg)
 }
 
+// Advertise only updates to existing workspaces. The broader entityMetadata
+// capability would also promise creation and updates on unrelated entities.
+func localWorkspaceMetadataUpdate(p *peer, current account) bool {
+	return p.private && p.account == "owner" && current.can("workspace.read") && current.can("workspace.manage")
+}
+
 func (a *access) serverInfo(p *peer) result {
 	current := a.caller(p)
 	name, _ := os.Hostname()
@@ -99,9 +105,10 @@ func (a *access) serverInfo(p *peer) result {
 		"permissions": current.Permissions, "currentAccount": current.summary(),
 		"currentCredentialId": credentialID,
 		"features": result{
-			"archiveHeads":        a.localArchiveReader(p),
-			"projectSuggestions":  p.private && p.account == "owner" && current.can("workspace.read"),
-			"pushTokenRevocation": true, "pushNotificationPreferences": true,
+			"workspaceMetadataUpdate": localWorkspaceMetadataUpdate(p, current),
+			"archiveHeads":            a.localArchiveReader(p),
+			"projectSuggestions":      p.private && p.account == "owner" && current.can("workspace.read"),
+			"pushTokenRevocation":     true, "pushNotificationPreferences": true,
 			"gitUnavailable": gitErr != nil,
 			"commitsList":    true, "commitBaseClassification": true,
 			"speechSettings": true, "localTtsUnavailable": !ttsReady(), "mcpServer": true, "mcpServerOAuth": true,
