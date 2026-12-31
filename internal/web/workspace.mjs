@@ -28,6 +28,7 @@ const groups = [
   ["git", "settings"],
   ["worktree", "worktree"],
 ];
+const preferencesOnly = process.argv.includes("--preferences");
 const usageOnly = process.argv.slice(2).includes("--catalog-usage");
 const shard = process.env.PLAYWRIGHT_SHARD;
 if (shard !== undefined && !/^[1-8]\/8$/.test(shard))
@@ -36,7 +37,7 @@ const selected = shard && groups[Number(shard[0]) - 1];
 const covers = (name) => !selected || selected[1] === name;
 const scenarios = selected ? [selected[0]] : ["git", "plain", "worktree"];
 if (covers("settings")) scenarios.push("usage");
-for (const scenario of usageOnly ? ["usage"] : scenarios) {
+for (const scenario of preferencesOnly ? ["git"] : usageOnly ? ["usage"] : scenarios) {
   const sandbox = mkdtempSync(path.join(tmpdir(), "byspace-ui-"));
   const bin = path.join(sandbox, "bin");
   const root = path.join(sandbox, "ExampleProject");
@@ -306,6 +307,12 @@ for (const scenario of usageOnly ? ["usage"] : scenarios) {
       await expect(page.getByTestId("provider-shown-model-opencode/fixture-free")).toHaveCount(0);
       console.log("PASS synthetic unconfigured OpenCode diagnosis and stale catalog removal");
       continue;
+    }
+    if (scenario === "git" && covers("settings")) {
+      const { preferences } = await import("./preferences.mjs");
+      await preferences({ page, origin, shots: process.env.BYSPACE_TEST_SHOTS });
+      if (preferencesOnly) continue;
+      await page.goto(origin);
     }
     await click("sidebar-add-project");
     if (scenario === "plain") {

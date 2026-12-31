@@ -23,10 +23,18 @@ func (s *shell) menu() {
 		m.AddRole(application.AppMenu)
 	}
 	file := m.AddSubmenu("File")
-	file.Add("New Window").OnClick(func(*application.Context) { s.open("", nil) })
+	newWindow := file.Add("New Window").OnClick(func(*application.Context) { s.open("", nil) })
 	m.AddRole(application.EditMenu)
 	m.AddRole(application.ViewMenu)
 	m.AddRole(application.WindowMenu)
+	if runtime.GOOS == "windows" {
+		newWindow.SetAccelerator("Ctrl+Shift+n")
+		// The workspace owns Ctrl+W for closing the current tab. Keep the
+		// native Close action available from Window without stealing that key.
+		if closeItem := m.FindByRole(application.CloseWindow); closeItem != nil {
+			closeItem.RemoveAccelerator()
+		}
+	}
 	s.app.Menu.Set(m)
 }
 
