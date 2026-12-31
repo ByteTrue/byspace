@@ -7,10 +7,11 @@ export async function reviewFilter({ page, origin, ui, click, sandbox, cli, firs
   mkdirSync(second);
   await page.goto(origin);
   await click("sidebar-add-project");
-  await ui("add-project-flow-input").fill(second);
+  await ui("add-project-flow-input").fill(second.slice(0, -3));
+  // The folder name also appears inside the search sheet before the project opens.
+  await click("add-project-flow-folder-" + encodeURIComponent(second));
   await click("add-project-flow-submit");
-  await page.getByText("Second Notes", { exact: true }).first().waitFor();
-  await click("sidebar-global-new-workspace");
+  await expect(ui("add-project-flow-input")).toBeHidden();
   const picker = ui("new-workspace-project-picker-trigger");
   await picker.waitFor();
   if (!(await picker.innerText()).includes("Second Notes")) {
