@@ -27,6 +27,10 @@ func TestUsageResponse(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.source, func(t *testing.T) {
+			missing := daemon.DecodeUsageResponse(tc.source, 0, nil)
+			if missing["status"] != "unavailable" || missing["windows"] != nil || missing["problem"].(map[string]any)["detail"] == "" {
+				t.Fatal(missing)
+			}
 			report := daemon.DecodeUsageResponse(tc.source, 200, []byte(tc.body))
 			b, err := json.Marshal(report)
 			if err != nil {

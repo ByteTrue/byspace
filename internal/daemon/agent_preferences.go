@@ -2,8 +2,10 @@ package daemon
 
 import (
 	"encoding/json"
-	"github.com/ByteTrue/byspace/internal/config"
+	"errors"
 	"strings"
+
+	"github.com/ByteTrue/byspace/internal/config"
 )
 
 func validEntries(v any, required []string, optional []string) bool {
@@ -77,6 +79,8 @@ func (a *access) agentPreferences(patch result) (result, error) {
 				}
 			}
 			continue
+		case "terminalProfiles":
+			return nil, errors.New("LOCAL_CONFIGURATION_REQUIRED: Terminal profiles contain executable commands. Edit daemon.terminalProfiles locally on the host.")
 		case "agentProfiles":
 			if !validEntries(v, []string{"id", "name", "provider"}, []string{"modeId", "model", "thinkingOptionId", "systemPrompt", "notes", "icon", "color"}) {
 				return nil, invalid

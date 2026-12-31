@@ -169,7 +169,9 @@ func (a *access) toolEntries(cwd string) []result {
 		if models := catalogModels(id, cfg, cached.models); models != nil {
 			row["models"] = models
 		}
-		if _, err := a.toolPath(id, tool, cfg); err != nil {
+		if cfg["enabled"] == false {
+			row["status"], row["error"] = "unavailable", "Provider disabled in host settings"
+		} else if _, err := a.toolPath(id, tool, cfg); err != nil {
 			row["status"], row["error"] = "unavailable", err.Error()
 		}
 		rows = append(rows, row)

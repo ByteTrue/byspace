@@ -13,7 +13,7 @@ import (
 // Status zero means that no authorized transport is available on this host.
 func DecodeUsageResponse(source string, status int, body []byte) result {
 	if status == 0 {
-		return noQuota("No authorized credential-free usage interface available for " + usageLabels[source])
+		return noQuota("This host cannot query " + usageLabels[source] + " usage. No usage data was retrieved.")
 	}
 	if status == 401 || status == 403 {
 		return result{"status": "unavailable", "problem": result{"kind": "rejected", "status": status}}

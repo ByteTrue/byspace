@@ -102,7 +102,7 @@ func parse(args []string) (options, error) {
 		}
 		switch a {
 		case "--cwd", "--workspace", "--profile", "--name", "--start", "--end":
-			if len(o.args) == 0 || (o.args[0] != "terminal" && o.args[0] != "script") || len(args) == 0 {
+			if len(o.args) == 0 || (o.args[0] != "terminal" && o.args[0] != "script" && !(o.args[0] == "worktree" && a == "--cwd")) || len(args) == 0 {
 				return o, errors.New("INVALID_OPTIONS: invalid terminal option")
 			}
 			o.args = append(o.args, a, args[0])
@@ -280,6 +280,9 @@ func run(ctx context.Context, o options, stdout io.Writer) (result, error) {
 	}
 	if o.cmd == "agent" {
 		return agentCommand(ctx, o)
+	}
+	if o.cmd == "provider" || o.cmd == "worktree" {
+		return localQuery(ctx, o)
 	}
 	if o.cmd == "workspace" && len(o.args) == 1 && o.args[0] == "ls" {
 		return daemon.Access(ctx, o.home, daemon.AccessRequest{Type: "fetch_workspaces_request"})

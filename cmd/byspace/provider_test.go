@@ -226,13 +226,16 @@ func TestProviderCommandApproval(t *testing.T) {
 }
 
 func TestProviderRuntimeCatalog(t *testing.T) {
-	_, c := toolFixture(t, "copilot", "agy")
+	f, c := toolFixture(t, "copilot", "agy")
 	got := toolConversation(t, c, "copilot", "hello")
 	id := got["agent"].(record)["id"].(string)
 	awaitProvider(t, c, id, "idle")
 	models := rpc(t, c, record{"type": "list_provider_models_request", "provider": "copilot"}, "list_provider_models_response")
 	if rows, _ := models["models"].([]any); len(rows) != 1 || rows[0].(record)["id"] != "fast" {
 		t.Fatal(models)
+	}
+	if rows, _ := f.ok("provider", "models", "copilot")["models"].([]any); len(rows) != 1 || rows[0].(record)["id"] != "fast" {
+		t.Fatal(rows)
 	}
 	sw := rpc(t, c, record{"type": "agent.provider.switch.request", "agentId": id, "provider": "antigravity", "model": "fast"}, "agent.provider.switch.response")
 	if sw["accepted"] != true || sw["agent"].(record)["provider"] != "antigravity" {
