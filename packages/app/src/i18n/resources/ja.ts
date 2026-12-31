@@ -1667,6 +1667,7 @@ export const ja: TranslationResources = {
       toasts: {
         hostDisconnected: "ホストが接続されていません",
         removeFailed: "一部のワークスペースの削除に失敗しました",
+        linkedWorktree: "このプロジェクトを削除する前に、関連するワークツリー「{{name}}」を個別にアーカイブしてください。ファイルは変更されていません。",
         updateHostToRemove: "プロジェクトを削除するにはホストを更新してください。",
       },
       empty: {

@@ -1664,6 +1664,7 @@ export const ko: TranslationResources = {
       toasts: {
         hostDisconnected: "호스트가 연결되어 있지 않습니다",
         removeFailed: "일부 워크스페이스를 제거하지 못했습니다",
+        linkedWorktree: "프로젝트를 제거하기 전에 연결된 작업 트리 “{{name}}”을 별도로 보관하세요. 변경된 파일이 없습니다.",
         updateHostToRemove: "프로젝트를 제거하려면 호스트를 업데이트하세요.",
       },
       empty: {

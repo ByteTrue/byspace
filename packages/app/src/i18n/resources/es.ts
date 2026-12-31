@@ -1672,6 +1672,7 @@ export const es: TranslationResources = {
       toasts: {
         hostDisconnected: "Hostno está conectado",
         removeFailed: "No se pudieron eliminar algunos espacios de trabajo",
+        linkedWorktree: "Archiva por separado el árbol de trabajo «{{name}}» antes de quitar este proyecto. No se modificó ningún archivo.",
         updateHostToRemove: "Actualiza el host para eliminar proyectos.",
       },
       empty: {

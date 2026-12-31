@@ -5096,6 +5096,7 @@ export const ServerInfoStatusPayloadSchema = z
         projectlessWorkspaces: z.boolean().optional(),
         // COMPAT(workspaceArchiveWarnings): added in v0.22.0, remove gate after 2027-06-15.
         workspaceArchiveWarnings: z.boolean().optional(),
+        projectRemovalRequiresArchivedWorktrees: z.boolean().optional(),
         // COMPAT(stableProjectIdentity): added in v0.1.109, remove gate after 2027-01-15.
         stableProjectIdentity: z.boolean().optional(),
         // COMPAT(workspaceScriptManagement): added in v0.1.105, remove gate after 2027-01-10.

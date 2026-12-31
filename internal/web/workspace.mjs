@@ -28,6 +28,7 @@ const groups = [
   ["git", "settings"],
   ["worktree", "worktree"],
 ];
+const projectRemoval = process.argv.includes("--project-removal");
 const paginationOnly = process.argv.includes("--archive-pages");
 const preferencesOnly = process.argv.includes("--preferences");
 const usageOnly = process.argv.slice(2).includes("--catalog-usage");
@@ -35,7 +36,7 @@ const shard = process.env.PLAYWRIGHT_SHARD;
 if (shard !== undefined && !/^[1-8]\/8$/.test(shard))
   throw new Error("Expected PLAYWRIGHT_SHARD 1/8 through 8/8");
 const selected = paginationOnly ? groups[2] : shard && groups[Number(shard[0]) - 1];
-const covers = (name) => !selected || selected[1] === name;
+const covers = (name) => !projectRemoval && (!selected || selected[1] === name);
 const scenarios = selected ? [selected[0]] : ["git", "plain", "worktree"];
 if (covers("settings")) scenarios.push("usage");
 for (const scenario of preferencesOnly ? ["git"] : usageOnly ? ["usage"] : scenarios) {
@@ -85,7 +86,7 @@ for (const scenario of preferencesOnly ? ["git"] : usageOnly ? ["usage"] : scena
             ["codex", "usage"],
             ["opencode", "acp"],
           ]
-        : process.argv.includes("--empty-import") || process.argv.includes("--static-pi")
+        : projectRemoval || process.argv.includes("--empty-import") || process.argv.includes("--static-pi")
           ? []
           : [["pi", "acp"]];
     for (const [name, fixture] of tools) {
@@ -340,6 +341,11 @@ for (const scenario of preferencesOnly ? ["git"] : usageOnly ? ["usage"] : scena
     await page.reload();
     await page.getByText("ExampleProject", { exact: true }).first().waitFor();
     assert.equal(cli("project", "ls").projects.length, 1);
+    if (projectRemoval && scenario === "plain") {
+      const { checkRemoval } = await import("./project-removal.mjs");
+      await checkRemoval({ page, click, cli, root, home });
+      continue;
+    }
     await click("sidebar-global-new-workspace");
     if (scenario !== "plain") {
       await click("workspace-create-isolation-trigger");
@@ -385,6 +391,15 @@ for (const scenario of preferencesOnly ? ["git"] : usageOnly ? ["usage"] : scena
       assert.equal(path.resolve(trees[0].worktreePath), loc);
       assert.equal(run(git, "worktree", "list", "--porcelain").match(/^worktree /gm).length, 2);
       console.log("PASS Worktree creation, project and workspace reload, CLI and Git agree");
+      if (projectRemoval) {
+        const { checkRemoval } = await import("./project-removal.mjs");
+        await checkRemoval({ page, click, cli, root, home, entry: entries[0], trees });
+      }
+      continue;
+    }
+    if (projectRemoval && scenario === "git") {
+      const { checkRemoval } = await import("./project-removal.mjs");
+      await checkRemoval({ page, click, cli, root, home, entry: entries[0] });
       continue;
     }
     assert.equal(path.resolve(entries[0].workspaceDirectory), root);

@@ -272,6 +272,23 @@ function mergeTargetForcePolicies(
   return targets;
 }
 
+function requiresSeparateWorktreeArchive(target: ProjectRemoveTarget): boolean {
+  return (
+    useSessionStore.getState().sessions[target.serverId]?.serverInfo?.features
+      ?.projectRemovalRequiresArchivedWorktrees === true
+  );
+}
+
+function linkedWorktree(target: ProjectRemoveTarget): string | undefined {
+  if (!requiresSeparateWorktreeArchive(target)) return;
+  const session = useSessionStore.getState().sessions[target.serverId];
+  for (const workspace of session.workspaces.values()) {
+    if (workspace.projectId === target.projectId && workspace.workspaceKind === "worktree") {
+      return workspace.name || workspace.id;
+    }
+  }
+}
+
 function confirmProjectRemoval(
   t: TFunction,
   input: {
@@ -281,14 +298,18 @@ function confirmProjectRemoval(
     warnings: readonly WarnedWorkspace[];
   },
 ): Promise<boolean> {
+  const preservesFiles = input.targets.every(requiresSeparateWorktreeArchive);
+  const message = formatProjectRemoveConfirmationMessage(t, {
+    projectName: input.projectName,
+    impact: getCurrentProjectRemoveImpact(input.targets),
+    // Hosts that never dispose worktrees use the file-preserving copy.
+    supportsArchiveWarnings: input.supportsArchiveWarnings && !preservesFiles,
+    warnings: input.warnings,
+  });
+  const extra = preservesFiles ? formatProjectArchiveWarnings(t, input.warnings) : "";
   return confirmDialog({
     title: t("sidebar.project.confirmations.removeTitle"),
-    message: formatProjectRemoveConfirmationMessage(t, {
-      projectName: input.projectName,
-      impact: getCurrentProjectRemoveImpact(input.targets),
-      supportsArchiveWarnings: input.supportsArchiveWarnings,
-      warnings: input.warnings,
-    }),
+    message: extra ? message + "\n\n" + extra : message,
     confirmLabel: t("sidebar.project.confirmations.removeConfirm"),
     cancelLabel: t("sidebar.project.confirmations.cancel"),
     destructive: true,
@@ -317,6 +338,15 @@ async function runProjectRemovalFlow(input: {
     return "failed";
   }
 
+  const worktree = hosts.map(linkedWorktree).find(Boolean);
+  if (worktree) {
+    const reason = t("sidebar.project.toasts.linkedWorktree", { name: worktree });
+    showError(
+      [reason, formatProjectArchiveWarnings(t, inspected.warnings)].filter(Boolean).join("\n\n"),
+    );
+    return "failed";
+  }
+
   const confirmed = await confirmProjectRemoval(t, {
     projectName: displayName,
     targets: hosts,
@@ -342,6 +372,17 @@ async function runProjectRemovalFlow(input: {
     setRemoving(false);
     if (!isActive()) return "canceled";
 
+    // A worktree may have appeared after the preview. Never offer force for
+    // a project whose host requires separate worktree archival.
+    if (outcome.blockedHosts.some(requiresSeparateWorktreeArchive)) {
+      const warnings = mapBlockedHostsToWarnedWorkspaces(outcome.blockedHosts);
+      showError(
+        [t("sidebar.project.toasts.removeFailed"), formatProjectArchiveWarnings(t, warnings)]
+          .filter(Boolean)
+          .join("\n\n"),
+      );
+      return "failed";
+    }
     const retryTargets: ProjectRemoveTarget[] = outcome.blockedHosts.map(
       ({ serverId, projectId }) => ({ serverId, projectId, force: true }),
     );

@@ -1661,6 +1661,7 @@ export const en = {
       toasts: {
         hostDisconnected: "Host is not connected",
         removeFailed: "Failed to remove some workspaces",
+        linkedWorktree: "Archive the linked worktree “{{name}}” separately before removing this project. No files were changed.",
         updateHostToRemove: "Update the host to remove projects.",
       },
       empty: {

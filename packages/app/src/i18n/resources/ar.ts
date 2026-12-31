@@ -1715,6 +1715,7 @@ export const ar: TranslationResources = {
       toasts: {
         hostDisconnected: "Host غير متصل",
         removeFailed: "فشل في إزالة بعض مساحات العمل",
+        linkedWorktree: "أرشف شجرة العمل المرتبطة «{{name}}» بشكل منفصل قبل إزالة المشروع. لم تتغير أي ملفات.",
         updateHostToRemove: "قم بتحديث Host لإزالة المشاريع.",
       },
       empty: {

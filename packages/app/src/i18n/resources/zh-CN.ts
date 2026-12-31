@@ -1655,6 +1655,7 @@ export const zhCN: TranslationResources = {
       toasts: {
         hostDisconnected: "主机未连接",
         removeFailed: "部分工作区移除失败",
+        linkedWorktree: "请先单独归档关联的工作树“{{name}}”，再移除项目。未更改任何文件。",
         updateHostToRemove: "更新主机以移除项目。",
       },
       empty: {
