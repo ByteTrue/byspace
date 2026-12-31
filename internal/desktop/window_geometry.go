@@ -49,8 +49,10 @@ func (w windowState) clamp(screens []*application.Screen) windowState {
 		}
 		width := min(*w.X+w.Width, a.X+a.Width) - max(*w.X, a.X)
 		height := min(*w.Y+w.Height, a.Y+a.Height) - max(*w.Y, a.Y)
-		if width >= 100 && height >= 80 && width*height > best {
-			best = width * height
+		// Electron supplies the primary screen first. Wails enumeration may differ.
+		area := width * height
+		if width >= 100 && height >= 80 && (area > best || (area == best && screen.IsPrimary)) {
+			best = area
 			target = a
 		}
 	}

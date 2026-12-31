@@ -11,6 +11,17 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
+func TestLocalWindowGeometryPrimaryTie(t *testing.T) {
+	primary := &application.Screen{IsPrimary: true, WorkArea: application.Rect{Width: 1000, Height: 800}}
+	left := &application.Screen{WorkArea: application.Rect{X: -1000, Width: 1000, Height: 800}}
+	for _, screens := range [][]*application.Screen{{left, primary}, {primary, left}} {
+		w := normalState(application.Rect{X: -300, Y: 50, Width: 600, Height: 400}).clamp(screens)
+		if w.X == nil || *w.X != 0 {
+			t.Error("expected primary in equal overlap")
+		}
+	}
+}
+
 func TestLocalWindowGeometryClamp(t *testing.T) {
 	primary := &application.Screen{IsPrimary: true, WorkArea: application.Rect{Width: 1200, Height: 760}}
 	left := &application.Screen{WorkArea: application.Rect{X: -1000, Y: 20, Width: 1000, Height: 700}}

@@ -30,14 +30,15 @@ type Target = {
   receiverKey: string;
   report: (event: string) => void;
   disabled?: boolean;
+  busy?: boolean;
 };
-function Receiver({ receiverKey, report, disabled }: Target) {
+function Receiver({ receiverKey, report, disabled, busy }: Target) {
   useFileDrop(
     {
       onGenericFiles: (items) => report("files:" + items.length),
       onFiles: (items) => report("images:" + items.length),
     },
-    { receiverKey, disabled },
+    { receiverKey, disabled, busy },
   );
   return null;
 }
@@ -61,6 +62,9 @@ for (const scenario of [
   "unmount",
   "replace-during-image",
   "busy-after-generic",
+  "disable-image",
+  "cancel-then-enable-image",
+  "disable-mixed",
 ]) {
   test("pending local drop " + scenario, async () => {
     let finish!: () => void;
@@ -83,12 +87,15 @@ for (const scenario of [
       new File(["sample"], "sample.txt", { type: "text/plain" }),
       new File(["synthetic"], "sample.png", { type: "image/png" }),
     ];
+    const imageOnly = scenario === "disable-image" || scenario === "cancel-then-enable-image";
+    if (imageOnly) files.shift();
     fireEvent.drop(view.container.firstChild!, {
       dataTransfer: { files, types: ["Files"] },
     });
     expect(mocks.prepareDrop).toHaveBeenCalledOnce();
     const later =
-      scenario === "replace-during-image" || scenario === "busy-after-generic";
+      scenario === "replace-during-image" || scenario === "busy-after-generic" ||
+      imageOnly || scenario === "disable-mixed";
     if (scenario === "unmount") view.unmount();
     else if (!later)
       view.rerender(
@@ -106,13 +113,16 @@ for (const scenario of [
         <Zone
           receiverKey={scenario === "replace-during-image" ? "b" : "a"}
           report={next}
-          disabled={scenario === "busy-after-generic"}
+          disabled={imageOnly || scenario === "disable-mixed"}
+          busy={scenario === "busy-after-generic"}
         />,
       );
+    if (scenario === "cancel-then-enable-image")
+      view.rerender(<Zone receiverKey="a" report={next} />);
     await act(async () => {
       finishImage();
     });
-    expect(first.mock.calls.flat()).toEqual(later ? ["files:2"] : []);
+    expect(first.mock.calls.flat()).toEqual(later ? [imageOnly ? "files:1" : "files:2"] : []);
     expect(next.mock.calls.flat()).toEqual(
       scenario === "redraw"
         ? ["files:2", "images:1"]

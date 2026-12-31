@@ -129,6 +129,15 @@ func New(home string) (*Host, error) {
 	if !validPreferenceDocument(b) || json.Unmarshal(b, &next) != nil || !next.validPreferences() {
 		// Preserve the original for recovery. Never opt the user into background
 		// management or automatic updates because a preference could not be read.
+		// Recover only an explicit, independently valid notification opt-out.
+		// Never reuse the partially decoded settings or coerce other types.
+		var doc fields
+		if utf8.Valid(b) && json.Unmarshal(b, &doc) == nil {
+			notifications, _ := doc["notifications"].(fields)
+			if notifications["playSound"] == false {
+				h.settings.Notifications.PlaySound = false
+			}
+		}
 		h.settings.Daemon.Manage = false
 		h.settings.Updates.Mode = "off"
 		h.preferenceWarning = "Desktop preferences in desktop.json are invalid. The file has been preserved. Temporary settings are read-only, with automatic updates and built-in daemon management off. Repair the file and restart BySpace."

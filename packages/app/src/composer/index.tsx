@@ -2395,7 +2395,11 @@ function ComposerContentImpl({
       onFiles: handleImagesDropped,
       onGenericFiles: handleGenericFilesDropped,
     },
-    { disabled: isDropDisabled, receiverKey: JSON.stringify([serverId, workspaceId, agentId]) },
+    {
+      disabled: isSubmitting || !mode.showAttachments,
+      busy: isUploadingFile || isAttachingImages,
+      receiverKey: JSON.stringify([serverId, workspaceId, agentId]),
+    },
   );
   useWorkspaceFileDrop({
     serverId,
