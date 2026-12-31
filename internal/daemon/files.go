@@ -163,6 +163,8 @@ func (a *access) fileFrame(p *peer, raw []byte) bool {
 	if json.Unmarshal(raw, &r) != nil {
 		return false
 	}
+	// Expo sends slash-separated Windows paths. Preserve all components for validation.
+	r.Cwd = filepath.FromSlash(r.Cwd)
 	perm := "workspace.read"
 	switch r.Type {
 	case "fs.entry.create.request", "fs.entry.delete.request", "fs.entry.rename.request", "fs.entry.duplicate.request", "file.upload.request", "fs.file.write.request":

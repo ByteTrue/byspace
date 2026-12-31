@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -53,6 +54,7 @@ func (a *access) providerHistory(p *peer, r agentRead, raw []byte) {
 		NewWorkspace                                                               bool
 	}
 	json.Unmarshal(raw, &req)
+	req.Cwd = filepath.FromSlash(req.Cwd)
 	importing := r.Type == "import_agent_request"
 	permission := "workspace.read"
 	if importing {

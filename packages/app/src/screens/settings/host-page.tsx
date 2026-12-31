@@ -903,6 +903,7 @@ function AppendSystemPromptRow({ serverId }: { serverId: string }) {
   const { config, patchConfig } = useDaemonConfig(serverId);
   const persistedPrompt = config?.appendSystemPrompt ?? "";
   const [draft, setDraft] = useState(persistedPrompt);
+  const [resetKey, setResetKey] = useState(0);
   const [isEditing, setIsEditing] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const header = useMemo<SheetHeader>(
@@ -946,6 +947,7 @@ function AppendSystemPromptRow({ serverId }: { serverId: string }) {
   }, [draft, isConnected, isSaving, patchConfig]);
 
   const handleReset = useCallback(() => {
+    setResetKey((key) => key + 1);
     setDraft(persistedPrompt);
   }, [persistedPrompt]);
 
@@ -978,6 +980,7 @@ function AppendSystemPromptRow({ serverId }: { serverId: string }) {
             multiline
             numberOfLines={4}
             testID="host-page-append-system-prompt-input"
+            resetKey={resetKey}
             accessibilityLabel={t("settings.host.orchestration.systemPrompt.accessibilityLabel")}
             initialValue={draft}
             onChangeText={setDraft}

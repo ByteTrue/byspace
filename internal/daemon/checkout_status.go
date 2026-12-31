@@ -32,6 +32,7 @@ func (a *access) checkoutFrame(p *peer, raw []byte) bool {
 	if json.Unmarshal(raw, &r) != nil {
 		return false
 	}
+	r.Cwd = filepath.FromSlash(r.Cwd)
 	write := false
 	switch r.Type {
 	case "checkout_commit_request", "checkout_switch_branch_request", "checkout.rename_branch.request", "checkout_merge_request", "checkout_merge_from_base_request", "stash_save_request", "stash_pop_request", "checkout.discard_changes.request":

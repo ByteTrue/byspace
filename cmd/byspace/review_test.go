@@ -25,7 +25,7 @@ func TestReviewStatus(t *testing.T) {
 	f.create(record{"kind": "directory", "path": f.root})
 	f.git("switch", "-c", "feature")
 	f.write("app/example.txt", "two\n")
-	s := f.checkout("checkout_status_request", f.root, nil)
+	s := f.checkout("checkout_status_request", filepath.ToSlash(f.root), nil)
 	if s["isDirty"] != true || s["currentBranch"] != "feature" || s["repoRoot"] != f.root || s["hasConflicts"] != false || s["headShortSha"] != f.git("rev-parse", "--short", "HEAD") {
 		t.Fatal(s)
 	}
@@ -107,7 +107,7 @@ func TestReviewMerge(t *testing.T) {
 	if got["success"] != false || got["error"].(record)["code"] != "MERGE_CONFLICT" {
 		t.Fatal(got)
 	}
-	s := f.checkout("checkout_status_request", f.root, nil)
+	s := f.checkout("checkout_status_request", filepath.ToSlash(f.root), nil)
 	if s["hasConflicts"] != true || s["conflictedCount"] != float64(1) {
 		t.Fatal(s)
 	}

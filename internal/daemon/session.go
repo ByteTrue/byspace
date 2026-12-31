@@ -101,7 +101,7 @@ func (a *access) serverInfo(p *peer) result {
 			"terminalCollection": true, "terminal-restore-modes": true, "terminal-size-ownership": true, "workspaceTerminals": true, "terminalCreateWithId": true, "terminalsSurviveRestart": true,
 			"usageSources":      true,
 			"creationLifecycle": true, "agentRequestReceipts": true, "workspaceRequestReceipts": true,
-			"providersSnapshot": true, "providersSnapshotCwd": true, "providerInstallation": true,
+			"providersSnapshot": true, "providersSnapshotCwd": true, "importSessionWorkspaceTarget": true, "providerInstallation": true,
 			"checkoutRemoteOps": true, "checkoutRefresh": true, "checkoutDiscardChanges": true, "forgeCheckDetails": true, "forgeProviders": true, "diffSubscription": true, "checkoutDiffAll": true,
 			"fxProvider": true, "gooseProvider": true, "hermesProvider": true, "hopliteProvider": true,
 			"providerOrder": true, "providerInstances": true, "providerRemoval": true, "providerShownModels": true,

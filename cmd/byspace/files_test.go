@@ -18,7 +18,7 @@ func TestExplorerSharedFiles(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "note.txt"), []byte("hello"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	read := record{"type": "file_explorer_request", "cwd": root, "mode": "file", "path": "note.txt"}
+	read := record{"type": "file_explorer_request", "cwd": filepath.ToSlash(root), "mode": "file", "path": "note.txt"}
 	if rpc(t, c, read, "file_explorer_response")["error"] == nil {
 		t.Fatal("unselected directory")
 	}
