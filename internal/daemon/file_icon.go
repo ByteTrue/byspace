@@ -107,6 +107,9 @@ func uploadedProjectIcon(data string) (avatar, string) {
 	}
 
 	if bytes.HasPrefix(b, []byte{0, 0, 1, 0}) {
+		if bitmapIconPixels(b) != nil {
+			return avatar{Data: base64.StdEncoding.EncodeToString(b), MIME: "image/x-icon"}, ""
+		}
 		b = projectIconPNGFrame(b)
 		if b == nil {
 			return avatar{}, iconFormatError
@@ -323,6 +326,9 @@ func automaticImage(name string, b []byte) *avatar {
 	mime := http.DetectContentType(b)
 	switch {
 	case mime == "image/x-icon":
+		if bitmapIconPixels(b) != nil {
+			return &avatar{Data: base64.StdEncoding.EncodeToString(b), MIME: mime}
+		}
 		b = projectIconPNGFrame(b)
 		if b == nil {
 			return nil

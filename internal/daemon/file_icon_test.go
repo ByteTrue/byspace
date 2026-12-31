@@ -119,10 +119,14 @@ func TestLocalProjectIconUpload(t *testing.T) {
 }
 
 func TestLocalProjectIconPersistence(t *testing.T) {
+	checkIconPersistence(t, iconICO(t, iconPNG(t, 32, 32)), iconPNG(t, 32, 32), iconPNG(t, 16, 16), "image/png")
+}
+
+func checkIconPersistence(t *testing.T, fileBytes, auto, custom []byte, mime string) {
 	home, root := t.TempDir(), t.TempDir()
 	file := filepath.Join(home, "icons.db")
-	auto, custom := iconPNG(t, 32, 32), iconPNG(t, 16, 16)
-	if e := os.WriteFile(filepath.Join(root, "favicon.ico"), iconICO(t, auto), 0600); e != nil {
+
+	if e := os.WriteFile(filepath.Join(root, "favicon.ico"), fileBytes, 0600); e != nil {
 		t.Fatal(e)
 	}
 	// Close the synthetic DB between edits and reads.
@@ -174,7 +178,7 @@ func TestLocalProjectIconPersistence(t *testing.T) {
 					v = *i
 				}
 			}
-			if v.MIME != "image/png" || v.Data != base64.StdEncoding.EncodeToString(want) {
+			if v.MIME != mime || v.Data != base64.StdEncoding.EncodeToString(want) {
 				t.Fatalf("unexpected restored icon %q", v.MIME)
 			}
 			var rev sql.NullString
