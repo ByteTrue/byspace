@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -37,7 +38,7 @@ type directoryRequest struct {
 	WorkspaceID, ProjectID, Title        string
 	Source                               workspaceSource
 	Agent, Subscribe                     json.RawMessage
-	Metadata, Patch                      result
+	Metadata, Patch                      metadataObject
 	Pinned                               bool
 	Sync                                 *struct {
 		Generation string
@@ -154,18 +155,29 @@ type directoryTx struct {
 	copyAllowed            bool
 	projectHead, labelHead int64
 	*sql.Tx
-	a           *access
-	labelEvent  result
-	events      []result
-	changes     []result
-	abortTree   func()
-	createdDir  string
-	disposeID   string
-	disposeTree func() error
-	treePath    string
-	treeID      string
-	generation  string
-	head        int64
+	a             *access
+	labelEvent    result
+	events        []result
+	changes       []result
+	abortTree     func()
+	createdDir    string
+	projectFolder os.FileInfo
+	disposeID     string
+	disposeTree   func() error
+	treePath      string
+	treeID        string
+	generation    string
+	head          int64
+}
+
+// Called only for the leaf created by this request. Rmdir never removes a file
+// or a nonempty directory, even if a writer arrived during registration.
+func (d *directoryTx) registrationFailure(path string) result {
+	msg := "Failed to register project. Directory retained."
+	if current, err := os.Lstat(path); err == nil && current.IsDir() && d.projectFolder != nil && os.SameFile(d.projectFolder, current) && syscall.Rmdir(path) == nil {
+		msg = "Failed to register project"
+	}
+	return result{"error": msg, "errorCode": "registration_failed", "directoryPath": path, "project": nil}
 }
 
 func (a *access) directory(p *peer, r directoryRequest) (result, error) {
@@ -191,14 +203,28 @@ func (a *access) directory(p *peer, r directoryRequest) (result, error) {
 		}
 		return suggestions(r), nil
 	}
+	storageFailure := func(err error) (result, error) {
+		var field, msg string
+		switch r.Type {
+		case "workspace.title.set.request":
+			field, msg = "title", "Failed to set workspace title"
+		case "workspace.pin.set.request":
+			field, msg = "pinnedAt", "Failed to pin workspace"
+		case "workspace.metadata.update.request":
+			field, msg = "metadata", "Failed to update workspace metadata"
+		default:
+			return nil, err
+		}
+		return result{"workspaceId": r.WorkspaceID, "accepted": false, field: nil, "error": msg}, nil
+	}
 	tx, err := a.db.Begin()
 	if err != nil {
-		return nil, err
+		return storageFailure(err)
 	}
 	defer tx.Rollback()
 	d := directoryTx{Tx: tx, a: a, copyAllowed: p != nil && p.account == "owner" && a.caller(p).can("workspace.read") && a.caller(p).can("workspace.write")}
 	if err = tx.QueryRow("SELECT generation,head,project_head,label_head FROM directory_state").Scan(&d.generation, &d.head, &d.projectHead, &d.labelHead); err != nil {
-		return nil, err
+		return storageFailure(err)
 	}
 	defer func() {
 		if d.abortTree != nil {
@@ -218,13 +244,16 @@ func (a *access) directory(p *peer, r directoryRequest) (result, error) {
 			out["error"] = "Failed to add project"
 			return out, nil
 		}
-		return nil, err
+		return storageFailure(err)
 	}
 	if r.Type == "paseo_worktree_archive_request" && out["success"] != true {
 		return out, nil
 	}
 	if err = tx.Commit(); err != nil {
-		return nil, err
+		if r.Type == "project.create_directory.request" && d.projectFolder != nil {
+			return d.registrationFailure(str(out["directoryPath"])), nil
+		}
+		return storageFailure(err)
 	}
 	createdTree := d.abortTree != nil
 	d.abortTree = nil
@@ -419,18 +448,15 @@ func (d *directoryTx) run(r directoryRequest) (result, error) {
 			created, statErr := os.Lstat(path)
 			var project result
 			var e error
-			if statErr == nil && created.IsDir() {
+			// Windows loads file IDs lazily. Resolve it now, before registering.
+			if statErr == nil && created.IsDir() && os.SameFile(created, created) {
+				d.projectFolder = created
 				project, e = d.project(path)
 			} else {
 				e = errors.New("new project directory unavailable")
 			}
 			if e != nil {
-				out["errorCode"] = "registration_failed"
-				out["error"] = "Failed to register project. Directory retained."
-				if current, stat := os.Lstat(path); stat == nil && statErr == nil && current.IsDir() && os.SameFile(created, current) && os.Remove(path) == nil {
-					out["error"] = "Failed to register project"
-				}
-				return out, e
+				return d.registrationFailure(path), e
 			}
 			out["project"] = project
 			return out, nil

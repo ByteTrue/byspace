@@ -195,7 +195,25 @@ func (a *access) agentFrame(p *peer, raw []byte) bool {
 		}
 		return true
 	case "fetch_agent_history_request", "fetch_agents_request":
+		if r.Type == "fetch_agent_history_request" {
+			// Only the passive list defaults to including archived records. Keep
+			// explicit false (and malformed/null values) restrictive.
+			var params struct {
+				Filter struct{ IncludeArchived json.RawMessage }
+			}
+			if json.Unmarshal(raw, &params) == nil && len(params.Filter.IncludeArchived) == 0 {
+				r.Filter.IncludeArchived = true
+			}
+		}
 		out, err = a.agentList(r)
+		if err != nil && r.Type == "fetch_agent_history_request" {
+			code := "fetch_agent_history_failed"
+			if errors.Is(err, errDirectoryCursor) {
+				code = "invalid_cursor"
+			}
+			fail(code)
+			return true
+		}
 		if err == nil && len(r.Subscribe) > 0 {
 			topic := "agents"
 			if r.Filter.IncludeBackground {

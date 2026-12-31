@@ -60,6 +60,16 @@ func (d *directoryTx) storeWorkspace(w result, archive any) error {
 	d.head++
 	w["syncSeq"] = d.head
 	w["updatedAt"] = nowISO()
+	// A rename or label edit must not alphabetize unchanged metadata.
+	if _, ok := w["metadata"].(result); ok {
+		original, e := d.storedMetadata(str(w["id"]))
+		if e != nil {
+			return e
+		}
+		if len(original) > 0 {
+			w["metadata"] = original
+		}
+	}
 	data, err := json.Marshal(w)
 	if err != nil {
 		return err
@@ -122,17 +132,11 @@ func (d *directoryTx) workspace(r directoryRequest) (result, error) {
 		}
 		out["pinnedAt"] = w["pinnedAt"]
 	case "workspace.metadata.update.request":
-		meta, _ := w["metadata"].(result)
-		if meta == nil {
-			meta = result{}
+		original, e := d.storedMetadata(r.WorkspaceID)
+		if e != nil {
+			return nil, e
 		}
-		for k, v := range r.Patch {
-			if v == nil {
-				delete(meta, k)
-			} else {
-				meta[k] = v
-			}
-		}
+		meta := patchMetadata(original, json.RawMessage(r.Patch))
 		out["metadata"], w["metadata"] = meta, meta
 	default:
 		return nil, invalid
@@ -228,7 +232,7 @@ func (d *directoryTx) createWorkspace(r directoryRequest) (result, error) {
 	}
 	w["name"], w["workspaceDirectory"] = name, path
 	if r.Metadata != nil {
-		w["metadata"] = r.Metadata
+		w["metadata"] = json.RawMessage(r.Metadata)
 	}
 	out["workspace"] = w
 	return out, d.storeWorkspace(w, nil)
@@ -258,6 +262,13 @@ func (d *directoryTx) workspaces(r directoryRequest) (result, error) {
 		var w result
 		if err = decodeWorkspace(b, &w); err != nil {
 			return nil, err
+		}
+		if r.Filter.Query != "" && w["metadata"] != nil {
+			var raw struct{ Metadata json.RawMessage }
+			if err = json.Unmarshal(b, &raw); err != nil {
+				return nil, err
+			}
+			w["metadata"] = raw.Metadata
 		}
 		if !r.Filter.matches(w) {
 			continue

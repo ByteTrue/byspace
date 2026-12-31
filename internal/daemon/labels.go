@@ -88,7 +88,7 @@ func (d *directoryTx) labels(r directoryRequest) (result, error) {
 		return result{"label": result{"name": name, "color": color}, "workspaceLabels": labels}, d.publishLabel()
 	}
 	out := result{"affectedWorkspaceCount": 0}
-	if !found {
+	if !found && r.Type != "workspace.label.delete.inspect.request" {
 		if r.Type == "workspace.label.update.request" {
 			return nil, errors.New("label_not_found: Label not found")
 		}

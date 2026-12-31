@@ -5,11 +5,12 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"time"
+
+	"golang.org/x/text/collate"
+	"golang.org/x/text/language"
 )
 
 type workspaceSort struct {
@@ -35,39 +36,13 @@ func workspaceMatchClass(w result, query string) int {
 			fields = append(fields, str(v))
 		}
 	}
-	remaining := 64
-	var visit func(any, int)
-	visit = func(v any, depth int) {
-		if remaining == 0 {
-			return
+	if w["metadata"] != nil {
+		raw, ok := w["metadata"].(json.RawMessage)
+		if !ok {
+			raw, _ = json.Marshal(w["metadata"])
 		}
-		switch x := v.(type) {
-		case string, float64, bool, json.Number:
-			if text := strings.TrimSpace(fmt.Sprint(x)); text != "" {
-				fields = append(fields, text)
-				remaining--
-			}
-		case []any:
-			if depth < 2 {
-				for _, child := range x {
-					if remaining == 0 {
-						break
-					}
-					visit(child, depth+1)
-				}
-			}
-		case result:
-			if depth < 2 {
-				for _, key := range slices.Sorted(maps.Keys(x)) {
-					if remaining == 0 {
-						break
-					}
-					visit(x[key], depth+1)
-				}
-			}
-		}
+		fields = append(fields, metadataSearchFields(raw)...)
 	}
-	visit(w["metadata"], -1)
 	return historyClass(tokens, fields...)
 }
 
@@ -118,7 +93,7 @@ func workspaceKey(w result, r directoryRequest) directoryPageKey {
 	return k
 }
 
-func (k directoryPageKey) compare(other directoryPageKey) int {
+func (k directoryPageKey) compare(other directoryPageKey, names *collate.Collator) int {
 	if len(k.Sort) == 0 {
 		if k.Rank != nil && other.Rank != nil && *k.Rank != *other.Rank {
 			return cmp.Compare(*k.Rank, *other.Rank)
@@ -130,6 +105,9 @@ func (k directoryPageKey) compare(other directoryPageKey) int {
 	for _, s := range k.Sort {
 		a, b := k.Values[s.Key], other.Values[s.Key]
 		n := strings.Compare(str(a), str(b))
+		if s.Key == "name" {
+			n = names.CompareString(str(a), str(b))
+		}
 		if av, ok := a.(float64); ok {
 			bv, _ := b.(float64)
 			n = cmp.Compare(av, bv)
@@ -193,6 +171,8 @@ func passiveHistoryPage(r agentRead, entries []result) (result, error) {
 	})
 }
 
+var errDirectoryCursor = errors.New("invalid_cursor: Invalid directory cursor for this sort")
+
 func directoryPage(entries []result, sort []workspaceSort, hasQuery bool, limit int, token string, makeKey func(result) directoryPageKey) (result, error) {
 	if limit == 0 {
 		limit = 200
@@ -211,7 +191,7 @@ func directoryPage(entries []result, sort []workspaceSort, hasQuery bool, limit 
 		if err != nil || json.Unmarshal(raw, &cursor) != nil || cursor.ID == "" || !slices.Equal(cursor.Sort, sort) ||
 			(len(sort) == 0 && (cursor.Mode != "workspace_discovery" || cursor.HasQuery != hasQuery || cursor.HasQuery != (cursor.Rank != nil))) ||
 			(len(sort) > 0 && (cursor.Mode != "" || cursor.Values == nil)) {
-			return nil, errors.New("invalid_cursor: Invalid directory cursor for this sort")
+			return nil, errDirectoryCursor
 		}
 	}
 	type ranked struct {
@@ -222,10 +202,18 @@ func directoryPage(entries []result, sort []workspaceSort, hasQuery bool, limit 
 	for _, w := range entries {
 		rows = append(rows, ranked{w, makeKey(w)})
 	}
-	slices.SortFunc(rows, func(a, b ranked) int { return a.key.compare(b.key) })
+	// Match the reference Windows Node en-US locale for workspace names.
+	var names *collate.Collator
+	for _, s := range sort {
+		if s.Key == "name" {
+			names = collate.New(language.AmericanEnglish)
+			break
+		}
+	}
+	slices.SortFunc(rows, func(a, b ranked) int { return a.key.compare(b.key, names) })
 	total := len(rows)
 	if token != "" {
-		for len(rows) > 0 && rows[0].key.compare(cursor) <= 0 {
+		for len(rows) > 0 && rows[0].key.compare(cursor, names) <= 0 {
 			rows = rows[1:]
 		}
 	}
