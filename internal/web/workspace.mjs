@@ -192,7 +192,11 @@ try {
     .first()
     .click();
   await page.getByText("Synthetic import reply", { exact: false }).first().waitFor();
-  assert.equal(cli("workspace", "ls").entries[0].id, entries[0].id);
+  const imported = cli("agent", "ls").entries;
+  assert.equal(imported.length, 1);
+  assert.equal(imported[0].agent.workspaceId, entries[0].id);
+  assert.equal(imported[0].agent.provider, "pi");
+  assert.equal(cli("workspace", "ls").entries.length, 1);
   await page.goto(origin + "/settings/general");
   await ui("settings-sidebar").waitFor();
   if (!(await ui("settings-host-section-tools").isVisible()))
