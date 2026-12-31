@@ -1,4 +1,4 @@
-import * as Clipboard from "expo-clipboard";
+import { copyToClipboard } from "@/utils/copy-to-clipboard";
 import ChevronRight from "lucide-react-native/icons/chevron-right";
 import Copy from "lucide-react-native/icons/copy";
 import type { TFunction } from "i18next";
@@ -148,7 +148,7 @@ function FaultSheet({
   const toast = useToast();
   const message = fault?.message ?? "";
   const handleCopy = useCallback(() => {
-    void Clipboard.setStringAsync(message)
+    void copyToClipboard(message)
       .then(() => toast.copied())
       .catch(() => toast.error(t("common.errors.unableToCopy")));
   }, [message, t, toast]);

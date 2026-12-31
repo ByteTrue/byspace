@@ -123,6 +123,17 @@ describe("provider row summary", () => {
     });
   });
 
+  it("preserves an explicit configuration error even for an unavailable provider", () => {
+    const message = "Unsupported tool restriction or instance settings";
+    expect(readRowSummary(entry({ status: "unavailable", error: message }), oldHost)).toEqual({
+      kind: "failing",
+      message,
+    });
+    expect(
+      readRowSummary(entry({ status: "unavailable", error: "OpenCode CLI not found" }), oldHost),
+    ).toEqual({ kind: "notInstalled" });
+  });
+
   it("reports the provider's error", () => {
     expect(
       readRowSummary(entry({ status: "error", error: " opencode exited with code 1 " }), oldHost),

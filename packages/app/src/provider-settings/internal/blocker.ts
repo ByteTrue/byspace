@@ -3,6 +3,15 @@ import type { ProviderInstallationState } from "@/components/provider-installati
 import type { SettingsRowHintStatus } from "@/components/settings";
 import type { ProviderEntry } from "./provider-config";
 
+// Older hosts reported unavailable with no further detail for missing CLIs.
+// Newer hosts can also reject configuration before attempting a lookup.
+export function reportsMissingCli(entry: Pick<ProviderEntry, "status" | "error">): boolean {
+  return (
+    entry.status === "unavailable" &&
+    (!entry.error?.trim() || /\bCLI not found\b/i.test(entry.error))
+  );
+}
+
 /** What keeps a provider from running. */
 export type Blocker =
   | { kind: "notInstalled" }
@@ -26,8 +35,8 @@ export function readBlocker(
   const inspection = state.status === "ready" ? state.installation?.inspection : undefined;
   if (inspection?.status === "not_installed") return { kind: "notInstalled" };
   if (!entry.enabled) return { kind: "disabled" };
-  if (entry.status === "unavailable") return { kind: "notInstalled" };
-  if (entry.status === "error") {
+  if (reportsMissingCli(entry)) return { kind: "notInstalled" };
+  if (entry.status === "error" || entry.status === "unavailable") {
     if (missingSecret !== null) return { kind: "secretRequired", field: missingSecret };
     return { kind: "failing", message: entry.error?.trim() || null };
   }
@@ -39,6 +48,7 @@ export function readBlocker(
  * installed has nothing to turn on: the picker leaves it out already.
  */
 export function canSetEnabled(entry: ProviderEntry, state: ProviderInstallationState): boolean {
+  if (entry.enabled && entry.status === "unavailable") return false;
   return readBlocker(entry, state, null)?.kind !== "notInstalled";
 }
 

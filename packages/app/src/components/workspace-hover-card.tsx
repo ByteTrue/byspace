@@ -32,6 +32,7 @@ import { PullRequestStateIcon } from "@/git/pull-request-state-icon";
 import type { SidebarWorkspaceEntry } from "@/hooks/use-sidebar-workspaces-list";
 import type { PrHint } from "@/git/use-pr-status-query";
 import { openExternalUrl } from "@/utils/open-external-url";
+import { useToast } from "@/contexts/toast-api-context";
 import { copyToClipboard } from "@/utils/copy-to-clipboard";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
@@ -203,13 +204,20 @@ function CopyableInfoRow({
     event.stopPropagation();
   }, []);
 
+  const { t } = useTranslation();
+  const toast = useToast();
   const handlePress = useCallback(() => {
-    void copyToClipboard(copyValue);
-    setCopied(true);
-    setTimeout(() => {
-      setCopied(false);
-    }, 2000);
-  }, [copyValue]);
+    void copyToClipboard(copyValue).then(
+      () => {
+        setCopied(true);
+        setTimeout(() => setCopied(false), 2000);
+      },
+      () => {
+        setCopied(false);
+        toast.error(t("common.errors.unableToCopy"));
+      },
+    );
+  }, [copyValue, t, toast]);
 
   const handleHoverIn = useCallback(() => setIsHovered(true), []);
   const handleHoverOut = useCallback(() => setIsHovered(false), []);

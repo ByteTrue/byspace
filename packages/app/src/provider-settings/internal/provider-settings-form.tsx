@@ -311,8 +311,12 @@ function DirectorySetting({
     [field.key, model],
   );
   const copyManaged = useCallback(() => {
-    if (managedPath) void copyToClipboard(managedPath).then(() => toast.copied(field.label));
-  }, [field.label, managedPath, toast]);
+    if (managedPath)
+      void copyToClipboard(managedPath).then(
+        () => toast.copied(field.label),
+        () => toast.error(t("common.errors.unableToCopy")),
+      );
+  }, [field.label, managedPath, t, toast]);
   const hint = {
     default: field.description,
     managed: t("settings.providers.instance.managedHint"),

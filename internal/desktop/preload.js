@@ -82,9 +82,9 @@
       e.altKey
     )
       return;
-    if (e.key.toLowerCase() === "n" && e.shiftKey && !e.repeat) {
+    if (e.key.toLowerCase() === "n" && e.shiftKey) {
       e.preventDefault();
-      void invoke("openNew");
+      if (!e.repeat) void invoke("openNew");
     }
   });
   document.addEventListener("mousedown", (e) => {

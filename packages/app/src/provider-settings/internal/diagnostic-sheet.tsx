@@ -1,4 +1,4 @@
-import * as Clipboard from "expo-clipboard";
+import { copyToClipboard } from "@/utils/copy-to-clipboard";
 import Copy from "lucide-react-native/icons/copy";
 import RotateCw from "lucide-react-native/icons/rotate-cw";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -67,7 +67,7 @@ export function DiagnosticSheet({
   }, [fetchDiagnostic, loading]);
   const handleCopy = useCallback(() => {
     if (!diagnostic) return;
-    void Clipboard.setStringAsync(diagnostic)
+    void copyToClipboard(diagnostic)
       .then(() => toast.copied(t("settings.providers.diagnostic.copyLabel")))
       .catch(() => toast.error(t("settings.providers.diagnostic.copyFailed")));
   }, [diagnostic, t, toast]);

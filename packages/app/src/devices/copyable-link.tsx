@@ -7,6 +7,7 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { FormTextInput } from "@/components/ui/form-field";
 import type { EditingTextInputHandle } from "@/components/ui/text-input";
+import { useToast } from "@/contexts/toast-api-context";
 import { copyToClipboard } from "@/utils/copy-to-clipboard";
 
 const COPIED_RESET_MS = 2000;
@@ -14,6 +15,7 @@ const COPIED_RESET_MS = 2000;
 /** A read-only mono field holding a link, with a Copy button that confirms in place. */
 export function CopyableLink({ value, testID }: { value: string; testID?: string }) {
   const { t } = useTranslation();
+  const toast = useToast();
   const inputRef = useRef<EditingTextInputHandle>(null);
   const [copied, setCopied] = useState(false);
   useEffect(() => inputRef.current?.replaceText(value), [value]);
@@ -25,8 +27,14 @@ export function CopyableLink({ value, testID }: { value: string; testID?: string
   }, [copied]);
 
   const handleCopy = useCallback(() => {
-    void copyToClipboard(value).then(() => setCopied(true));
-  }, [value]);
+    void copyToClipboard(value).then(
+      () => setCopied(true),
+      () => {
+        setCopied(false);
+        toast.error(t("common.errors.unableToCopy"));
+      },
+    );
+  }, [value, t, toast]);
 
   return (
     <View style={styles.row}>

@@ -73,6 +73,30 @@ describe("provider detail installation", () => {
     });
   });
 
+  it("does not label configuration failures as missing CLIs", () => {
+    for (const error of [
+      "Local approval required for agents.approvedProviderCommands.demo",
+      "Unsupported tool restriction or instance settings",
+    ]) {
+      const unavailable = entry({ status: "unavailable", error });
+      expect(
+        readShownInstallation({
+          entry: unavailable,
+          installation: noContract,
+          installGuide: guide,
+        }),
+      ).toEqual(noContract);
+      expect(readShownModels(unavailable, noContract)).toBeNull();
+    }
+    expect(
+      readShownInstallation({
+        entry: entry({ status: "unavailable", error: "Demo CLI not found" }),
+        installation: noContract,
+        installGuide: guide,
+      }),
+    ).toMatchObject({ installation: { inspection: { status: "not_installed" } } });
+  });
+
   it("keeps the host's install link over the guide", () => {
     const hosted: ProviderInstallationState = {
       status: "ready",

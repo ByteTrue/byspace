@@ -3,6 +3,7 @@ import type {
   ProviderInstallationState,
   ProviderUpdatesState,
 } from "@/components/provider-installation-section";
+import { reportsMissingCli } from "./blocker";
 import { readMissingSecret } from "./instance-settings";
 import type { ProviderInstallationRead } from "./use-provider-installation";
 
@@ -43,7 +44,7 @@ export function readShownInstallation(input: {
   if (reported?.installUrl) return installation;
   const notInstalled =
     reported?.inspection?.status === "not_installed" ||
-    (!reported?.inspection && entry.enabled && entry.status === "unavailable");
+    (!reported?.inspection && entry.enabled && reportsMissingCli(entry));
   if (!notInstalled) return installation;
   return {
     status: "ready",

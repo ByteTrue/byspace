@@ -1,4 +1,4 @@
-import * as Clipboard from "expo-clipboard";
+import { copyToClipboard } from "@/utils/copy-to-clipboard";
 import { resolveTerminalProfileLaunch } from "@getpaseo/protocol/terminal-profiles";
 import { getIsElectron } from "@/constants/platform";
 import { createWorkspaceBrowser, getBrowserRecord } from "@/desktop/browser/store";
@@ -222,7 +222,7 @@ export function createWorkspaceHostPort(input: {
     onUserAction: input.onUserAction,
     scheduleNextFrame: scheduleAnimationFrame,
     reportCopy: input.reportCopy,
-    clipboard: { copy: (text) => Clipboard.setStringAsync(text).then(() => undefined) },
+    clipboard: { copy: copyToClipboard },
     agents: {
       resumeSource(serverId, agentId) {
         const agent = useSessionStore.getState().sessions[serverId]?.agents?.get(agentId) ?? null;

@@ -12,8 +12,9 @@ export function SignInCommand({ command }: { command: string }) {
   const { t } = useTranslation();
   const toast = useToast();
   const copy = useCallback(() => {
-    void copyToClipboard(command).then(() =>
-      toast.copied(t("settings.providers.instance.command")),
+    void copyToClipboard(command).then(
+      () => toast.copied(t("settings.providers.instance.command")),
+      () => toast.error(t("common.errors.unableToCopy")),
     );
   }, [command, t, toast]);
   const copyButton = useMemo(

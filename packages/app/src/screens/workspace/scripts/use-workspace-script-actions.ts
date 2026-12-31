@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useRef, useState } from "react";
-import * as Clipboard from "expo-clipboard";
+import { copyToClipboard } from "@/utils/copy-to-clipboard";
 import { useTranslation } from "react-i18next";
 import type { TunnelProviderInfo } from "@getpaseo/protocol/tunnels";
 import type { DaemonClient } from "@byspace/client/internal/daemon-client";
@@ -113,10 +113,12 @@ export function useWorkspaceScriptActions({
 
   const copyUrl = useCallback(
     (target: WorkspaceScriptLinkTarget) => {
-      void Clipboard.setStringAsync(target.url);
-      toast.copied(target.label);
+      void copyToClipboard(target.url).then(
+        () => toast.copied(target.label),
+        () => toast.error(t("common.errors.unableToCopy")),
+      );
     },
-    [toast],
+    [t, toast],
   );
 
   const resolveLocalLink = useCallback(

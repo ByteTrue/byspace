@@ -16,6 +16,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import * as Clipboard from "expo-clipboard";
+import { copyToClipboard } from "@/utils/copy-to-clipboard";
 import {
   Pressable,
   Text,
@@ -793,7 +794,8 @@ function TerminalPaneLive({
   );
 
   const handleStreamExit = useStableEvent((exitedTerminalId: string) => {
-    if (terminalIdRef.current === exitedTerminalId) emulatorRef.current?.clear();
+    // Keep final output visible while this pane is mounted. A new stream key resets the renderer.
+    if (terminalIdRef.current !== exitedTerminalId) return;
     setModifiers({ ...EMPTY_MODIFIERS });
   });
 
@@ -1122,12 +1124,13 @@ function TerminalPaneLive({
   const handleTerminalCopy = useCallback(() => {
     void emulatorRef.current
       ?.copySelection({
-        writeText: async (text: string) => {
-          await Clipboard.setStringAsync(text);
-        },
+        writeText: copyToClipboard,
       })
-      .then(() => refreshClipboardAvailability());
-  }, [refreshClipboardAvailability]);
+      .then(
+        () => refreshClipboardAvailability(),
+        () => toast.error(t("common.errors.unableToCopy")),
+      );
+  }, [refreshClipboardAvailability, t, toast]);
 
   const handleKeyboardToggle = useCallback(() => {
     if (isKeyboardToggleVisible) {
