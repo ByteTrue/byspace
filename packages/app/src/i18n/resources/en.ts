@@ -805,6 +805,9 @@ export const en = {
         openDevTools: "Open browser dev tools",
         cancelSelector: "Cancel element selector",
         annotateElement: "Annotate element",
+        visiblePageConfirmation:
+          "Copy a screenshot of the visible page to the clipboard? Element cropping and annotations are unavailable in this view.",
+        visiblePageFailed: "Couldn’t capture the visible page.",
         copyVisiblePage: "Copy visible page to clipboard",
         inspectInSafari: "Select this page in the Safari Develop menu to inspect it.",
         devToolsFailed: "Could not open developer tools",
@@ -3404,6 +3407,8 @@ export const en = {
         muteAudio: "Mute audio while dictating",
       },
       voiceMode: {
+        localTtsUnavailable:
+          "This host lacks the local speech synthesis runtime. Downloading a voice model won’t enable spoken replies.",
         title: "Voice mode",
         info: "Voice mode transcribes what you say and reads agent replies aloud.",
         enabled: "Voice mode",

@@ -810,6 +810,9 @@ export const es: TranslationResources = {
         openDevTools: "Abrir herramientas de desarrollo del navegador",
         cancelSelector: "Cancelar selector de elementos",
         annotateElement: "Anotar elemento",
+        visiblePageConfirmation:
+          "¿Copiar una captura de la página visible al portapapeles? Esta vista no permite recortar elementos ni añadir anotaciones.",
+        visiblePageFailed: "No se pudo capturar la página visible.",
         copyVisiblePage: "Copiar la página visible al portapapeles",
         inspectInSafari: "Elige esta página en el menú Desarrollo de Safari para inspeccionarla.",
         devToolsFailed: "No se pudieron abrir las herramientas de desarrollo",
@@ -3402,6 +3405,8 @@ export const es: TranslationResources = {
         muteAudio: "Silenciar el audio durante el dictado",
       },
       voiceMode: {
+        localTtsUnavailable:
+          "Este equipo no dispone del motor de síntesis de voz local. Descargar un modelo no habilitará la lectura de respuestas.",
         title: "Modo de voz",
         info: "El modo de voz transcribe lo que dices y lee en voz alta las respuestas del agente.",
         enabled: "Modo de voz",

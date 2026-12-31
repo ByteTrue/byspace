@@ -22,6 +22,25 @@ export async function preferences({ page, origin, shots }) {
   await page.getByRole("menuitem", { name: /^English/ }).click();
   await expect(page.getByText("Language", { exact: true }).first()).toBeVisible();
   console.log("PASS General Chinese language survives reload and switches back to English");
+  if (process.platform === "win32") {
+    await toggle("settings-host-section-voice").click();
+    const unavailable = "This host lacks the local speech synthesis runtime";
+    await expect(toggle("voice-voice-mode")).toContainText(unavailable);
+    await expect(toggle("voice-dictation")).not.toContainText(unavailable);
+    await shot("voice");
+    await toggle("voice-site-voiceMode.tts").click();
+    const sheet = toggle("voice-provider-sheet");
+    await expect(sheet.getByTestId("voice-local-tts-unavailable")).toContainText(unavailable);
+    await expect(sheet.getByTestId("voice-local-models")).toContainText("Kokoro");
+    await expect(sheet).not.toContainText("Recommended");
+    await shot("tts");
+    await sheet.getByText("Cancel", { exact: true }).click();
+    await toggle("voice-site-voiceMode.stt").click();
+    await expect(sheet.getByTestId("voice-local-models")).toBeVisible();
+    await expect(sheet.getByTestId("voice-local-tts-unavailable")).toHaveCount(0);
+    await sheet.getByText("Cancel", { exact: true }).click();
+    console.log("PASS Windows local TTS warning in Voice and Speaking only, no model download");
+  }
   await goto("sidebar");
   const usage = "sidebar-nav-toggle-usage";
   await mark(usage, true);

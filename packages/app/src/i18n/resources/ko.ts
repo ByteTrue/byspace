@@ -807,6 +807,9 @@ export const ko: TranslationResources = {
         openDevTools: "브라우저 개발자 도구 열기",
         cancelSelector: "요소 선택기 취소",
         annotateElement: "요소에 주석 달기",
+        visiblePageConfirmation:
+          "현재 보이는 페이지의 스크린샷을 클립보드에 복사할까요? 이 화면에서는 요소별 자르기와 주석 추가를 사용할 수 없습니다.",
+        visiblePageFailed: "현재 보이는 페이지를 캡처할 수 없습니다.",
         copyVisiblePage: "보이는 페이지를 클립보드에 복사",
         inspectInSafari: "Safari 개발자용 메뉴에서 이 페이지를 선택하여 검사하세요.",
         devToolsFailed: "개발자 도구를 열 수 없습니다",
@@ -3411,6 +3414,8 @@ export const ko: TranslationResources = {
         muteAudio: "받아쓰기 중 오디오 음소거",
       },
       voiceMode: {
+        localTtsUnavailable:
+          "이 호스트에 로컬 음성 합성 엔진이 없습니다. 음성 모델을 다운로드해도 답변 읽기 기능은 활성화되지 않습니다.",
         title: "음성 모드",
         info: "음성 모드는 말한 내용을 텍스트로 옮기고 에이전트의 답변을 소리 내어 읽어 줍니다.",
         enabled: "음성 모드",

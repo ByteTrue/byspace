@@ -4886,6 +4886,8 @@ export const ServerInfoStatusPayloadSchema = z
         daemonPasswordManagement: z.boolean().optional(),
         // COMPAT(speechSettings): added in v0.12.0, remove gate after 2027-04-18.
         speechSettings: z.boolean().optional(),
+        // Only explicit unavailability rules out the built-in speech runtime.
+        localTtsUnavailable: z.boolean().optional(),
         // COMPAT(relayConfig): added in v0.2.6, remove gate after 2027-01-31.
         relayConfig: z.boolean().optional(),
         // COMPAT(relayControls): added in v0.23.0, remove gate after 2027-06-27.

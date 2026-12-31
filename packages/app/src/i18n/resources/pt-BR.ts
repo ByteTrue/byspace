@@ -808,6 +808,9 @@ export const ptBR: TranslationResources = {
         openDevTools: "Abrir ferramentas de desenvolvedor do navegador",
         cancelSelector: "Cancelar seletor de elemento",
         annotateElement: "Anotar elemento",
+        visiblePageConfirmation:
+          "Copiar uma captura da página visível para a área de transferência? Esta visualização não permite recortar elementos nem adicionar anotações.",
+        visiblePageFailed: "Não foi possível capturar a página visível.",
         copyVisiblePage: "Copiar a página visível para a área de transferência",
         inspectInSafari:
           "Selecione esta página no menu Desenvolvedor do Safari para inspecioná-la.",
@@ -3383,6 +3386,8 @@ export const ptBR: TranslationResources = {
         muteAudio: "Silenciar áudio durante o ditado",
       },
       voiceMode: {
+        localTtsUnavailable:
+          "Este host não tem o mecanismo de síntese de voz local. Baixar um modelo não habilita a leitura das respostas em voz alta.",
         title: "Modo de voz",
         info: "O modo de voz transcreve o que você diz e lê em voz alta as respostas do agente.",
         enabled: "Modo de voz",

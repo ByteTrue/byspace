@@ -50,6 +50,7 @@ export function HostVoicePage({ serverId }: { serverId: string }) {
   const toast = useToast();
   const isConnected = useHostRuntimeIsConnected(serverId);
   const supported = useHostFeature(serverId, "speechSettings");
+  const localTtsUnavailable = useHostFeature(serverId, "localTtsUnavailable");
   const { config, patchConfig } = useDaemonConfig(serverId);
   const { settings: appSettings, updateSettings: updateAppSettings } = useAppSettings();
   const localModels = useLocalSpeechModels(serverId);
@@ -159,6 +160,7 @@ export function HostVoicePage({ serverId }: { serverId: string }) {
     envOverrides,
     localModels: localModels.models,
   });
+  const localSpeakingUnavailable = speakingSummary.kind === "local" && localTtsUnavailable;
   const isSpeakingDiscontinued =
     speakingSummary.kind === "openai" && speakingSummary.discontinuedTts;
   const sheetSite = sheet ? getSpeechSite(features, sheet.siteId) : null;
@@ -192,7 +194,11 @@ export function HostVoicePage({ serverId }: { serverId: string }) {
         <SettingsCard>
           <FeatureSwitchRow
             label={t("settings.voice.voiceMode.enabled")}
-            hint={t("settings.voice.voiceMode.enabledHint")}
+            hint={
+              localSpeakingUnavailable
+                ? t("settings.voice.voiceMode.localTtsUnavailable")
+                : t("settings.voice.voiceMode.enabledHint")
+            }
             envVar={envOverrides["features.voiceMode.enabled"]}
             value={features.voiceMode.enabled}
             disabled={isOffline}
@@ -206,7 +212,11 @@ export function HostVoicePage({ serverId }: { serverId: string }) {
             <Alert
               size="md"
               variant="warning"
-              title={t("settings.voice.openai.ttsDiscontinued")}
+              title={t(
+                localTtsUnavailable
+                  ? "settings.voice.openai.ttsBaseUrlDiscontinuedError"
+                  : "settings.voice.openai.ttsDiscontinued",
+              )}
               testID="voice-tts-discontinued-alert"
             />
           </View>
@@ -216,6 +226,7 @@ export function HostVoicePage({ serverId }: { serverId: string }) {
         <SpeechProviderSheet
           key={sheet.openCount}
           title={siteLabel(t, sheet.siteId)}
+          localTtsUnavailable={localTtsUnavailable}
           siteId={sheet.siteId}
           site={sheetSite}
           envOverrides={envOverrides}

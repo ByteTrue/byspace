@@ -812,6 +812,9 @@ export const fr: TranslationResources = {
         openDevTools: "Ouvrir les outils de développement du navigateur",
         cancelSelector: "Annuler la sélection d’élément",
         annotateElement: "Annoter l’élément",
+        visiblePageConfirmation:
+          "Copier une capture de la page visible dans le presse-papiers ? Cette vue ne permet ni le recadrage par élément ni les annotations.",
+        visiblePageFailed: "Impossible de capturer la page visible.",
         copyVisiblePage: "Copier la partie visible de la page dans le presse-papiers",
         inspectInSafari:
           "Pour inspecter cette page, sélectionnez-la dans le menu Développement de Safari.",
@@ -3475,6 +3478,8 @@ export const fr: TranslationResources = {
         muteAudio: "Couper le son pendant la dictée",
       },
       voiceMode: {
+        localTtsUnavailable:
+          "Le moteur de synthèse vocale local est absent de cet hôte. Télécharger un modèle ne permettra pas de lire les réponses à voix haute.",
         title: "Mode vocal",
         info: "Le mode vocal transcrit ce que vous dites et lit à voix haute les réponses de l'agent.",
         enabled: "Mode vocal",

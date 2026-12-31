@@ -8,6 +8,18 @@ export async function copyVisiblePage(
   capture: () => Promise<string>,
   write: (png: string) => Promise<void>,
 ) {
-  if (!(await confirm())) return;
-  await write(await capture());
+  let png: string;
+  try {
+    if (!(await confirm())) return "cancelled";
+    png = await capture();
+    if (!png) return "captureFailed";
+  } catch {
+    return "captureFailed";
+  }
+  try {
+    await write(png);
+    return "copied";
+  } catch {
+    return "writeFailed";
+  }
 }

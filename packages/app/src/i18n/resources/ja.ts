@@ -809,6 +809,9 @@ export const ja: TranslationResources = {
         openDevTools: "ブラウザ開発ツールを開く",
         cancelSelector: "要素セレクターをキャンセル",
         annotateElement: "要素に注釈を付ける",
+        visiblePageConfirmation:
+          "表示中のページの画像をクリップボードにコピーしますか？ この画面では要素の切り抜きや注釈の追加はできません。",
+        visiblePageFailed: "表示中のページをキャプチャできませんでした。",
         copyVisiblePage: "表示中のページの画像をクリップボードにコピー",
         inspectInSafari: "Safari の「開発」メニューでこのページを選択して調べてください。",
         devToolsFailed: "開発者ツールを開けませんでした",
@@ -3385,6 +3388,8 @@ export const ja: TranslationResources = {
         muteAudio: "音声入力中は音声をミュート",
       },
       voiceMode: {
+        localTtsUnavailable:
+          "このホストにはローカル音声合成エンジンがありません。音声モデルをダウンロードしても返答の読み上げは有効になりません。",
         title: "ボイスモード",
         info: "ボイスモードは話した内容を文字起こしし、エージェントの返答を読み上げます。",
         enabled: "ボイスモード",

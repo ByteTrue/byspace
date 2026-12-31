@@ -64,6 +64,7 @@ import {
 const ThemedCheck = withUnistyles(Check);
 
 export interface SpeechProviderSheetProps extends SpeechProviderFormSnapshot {
+  localTtsUnavailable?: boolean;
   title: string;
   localModels: LocalSpeechModels;
   isOffline?: boolean;
@@ -92,6 +93,7 @@ export function SpeechProviderSheet({
   envOverrides,
   localModels,
   isOffline = false,
+  localTtsUnavailable = false,
   visible,
   onClose,
   onDismiss,
@@ -160,17 +162,33 @@ export function SpeechProviderSheet({
       <SettingsCard>
         <ProviderRow state={state} model={model} />
       </SettingsCard>
-      <ProviderFields state={state} model={model} localModels={localModels} isOffline={isOffline} />
+      {localTtsUnavailable && state.kind === "tts" && state.provider === "local" ? (
+        <Alert
+          size="sm"
+          variant="warning"
+          title={t("settings.voice.voiceMode.localTtsUnavailable")}
+          testID="voice-local-tts-unavailable"
+        />
+      ) : null}
+      <ProviderFields
+        localTtsUnavailable={localTtsUnavailable}
+        state={state}
+        model={model}
+        localModels={localModels}
+        isOffline={isOffline}
+      />
     </AdaptiveModalSheet>
   );
 }
 
 interface FormProps {
+  localTtsUnavailable?: boolean;
   state: SpeechProviderFormState;
   model: SpeechProviderFormModel;
 }
 
 function ProviderFields({
+  localTtsUnavailable,
   state,
   model,
   localModels,
@@ -186,6 +204,7 @@ function ProviderFields({
           </SettingsCard>
         ) : null}
         <LocalModelList
+          localTtsUnavailable={localTtsUnavailable}
           state={state}
           model={model}
           localModels={localModels}
@@ -195,7 +214,7 @@ function ProviderFields({
     );
   }
   if (state.provider === "openai") {
-    return <OpenAiFields state={state} model={model} />;
+    return <OpenAiFields localTtsUnavailable={localTtsUnavailable} state={state} model={model} />;
   }
   return (
     <Alert
@@ -287,7 +306,7 @@ function ttsBaseUrlErrorMessage(t: TFunction, state: SpeechProviderFormState): s
   return t("settings.voice.openai.ttsBaseUrlInvalidError");
 }
 
-function OpenAiFields({ state, model }: FormProps) {
+function OpenAiFields({ state, model, localTtsUnavailable }: FormProps) {
   const { t } = useTranslation();
   const isTts = state.kind === "tts";
   const apiKeyOptional = isTts || state.isCustomBaseUrl;
@@ -362,7 +381,11 @@ function OpenAiFields({ state, model }: FormProps) {
         <Alert
           size="md"
           variant="warning"
-          title={t("settings.voice.openai.ttsDiscontinued")}
+          title={t(
+            localTtsUnavailable
+              ? "settings.voice.openai.ttsBaseUrlDiscontinuedError"
+              : "settings.voice.openai.ttsDiscontinued",
+          )}
           testID="voice-tts-discontinued-banner"
         />
       ) : null}
@@ -426,6 +449,7 @@ function OpenAiFields({ state, model }: FormProps) {
 // ---------------------------------------------------------------------------
 
 function LocalModelList({
+  localTtsUnavailable,
   state,
   model,
   localModels,
@@ -468,6 +492,7 @@ function LocalModelList({
         <LocalModelRow
           key={entry.id}
           model={entry}
+          hideRecommendation={state.kind === "tts" && !!localTtsUnavailable}
           selected={entry.id === selectedId}
           selectionLocked={source.readOnly}
           isOffline={isOffline}
@@ -493,6 +518,7 @@ function progressLabel(
 type HoverState = PressableStateCallbackType & { hovered?: boolean };
 
 function LocalModelRow({
+  hideRecommendation,
   model,
   selected,
   selectionLocked,
@@ -503,6 +529,7 @@ function LocalModelRow({
   onDelete,
 }: {
   model: LocalSpeechModel;
+  hideRecommendation: boolean;
   selected: boolean;
   selectionLocked: boolean;
   isOffline: boolean;
@@ -656,7 +683,7 @@ function LocalModelRow({
     >
       <SettingsRow
         label={model.label}
-        labelAccessory={recommended}
+        labelAccessory={hideRecommendation ? undefined : recommended}
         hint={details}
         error={actionError ?? (state.kind === "failed" ? state.error : null)}
       >

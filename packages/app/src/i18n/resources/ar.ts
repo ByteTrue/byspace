@@ -814,6 +814,9 @@ export const ar: TranslationResources = {
         openDevTools: "افتح أدوات تطوير المتصفح",
         cancelSelector: "إلغاء محدد العنصر",
         annotateElement: "التعليق على العنصر",
+        visiblePageConfirmation:
+          "هل تريد نسخ لقطة للجزء المرئي من الصفحة إلى الحافظة؟ لا يدعم هذا العرض اقتصاص العناصر أو إضافة التعليقات التوضيحية.",
+        visiblePageFailed: "تعذّر التقاط الجزء المرئي من الصفحة.",
         copyVisiblePage: "نسخ الجزء المرئي من الصفحة إلى الحافظة",
         inspectInSafari: "اختر هذه الصفحة من قائمة التطوير في Safari لفحصها.",
         devToolsFailed: "تعذر فتح أدوات المطوّر",
@@ -3453,6 +3456,8 @@ export const ar: TranslationResources = {
         muteAudio: "كتم الصوت أثناء الإملاء",
       },
       voiceMode: {
+        localTtsUnavailable:
+          "يفتقر هذا المضيف إلى محرك محلي لتحويل النص إلى كلام. تنزيل نموذج صوتي لن يفعّل قراءة الردود بصوت عالٍ.",
         title: "وضع الصوت",
         info: "يحوّل وضع الصوت كلامك إلى نص ويقرأ ردود الوكيل بصوت عالٍ.",
         enabled: "وضع الصوت",

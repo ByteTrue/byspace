@@ -806,6 +806,9 @@ export const zhCN: TranslationResources = {
         openDevTools: "打开浏览器开发者工具",
         cancelSelector: "取消元素选择器",
         annotateElement: "标注元素",
+        visiblePageConfirmation:
+          "要将当前可见页面的截图复制到剪贴板吗？此视图不支持按元素裁切或标注。",
+        visiblePageFailed: "无法截取当前可见页面。",
         copyVisiblePage: "将可见页面截图复制到剪贴板",
         inspectInSafari: "请在 Safari 的“开发”菜单中选择此页面进行检查。",
         devToolsFailed: "无法打开开发者工具",
@@ -3369,6 +3372,7 @@ export const zhCN: TranslationResources = {
         muteAudio: "听写时静音",
       },
       voiceMode: {
+        localTtsUnavailable: "此主机缺少本地语音合成运行时。仅下载语音模型无法启用回复朗读。",
         title: "语音模式",
         info: "语音模式会转写你说的话，并朗读智能体的回复。",
         enabled: "语音模式",

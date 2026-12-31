@@ -1613,7 +1613,7 @@ export function BrowserPane({
     if (screenshotMode === "page" && capture && ask) {
       void copyVisiblePage(
         () =>
-          ask(t("workspace.browser.controls.copyVisiblePage"), {
+          ask(t("workspace.browser.controls.visiblePageConfirmation"), {
             title: "BySpace",
             okLabel: t("common.actions.copy"),
             cancelLabel: t("common.actions.cancel"),
@@ -1624,11 +1624,17 @@ export function BrowserPane({
           await navigator.clipboard.write([
             new ClipboardItem({ "image/png": new Blob([bytes], { type: "image/png" }) }),
           ]);
+        },
+      ).then((status) => {
+        if (status === "copied")
           toastRef.current?.show(t("workspace.browser.controls.screenshotCopied"), {
             variant: "success",
           });
-        },
-      ).catch(() => toastRef.current?.error(t("workspace.browser.controls.screenshotFailed")));
+        if (status === "captureFailed")
+          toastRef.current?.error(t("workspace.browser.controls.visiblePageFailed"));
+        if (status === "writeFailed")
+          toastRef.current?.error(t("workspace.browser.controls.screenshotFailed"));
+      });
     }
   }, [cancelElementSelector, selectorActive, startElementSelector, desktop, screenshotMode, t]);
 
