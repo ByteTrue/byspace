@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
@@ -41,12 +42,28 @@ func describeFile(root *os.Root, r fileRequest) (result, error) {
 		return nil, e
 	}
 	defer f.Close()
-	b, e := io.ReadAll(io.LimitReader(f, 8192))
+	const sampleSize = 8192
+	b, e := io.ReadAll(io.LimitReader(f, sampleSize))
 	if e != nil {
 		return nil, e
 	}
+	// Use the same checked handle as the sniff. A replacement can preserve
+	// both size and mtime. Keep device and file identifiers out of the response.
+	current, e := f.Stat()
+	if e != nil {
+		return nil, e
+	}
+	if current.Size() != st.Size() || !current.ModTime().Equal(st.ModTime()) || len(b) != sampleSize {
+		return nil, changedFile
+	}
+	device, index, e := previewIdentity(f, current)
+	if e != nil {
+		return nil, e
+	}
+	metadata := fmt.Sprintf("%d:%d:%d:%d", device, index, current.Size(), current.ModTime().UnixNano())
+	revision := fmt.Sprintf("large:%x", sha256.Sum256([]byte(metadata)))
 	k, m := classify(r.Path, b)
-	return result{"path": r.Path, "kind": k, "mimeType": m, "size": st.Size(), "modifiedAt": fileDate(st), "revision": fmt.Sprintf("%d:%d", st.ModTime().UnixNano(), st.Size())}, nil
+	return result{"path": r.Path, "kind": k, "mimeType": m, "size": st.Size(), "modifiedAt": fileDate(st), "revision": revision}, nil
 }
 
 func (a *access) openDownload(p *peer, d download) (*os.File, result, error) {

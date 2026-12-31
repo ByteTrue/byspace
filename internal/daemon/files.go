@@ -14,6 +14,9 @@ import (
 	"sort"
 	"strings"
 	"unicode/utf8"
+
+	"golang.org/x/text/collate"
+	"golang.org/x/text/language"
 )
 
 type fileRequest struct {
@@ -101,9 +104,14 @@ func listEntries(root *os.Root, name string) (result, error) {
 		}
 		list = append(list, result{"name": f.Name(), "path": p, "size": st.Size(), "modifiedAt": fileDate(st), "kind": k})
 	}
-	sort.Slice(list, func(i, j int) bool {
+	// Match the Windows reference's en-US localeCompare on timestamp ties.
+	var names *collate.Collator
+	sort.SliceStable(list, func(i, j int) bool {
 		if list[i]["modifiedAt"] == list[j]["modifiedAt"] {
-			return str(list[i]["name"]) < str(list[j]["name"])
+			if names == nil {
+				names = collate.New(language.AmericanEnglish)
+			}
+			return names.CompareString(str(list[i]["name"]), str(list[j]["name"])) < 0
 		}
 		return str(list[i]["modifiedAt"]) > str(list[j]["modifiedAt"])
 	})
@@ -131,7 +139,7 @@ func classify(name string, b []byte) (string, string) {
 	if m := map[string]string{".png": "image/png", ".jpeg": "image/jpeg", ".jpg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".svg": "image/svg+xml"}[ext]; m != "" {
 		return "image", m
 	}
-	if ext == ".pdf" || binaryText(b) {
+	if ext == ".pdf" || ext == ".zip" || binaryText(b) {
 		m := map[string]string{".pdf": "application/pdf", ".zip": "application/zip", ".gz": "application/gzip", ".mp3": "audio/mpeg", ".mp4": "video/mp4", ".woff2": "font/woff2"}[ext]
 		if m == "" {
 			m = "application/octet-stream"
