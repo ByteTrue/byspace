@@ -193,7 +193,7 @@ describe("Add Project options", () => {
     expect(buildManualGithubRepositoryChoices("git@github.com:getpaseo/byspace.git")).toEqual([
       expect.objectContaining({
         id: "manual:git@github.com:getpaseo/byspace.git",
-        nameWithOwner: "getpaseo/paseo",
+        nameWithOwner: "getpaseo/byspace",
         cloneUrl: "git@github.com:getpaseo/byspace.git",
       }),
     ]);

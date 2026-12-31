@@ -415,7 +415,7 @@ function desktopIcon(artwork, finish, tileOnCanvas) {
 async function buildDesktopIcons() {
   const linux = desktopIcon(PRODUCTION, "flat", LINUX_TILE_ON_CANVAS);
   const windows = desktopIcon(PRODUCTION, "flat", WINDOWS_TILE_ON_CANVAS);
-  const assets = "packages/desktop/assets";
+  const assets = "assets/brand/desktop";
 
   const pngFiles = [
     ["icon.png", 512],

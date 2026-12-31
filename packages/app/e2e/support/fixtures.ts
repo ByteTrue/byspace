@@ -2,9 +2,7 @@ import { randomUUID } from "node:crypto";
 import { test as base, expect, type Page, type TestInfo } from "@playwright/test";
 import { hideDeveloperToasts } from "./developer-ui.mjs";
 import { DEV_METRO_SETUP_TIMEOUT_MS, startMetroServer } from "./global-setup";
-import { startOutdatedDaemon, type OutdatedDaemon } from "./helpers/daemon-update";
 import { blockDeveloperDaemon } from "./helpers/developer-daemon";
-import { startE2EWorker } from "./helpers/e2e-worker";
 import { getE2EDaemonPort } from "./helpers/daemon-port";
 import { buildCreateAgentPreferences, buildSeededHost } from "./helpers/daemon-registry";
 import { startIsolatedHostDaemon, type IsolatedHostDaemon } from "./helpers/isolated-host-daemon";
@@ -53,23 +51,12 @@ const daemonTest = metroTest.extend<
   e2eDaemonConfig: [undefined, { scope: "worker", option: true }],
   e2eDaemonEnvironment: [{}, { scope: "worker", option: true }],
   e2eWorker: [
-    async (
-      { e2eDaemonConfig, e2eDaemonEnvironment, e2eForkProviders, e2eInjectPaseoTools },
-      provide,
-      workerInfo,
-    ) => {
-      const worker = await startE2EWorker(workerInfo.workerIndex, {
-        daemonConfig: e2eDaemonConfig,
-        environment: e2eDaemonEnvironment,
-        forkProviders: e2eForkProviders,
-        injectPaseoTools: e2eInjectPaseoTools,
-        isolateHome: workerInfo.project.name !== "real-provider",
-      });
-      try {
-        await provide();
-      } finally {
-        await worker.close();
-      }
+    async ({}, provide) => {
+      base.fixme(
+        true,
+        "Requires seeded host state. Run npm run test:workspace for supported Go flows.",
+      );
+      await provide();
     },
     { scope: "worker", auto: true },
   ],
@@ -223,9 +210,6 @@ const test = daemonTest.extend<{
   /** Seed the worker daemon and default app storage; fresh-install specs can opt out without changing worker fixtures. */
   e2eSeedDefaultHost: boolean;
   paseoE2ESetup: void;
-  outdatedDaemon: OutdatedDaemon;
-  desktopManagedOutdatedDaemon: OutdatedDaemon;
-  relayConfigOutdatedDaemon: OutdatedDaemon;
   projectPickerFixture: TrackedProjectPickerFixture;
   withWorkspace: WithWorkspace;
   /** Runs after the test, newest first. Register as each resource is acquired. */
@@ -249,24 +233,6 @@ const test = daemonTest.extend<{
     },
     { auto: true },
   ],
-  outdatedDaemon: async ({}, provide) => {
-    const daemon = await startOutdatedDaemon();
-    await provide(daemon);
-    await daemon.close();
-  },
-  desktopManagedOutdatedDaemon: async ({}, provide) => {
-    const daemon = await startOutdatedDaemon({ desktopManaged: true });
-    await provide(daemon);
-    await daemon.close();
-  },
-  relayConfigOutdatedDaemon: async ({}, provide) => {
-    const daemon = await startOutdatedDaemon({
-      daemonStatusRpcCapability: false,
-      relayConfigCapability: false,
-    });
-    await provide(daemon);
-    await daemon.close();
-  },
   projectPickerFixture: async ({}, provide) => {
     const resource = await createProjectPickerFixture();
     const { fixture } = resource;

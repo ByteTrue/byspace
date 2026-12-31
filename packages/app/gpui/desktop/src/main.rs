@@ -62,7 +62,7 @@ fn should_enable_single_instance(test_driver_env: Option<&std::ffi::OsStr>) -> b
 
 #[cfg(target_os = "linux")]
 fn linux_window_icon() -> Option<std::sync::Arc<image::RgbaImage>> {
-    const ICON_BYTES: &[u8] = include_bytes!("../../../../desktop/assets/128x128.png");
+    const ICON_BYTES: &[u8] = include_bytes!("../../../../../assets/brand/desktop/128x128.png");
     let decoded = image::load_from_memory_with_format(ICON_BYTES, image::ImageFormat::Png).ok()?;
     Some(std::sync::Arc::new(decoded.to_rgba8()))
 }

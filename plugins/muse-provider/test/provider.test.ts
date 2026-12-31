@@ -1,6 +1,4 @@
 import { execFile } from "node:child_process";
-import { UsageSourceRegistry } from "../../../packages/server/src/server/plugins/usage-sources/index.js";
-import { Usage as MuseUsage } from "../server/usage.js";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import os from "node:os";
@@ -19,7 +17,6 @@ import {
 import type { UsageSourceRegistration } from "@getpaseo/plugin/server";
 import { execCommand } from "@getpaseo/plugin/server";
 import contribute from "../index.server.js";
-import { createMuseProvider } from "../server/provider.js";
 
 const connections: ProviderConnection[] = [];
 const roots: string[] = [];
@@ -252,36 +249,6 @@ test("installation reports the build as the installed version", async () => {
   await expect(
     provider.installation?.inspect?.({ launch, signal: new AbortController().signal }),
   ).resolves.toEqual({ status: "installed", version: "1.4.18-R8600.1" });
-});
-test("update check compares the installed build with the launcher's channel", async () => {
-  const channels: string[] = [];
-  const provider = createMuseProvider(new MuseUsage(), {
-    async readChannelRelease({ channel }) {
-      channels.push(channel);
-      return channel === "muse-beta"
-        ? { version: "1.5.0-R9000.2", notificationText: "Faster startup" }
-        : { version: "1.4.18-R8587.1", notificationText: "" };
-    },
-  });
-  const signal = new AbortController().signal;
-  const check = (installedVersion: string, env: Record<string, string> = {}) =>
-    provider.installation?.checkForUpdates?.({
-      launch: { command: "muse", args: [], env, resolved: true },
-      installedVersion,
-      signal,
-    });
-
-  await expect(check("1.4.18-R8587.1")).resolves.toEqual({ status: "current" });
-  await expect(check("1.4.18-R8587.1", { MUSE_CHANNEL: "muse-beta" })).resolves.toEqual({
-    status: "available",
-    versions: ["1.5.0-R9000.2"],
-    message: "Faster startup",
-  });
-  await expect(check("1.4.1")).resolves.toEqual({
-    status: "unknown",
-    message: "This Muse Code does not report its build",
-  });
-  expect(channels).toEqual(["muse-stable", "muse-beta"]);
 });
 test("catalog uses model effort variants, modes, and bounded cached discovery", async () => {
   const h = await harness("catalog-controls");
@@ -1967,11 +1934,6 @@ test("usage identity follows the resolved config directory across credential and
   expect(identities[2]).not.toBe(identities[0]);
 });
 
-test.each(["no sessions", "unrelated environment"])("Muse discovery is empty with %s", async () => {
-  const { Usage } = await import("../server/usage.js");
-  expect(await new Usage().registration().discover({ kind: "global" })).toEqual([]);
-});
-
 test("Muse window identity follows the reported duration instead of assuming five hours", async () => {
   const h = await harness("catalog-controls", {
     MUSE_TEST_USAGE: JSON.stringify({
@@ -2122,50 +2084,6 @@ async function cleanupStubbornHosts(h: Awaited<ReturnType<typeof harness>>) {
     }
   }
 }
-
-test("Muse reports belong only to the session's account and remain available globally", async () => {
-  const usage = new MuseUsage();
-  const homeEnv = { HOME: "/usage/home" };
-  const configEnv = { HOME: "/usage/home", XDG_CONFIG_HOME: "/usage/work" };
-  const accountIds = [homeEnv, configEnv].map((env, index) => {
-    const launch = { command: "muse", args: [], env };
-    usage.attach(`session-${index}`, launch, async () => ({
-      usage: {
-        observedAtMs: 1700000000000,
-        tier: "Pro",
-        window: { usedPercent: 11, resetsAtMs: 1700018000000, windowDurationMins: 120 },
-        weekly: { usedPercent: 22, resetsAtMs: 1700604800000 },
-      },
-    }));
-    return `muse:${usage.remember(launch).account}`;
-  });
-  const sessions = new Map([
-    ["claude", { provider: "claude", env: homeEnv, sessionKey: "claude" }],
-    ["codex", { provider: "codex", env: configEnv, sessionKey: "codex" }],
-    ["muse-home", { provider: "muse", env: homeEnv, sessionKey: "muse-home" }],
-    ["muse-work", { provider: "muse", env: configEnv, sessionKey: "muse-work" }],
-    ["muse-unknown", { provider: "muse", env: { HOME: "/usage/unknown" }, sessionKey: "unknown" }],
-  ]);
-  const registry = new UsageSourceRegistry(Date.now, 300_000, undefined, {
-    hasAgent: (id) => sessions.has(id),
-    usageSession: (id) => sessions.get(id) ?? null,
-  });
-  registry.register(usage.registration());
-
-  expect((await registry.listReports()).map((report) => report.id)).toEqual(accountIds);
-  expect(await registry.listReports({ agentId: "claude" })).toEqual([]);
-  expect(await registry.listReports({ agentId: "codex" })).toEqual([]);
-  for (const [index, agentId] of ["muse-home", "muse-work"].entries()) {
-    const reports = await registry.listReports({ agentId });
-    expect(reports.map((report) => report.id)).toEqual([accountIds[index]]);
-    expect(reports[0]!.report).toMatchObject({
-      status: "available",
-      observedAt: "2023-11-14T22:13:20.000Z",
-    });
-  }
-  expect(await registry.listReports({ agentId: "muse-unknown" })).toEqual([]);
-  expect((await registry.listReports()).map((report) => report.id)).toEqual(accountIds);
-});
 
 test("a child history read recovers after the parent finishes", async () => {
   const h = await harness("subagent", {

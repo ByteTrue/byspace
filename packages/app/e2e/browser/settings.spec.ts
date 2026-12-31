@@ -866,31 +866,6 @@ test.describe("Settings host page and connections", () => {
     }
   });
 
-  test("a failed remote daemon update remains visible in the host UI", async ({
-    page,
-    outdatedDaemon,
-  }) => {
-    await seedSavedSettingsHosts(page, [outdatedDaemon]);
-    await page.reload();
-    await openSettings(page);
-    await openSettingsHost(page, outdatedDaemon.serverId);
-    await openHostSection(page, outdatedDaemon.serverId, "daemon");
-
-    page.once("dialog", (dialog) => dialog.accept());
-    const updateButton = page.getByTestId("host-page-update-button");
-    await updateButton.click();
-
-    await expect(
-      updateButton.filter({ hasText: /Preparing update|Downloading packages|Installing/ }),
-    ).toBeDisabled();
-
-    const updateFailure = page.getByTestId("host-page-update-error");
-    await expect(updateFailure).toBeVisible();
-    await expect(updateFailure).toContainText("Update failed");
-    await expect(updateFailure).toContainText("Failed to update the daemon:");
-    await expect(updateButton).toBeEnabled();
-  });
-
   test("a saved host rejected for its password reconnects in place from its settings page", async ({
     page,
   }) => {

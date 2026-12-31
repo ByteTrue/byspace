@@ -1,9 +1,7 @@
 import { createMemoryDeviceKeyStore } from "@byspace/client";
 import { createHostClient } from "@byspace/client/node";
-import { ACCESS_PERMISSION_PRESETS } from "@getpaseo/protocol/access";
 import { expect, type Locator, type Page } from "@playwright/test";
 import type { ClientRequestRouteHandle, DaemonWebSocketGate } from "./daemon-websocket-gate";
-import { connectAsOwner } from "./host-owner";
 import { runBuiltCli, type IsolatedHostDaemon } from "./isolated-host-daemon";
 
 function accessControlSwitch(page: Page) {
@@ -304,45 +302,6 @@ export async function expectStaysSignedIn(
   }
 }
 
-/** A device of someone new, on the network of the host, that joined with an invite and is online. */
-export async function connectInvitedDevice(
-  daemon: IsolatedHostDaemon,
-  { account, device }: { account: string; device: string },
-) {
-  const owner = await connectAsOwner(daemon, "cid_e2e_inviting_owner");
-  const { token } = await owner
-    .createAccessInvitation({
-      targetKind: "new_account",
-      targetLabel: account,
-      targetPermissions: [...ACCESS_PERMISSION_PRESETS.collaborator],
-    })
-    .finally(() => owner.close());
-  return signInDevice(daemon, { device, invite: token });
-}
-
-/** Signs in more devices of someone who already has one, and leaves them offline. */
-export async function signInMoreDevices(
-  daemon: IsolatedHostDaemon,
-  { account, devices }: { account: string; devices: string[] },
-): Promise<void> {
-  const owner = await connectAsOwner(daemon, "cid_e2e_inviting_owner");
-  try {
-    const { accounts } = await owner.listAccessAccounts();
-    const person = accounts.find((entry) => entry.label === account);
-    if (!person) throw new Error(`Host has no account named ${account}`);
-    for (const device of devices) {
-      const { token } = await owner.createAccessInvitation({
-        targetKind: "existing_account",
-        targetAccountId: person.id,
-      });
-      const client = await signInDevice(daemon, { device, invite: token });
-      await client.close();
-    }
-  } finally {
-    await owner.close();
-  }
-}
-
 async function signInDevice(
   daemon: IsolatedHostDaemon,
   { device, invite }: { device: string; invite: string },
@@ -384,19 +343,6 @@ export async function changeAccessFromHostCli(
   command: "enable" | "disable" | "require-relay-invites",
 ): Promise<void> {
   await runBuiltCli(["access", command, "--home", daemon.paseoHome]);
-}
-
-/** Another of the owner's devices sets the host password, or removes it with `null`. */
-export async function setHostPasswordFromAnotherDevice(
-  daemon: IsolatedHostDaemon,
-  password: string | null,
-): Promise<void> {
-  const device = await connectAsOwner(daemon, "cid_e2e_other_device");
-  try {
-    await device.setDaemonPassword({ password });
-  } finally {
-    await device.close();
-  }
 }
 
 export async function expectHostPassword(page: Page, state: "On" | "Off"): Promise<void> {

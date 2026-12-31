@@ -4,7 +4,6 @@ import {
   expectChatHistoryAttachment,
   forkMostRecentAssistantTurnToNewTab,
 } from "../support/helpers/assistant-fork";
-import { seedLeadAwaitingWorkers } from "../support/helpers/awaiting-agents";
 import { submitMessage } from "../support/helpers/composer";
 import { expectComposerVisible } from "../support/helpers/composer";
 import { installDaemonWebSocketGate } from "../support/helpers/daemon-websocket-gate";
@@ -716,35 +715,6 @@ test.describe("Waiting on background work", () => {
 
     await toggleSidebarShowOption(page, "Waiting count");
     await expect(count).toHaveText("1");
-  });
-
-  test("a lead waiting on agents in other workspaces shows waiting and a count that drops as each reports", async ({
-    page,
-  }) => {
-    const fleet = await seedLeadAwaitingWorkers(3);
-    try {
-      await openAgentRoute(page, {
-        workspaceId: fleet.lead.workspaceId,
-        agentId: fleet.lead.agentId,
-      });
-      const row = workspaceRow(page, fleet.lead.workspaceId);
-      const count = waitingCount(page, fleet.lead.workspaceId);
-
-      await expect(row.getByTestId("workspace-status-indicator-waiting")).toBeVisible({
-        timeout: 30_000,
-      });
-      await expect(count).toHaveText("3");
-
-      await fleet.workers[0]?.finish();
-      await expect(count).toHaveText("2", { timeout: 30_000 });
-      await fleet.workers[1]?.finish();
-      await expect(count).toHaveText("1", { timeout: 30_000 });
-      await fleet.workers[2]?.finish();
-      await expect(count).toHaveCount(0, { timeout: 30_000 });
-      await expect(row.getByTestId("workspace-status-indicator-waiting")).toHaveCount(0);
-    } finally {
-      await fleet.cleanup();
-    }
   });
 
   test("the subagent pill counts a child that only waits on background work as waiting", async ({

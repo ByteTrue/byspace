@@ -3,7 +3,12 @@ import test from "node:test";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { PUBLISH_WORKSPACES } from "./publish-release-packages.mjs";
+const PUBLISH_WORKSPACES = [
+  "@getpaseo/highlight",
+  "@getpaseo/relay",
+  "@getpaseo/protocol",
+  "@getpaseo/plugin",
+];
 import {
   compareReleaseVersions,
   computeNextReleaseVersion,

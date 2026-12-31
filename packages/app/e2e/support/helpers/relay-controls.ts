@@ -1,14 +1,4 @@
-import { createHostClient } from "@byspace/client/node";
-import { parseConnectionOfferFromUrl } from "@getpaseo/protocol/connection-offer";
 import { expect, type Page } from "@playwright/test";
-import { buildNewWorkspaceRoute } from "@/utils/host-routes";
-import { openSettings } from "./app";
-import { connectToConfirmedHost, openPairingLink } from "./host-confirmation";
-import type { IsolatedHostDaemon } from "./isolated-host-daemon";
-import { expandWaysToConnect } from "./pair-device";
-import { pairingLinkFor } from "./relay-host";
-import { expectAppRoute } from "./route-assertions";
-import { openSettingsHostSection, selectSettingsHost } from "./settings";
 
 function relaySwitch(page: Page) {
   return page.getByRole("switch", { name: "Relay", exact: true });
@@ -135,49 +125,6 @@ export async function expectRelayLockedOffInPairOrInvite(
   await expect(notice).toContainText("Relay is off on this host");
   await expect(notice).toContainText(`Set by ${source}`);
   await expect(page.getByRole("button", { name: "Enable relay", exact: true })).toHaveCount(0);
-}
-
-export async function expectPairingLinkUses(
-  daemon: IsolatedHostDaemon,
-  endpoint: string,
-): Promise<void> {
-  const offer = parseConnectionOfferFromUrl(await pairingLinkFor(daemon));
-  expect(offer?.relay.endpoint).toBe(endpoint);
-}
-
-/** A phone that opened the host's pairing link, connected through its relay. */
-export async function connectPhoneOverRelay(daemon: IsolatedHostDaemon, name: string) {
-  const link = new URL(await pairingLinkFor(daemon), "https://app.paseo.sh");
-  const phone = createHostClient(link.href, {
-    clientId: `cid_e2e_relay_${name}`,
-    clientType: "mobile",
-    clientInfo: { name, platform: "ios" },
-    reconnect: { enabled: false },
-  });
-  await phone.connect();
-  return phone;
-}
-
-export type RelayPhone = Awaited<ReturnType<typeof connectPhoneOverRelay>>;
-
-export async function expectPhoneConnected(phone: RelayPhone, connected: boolean): Promise<void> {
-  await expect.poll(() => phone.isConnected).toBe(connected);
-}
-
-/** Reaches the host through its relay link, the way a phone away from home does. */
-export async function openDevicesPageOverRelay(
-  page: Page,
-  daemon: IsolatedHostDaemon,
-): Promise<void> {
-  await openPairingLink(page, await pairingLinkFor(daemon));
-  await connectToConfirmedHost(page);
-  await expectAppRoute(page, buildNewWorkspaceRoute({ serverId: daemon.serverId }), {
-    timeout: 30_000,
-  });
-  await openSettings(page);
-  await selectSettingsHost(page, daemon.serverId);
-  await openSettingsHostSection(page, daemon.serverId, "devices");
-  await expandWaysToConnect(page);
 }
 
 /** The relay this page came through is gone, so the row keeps what it last knew and locks. */

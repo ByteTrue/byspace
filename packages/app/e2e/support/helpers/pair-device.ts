@@ -2,81 +2,16 @@ import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, type Locator, type Page } from "@playwright/test";
 import type { DaemonClient } from "@byspace/client/internal/daemon-client";
-import type { IsolatedHostDaemon } from "./isolated-host-daemon";
-import type { OutdatedDaemon } from "./daemon-update";
-import { DAEMONLESS_DESKTOP_SETTINGS } from "./desktop-settings";
-import { openSettings, gotoAppShell } from "./app";
-import {
-  openSettingsHost,
-  openSettingsHostSection,
-  seedSavedSettingsHosts,
-  selectSettingsHost,
-} from "./settings";
+import { openSettingsHostSection, selectSettingsHost } from "./settings";
 import { wsRoutePatternForPort } from "./daemon-port";
 import { connectDaemonClient } from "./daemon-client-loader";
 import { decodeWsTextFrame, parseWsJsonFrame } from "./ws-frames";
-import { goToSetupStep, showSetupAgainFromSettings } from "./onboarding";
 import { parseConnectionOfferFromUrl } from "@getpaseo/protocol/connection-offer";
 
 interface PairingHostInput {
   serverId: string;
   label: string;
   endpoint: string;
-}
-
-export async function prepareLocalPairingHost(
-  page: Page,
-  daemon: IsolatedHostDaemon | OutdatedDaemon,
-  additionalHosts: PairingHostInput[] = [],
-): Promise<void> {
-  await page.addInitScript(
-    ({ localServerId, desktopSettings }) => {
-      (window as unknown as { paseoDesktop: unknown }).paseoDesktop = {
-        platform: "darwin",
-        invoke: async (command: string) => {
-          if (command === "desktop_daemon_status") {
-            return {
-              serverId: localServerId,
-              status: "running",
-              listen: null,
-              hostname: null,
-              pid: null,
-              home: "",
-              version: null,
-              desktopManaged: true,
-              error: null,
-            };
-          }
-          if (command === "get_desktop_settings") {
-            return desktopSettings;
-          }
-          return null;
-        },
-        getPendingOpenProject: async () => null,
-        events: { on: async () => () => undefined },
-        opener: {
-          openUrl: async (url: string) => {
-            localStorage.setItem("@byspace:e2e-opened-url", url);
-          },
-        },
-      };
-    },
-    { localServerId: daemon.serverId, desktopSettings: DAEMONLESS_DESKTOP_SETTINGS },
-  );
-
-  await preparePairingHost(page, daemon, additionalHosts);
-}
-
-type PairingHost =
-  | Pick<IsolatedHostDaemon, "serverId" | "port">
-  | Pick<OutdatedDaemon, "serverId" | "endpoint">;
-
-export async function openDevicesPage(page: Page, daemon: PairingHost): Promise<void> {
-  await openAppOnPairingHost(page, daemon);
-  await openSettings(page);
-  await openSettingsHost(page, daemon.serverId);
-  await openSettingsHostSection(page, daemon.serverId, "devices");
-  await expect(page.getByTestId("devices-connected-clients-card")).toBeVisible();
 }
 
 export async function expectConnectedClientRow(
@@ -123,19 +58,6 @@ export async function expectPairingSaysPasswordProtected(pairing: Page | Locator
   await expect(pairing.getByTestId("pairing-password-protected-alert")).toBeVisible();
 }
 
-export async function preparePairingHost(
-  page: Page,
-  daemon: PairingHost,
-  additionalHosts: PairingHostInput[] = [],
-): Promise<void> {
-  await openAppOnPairingHost(page, daemon, additionalHosts);
-  await openSettings(page);
-  await openSettingsHost(page, daemon.serverId);
-  await expect(page.getByTestId("devices-pair-button")).toHaveCount(0);
-  await openSettingsHostSection(page, daemon.serverId, "devices");
-  await expandWaysToConnect(page);
-}
-
 /** Relay and Tailscale sit folded under one row of the Access card. */
 export async function expandWaysToConnect(page: Page): Promise<void> {
   const row = waysToConnectRow(page);
@@ -157,29 +79,6 @@ export async function foldWaysToConnect(page: Page): Promise<void> {
 
 function waysToConnectRow(page: Page): Locator {
   return page.getByRole("button", { name: /^Ways to connect/ });
-}
-
-/** Loads the app afresh with `daemon` as its first host, then opens the setup's Mobile step. */
-export async function openSetupMobileStep(page: Page, daemon: PairingHost): Promise<void> {
-  await openAppOnPairingHost(page, daemon);
-  await showSetupAgainFromSettings(page);
-  await goToSetupStep(page, "Mobile");
-}
-
-async function openAppOnPairingHost(
-  page: Page,
-  daemon: PairingHost,
-  additionalHosts: PairingHostInput[] = [],
-): Promise<void> {
-  await seedSavedSettingsHosts(page, [
-    {
-      serverId: daemon.serverId,
-      label: "Local pairing host",
-      endpoint: "port" in daemon ? `127.0.0.1:${daemon.port}` : daemon.endpoint,
-    },
-    ...additionalHosts,
-  ]);
-  await gotoAppShell(page);
 }
 
 export async function enableTailscale(page: Page): Promise<void> {
@@ -226,15 +125,6 @@ export async function disableTailscale(page: Page, address: string): Promise<voi
   await expect(toggle).toBeEnabled();
   await expect(tailscaleAddressRow(page, address)).toHaveCount(0);
   await expectHostUnreachableAt(address);
-}
-
-/** Reopens the host over its Tailscale address, as a phone on the tailnet would reach it. */
-export async function connectThroughTailscale(
-  page: Page,
-  daemon: { serverId: string; tailscaleAddress: string },
-): Promise<void> {
-  await preparePairingHost(page, { serverId: daemon.serverId, endpoint: daemon.tailscaleAddress });
-  await expectTailscaleAddress(page, daemon.tailscaleAddress);
 }
 
 const TURN_OFF_QUESTION =
@@ -567,16 +457,6 @@ export function observeRequestsSent(page: Page, port: number | string, type: str
     });
   });
   return () => sent;
-}
-
-/** The app must not ask a host that cannot answer for its pairing offer. */
-export function observePairingOfferRequests(page: Page, daemon: OutdatedDaemon): () => void {
-  const sent = observeRequestsSent(
-    page,
-    daemon.endpoint.slice(daemon.endpoint.lastIndexOf(":") + 1),
-    "daemon.get_pairing_offer.request",
-  );
-  return () => expect(sent()).toBe(0);
 }
 
 export async function openConnectAnotherDevice(page: Page): Promise<void> {

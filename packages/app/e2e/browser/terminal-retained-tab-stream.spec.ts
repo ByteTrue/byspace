@@ -45,7 +45,6 @@ async function terminalAttachOverlayWasSeen(page: Page): Promise<boolean> {
 
 const SCROLLBACK_LIMIT = 10_000;
 // libghostty-vt prunes scrollback a memory page at a time, so a full 10k buffer keeps >= 9,500 lines
-// (matching packages/server/src/terminal/headless-terminal.test.ts).
 const GHOSTTY_RETAINED_FLOOR = 9_500;
 const HISTORY_PAYLOAD_PATTERN =
   /history-(\d{4,5})界🙂 payload-abcdefghijklmnopqrstuvwxyz0123456789/g;

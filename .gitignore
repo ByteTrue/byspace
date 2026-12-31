@@ -82,8 +82,6 @@ valknut-report.json/
 .claude/scheduled_tasks.lock
 .claude/worktrees/
 .plans/
-packages/server/src/server/fixtures/dictation/dictation-debug-largest.wav
-packages/server/src/server/fixtures/dictation/dictation-debug-largest.transcript.txt
 packages/protocol/src/generated/validation/*.aot.ts
 packages/protocol/src/generated/validation/ws-outbound-schema-metadata.ts
 packages/protocol/src/generated/validation/message-defaults.ts
@@ -91,8 +89,6 @@ packages/protocol/codegen/generated/
 packages/highlight/src/generated/
 
 /artifacts
-packages/desktop/.cache/
-packages/desktop/src-tauri/resources/managed-runtime/
 app.json
 
 # Heap snapshots dumped by --heapsnapshot-near-heap-limit; keep them for debugging.

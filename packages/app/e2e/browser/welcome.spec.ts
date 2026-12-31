@@ -18,15 +18,17 @@ test("a new user in the browser installs BySpace and connects", async ({ page, c
   const startup = await startupScenario(page).asNewUser().openRoot();
   await startup.expectsWelcomeScreen();
 
-  await test.step("npm is the first way to install", async () => {
+  await test.step("the CLI is available as a download", async () => {
     await expectInstallSteps(page, "npm", [
       "Install BySpace on your computer",
       "Start it",
       "Enable the relay to get an invite link",
     ]);
     await expectConnectButtons(page, BROWSER_CONNECTIONS);
-    expect(await copyInstallCommand(page, "npm", 1)).toBe("npm install -g @getpaseo/cli");
-    expect(await copyInstallCommand(page, "npm", 2)).toBe("paseo");
+    expect(await followExternalLink(page, "Download")).toBe(
+      "https://github.com/ByteTrue/byspace/releases",
+    );
+    expect(await copyInstallCommand(page, "npm", 2)).toBe("byspace daemon start");
   });
 
   await test.step("Docker shows its command and links the guide", async () => {
@@ -37,10 +39,10 @@ test("a new user in the browser installs BySpace and connects", async ({ page, c
     ]);
     await expectConnectButtons(page, BROWSER_CONNECTIONS);
     const command = await copyInstallCommand(page, "docker", 1);
-    expect(command).toContain("docker run -d --name paseo \\\n");
-    expect(command).toContain("ghcr.io/getpaseo/paseo:latest");
+    expect(command).toContain("docker run --pull=never -d --name byspace \\\n");
+    expect(command).toContain("byspace:local");
     expect(await followExternalLink(page, /Guide/)).toBe(
-      "https://github.com/ByteTrue/byspace/tree/HEAD/public-docs/server/docker",
+      "https://github.com/ByteTrue/byspace/blob/HEAD/public-docs/server/docker.md",
     );
   });
 

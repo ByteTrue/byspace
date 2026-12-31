@@ -124,8 +124,17 @@ for (const scenario of ["git", "plain", "worktree"]) {
     await click("direct-host-submit");
     await page.getByRole("button", { name: "Skip setup", exact: true }).click();
     await click("sidebar-add-project");
-    await ui("add-project-flow-input").fill(root);
-    await click("add-project-flow-submit");
+    if (scenario === "plain") {
+      await ui("add-project-flow-input").fill(root.slice(0, -4));
+      const suggested = ui("add-project-flow-folder-" + encodeURIComponent(root));
+      await expect(suggested).toContainText("ExampleProject");
+      await suggested.click();
+      if (await ui("add-project-flow-submit").isVisible()) await click("add-project-flow-submit");
+      console.log("PASS local project directory suggestions");
+    } else {
+      await ui("add-project-flow-input").fill(root);
+      await click("add-project-flow-submit");
+    }
     await page.getByText("ExampleProject", { exact: true }).first().waitFor();
     await page.reload();
     await page.getByText("ExampleProject", { exact: true }).first().waitFor();

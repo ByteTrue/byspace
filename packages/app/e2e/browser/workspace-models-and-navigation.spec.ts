@@ -11,7 +11,7 @@ import {
   buildHostWorkspaceRoute,
   decodeWorkspaceIdFromPathSegment,
 } from "@/utils/host-routes";
-import { expect, metroTest, test, type Page } from "../support/fixtures";
+import { expect, test, type Page } from "../support/fixtures";
 import { blockDeveloperDaemon } from "../support/helpers/developer-daemon";
 import { gotoAppShell, openSettings, selectModel } from "../support/helpers/app";
 import {
@@ -35,7 +35,6 @@ import {
   submitMessage,
 } from "../support/helpers/composer";
 import { loadDaemonClientConstructor } from "../support/helpers/daemon-client-loader";
-import { createIsolatedTestDaemonEnv } from "../../../server/src/test-utils/isolated-daemon-env.mjs";
 import { daemonWsRoutePattern } from "../support/helpers/daemon-port";
 import { buildSeededHost } from "../support/helpers/daemon-registry";
 import { installDaemonWebSocketGate } from "../support/helpers/daemon-websocket-gate";
@@ -57,7 +56,6 @@ import {
   expectNewWorkspaceProjectSelected,
   openGlobalNewWorkspaceComposer,
   openNewWorkspaceComposer,
-  selectNewWorkspaceProject,
   selectWorkspaceIsolation,
   submitNewWorkspaceEmpty,
   submitNewWorkspacePrompt,
@@ -77,8 +75,6 @@ import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-cli
 import { getServerId } from "../support/helpers/server-id";
 import { clickSettingsBackToWorkspace } from "../support/helpers/settings";
 import { selectSidebarStatusGrouping, workspaceRowTestId } from "../support/helpers/sidebar";
-import { killProcessTree, spawnTsx } from "../support/helpers/spawn-node";
-import { withDisabledE2ESpeechEnv } from "../support/helpers/speech-env";
 import {
   expectSubagentRowVisible,
   openSubagentsTrack,
@@ -602,58 +598,6 @@ async function waitForServer(port: number, child: ChildProcess): Promise<void> {
         : String(lastConnectionError)
     }`,
   );
-}
-
-async function startRestartDaemon(input: {
-  paseoHome: string;
-  origin: string;
-}): Promise<StartedDaemon> {
-  const port = await getAvailablePort();
-  if (port === 6767 || String(port) === process.env.E2E_DAEMON_PORT) {
-    return startRestartDaemon(input);
-  }
-
-  const serverDir = path.resolve(__dirname, "../../../server");
-  const daemonHome = mkdtempSync(path.join(tmpdir(), "paseo-e2e-restart-home-"));
-  const cleanup = async () => {
-    await killProcessTree(child);
-    rmSync(daemonHome, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-  };
-  const child = spawnTsx("scripts/supervisor-entrypoint.ts", ["--dev"], {
-    cwd: serverDir,
-    env: withDisabledE2ESpeechEnv({
-      ...createIsolatedTestDaemonEnv(process.env, daemonHome),
-      PASEO_HOME: input.paseoHome,
-      PASEO_SERVER_ID: RESTART_SERVER_ID,
-      PASEO_LISTEN: `127.0.0.1:${port}`,
-      PASEO_CORS_ORIGINS: input.origin,
-      PASEO_RELAY_ENABLED: "0",
-      PASEO_NODE_ENV: "development",
-      NODE_ENV: "development",
-    }),
-    stdio: ["ignore", "ignore", "pipe"],
-    detached: false,
-  });
-  let stderr = "";
-  child.stderr?.on("data", (chunk: Buffer) => {
-    stderr += chunk.toString("utf8");
-    stderr = stderr.split("\n").slice(-40).join("\n");
-  });
-
-  try {
-    await waitForServer(port, child);
-  } catch (error) {
-    await cleanup();
-    throw new Error(
-      `${error instanceof Error ? error.message : String(error)}\nDaemon stderr:\n${stderr}`,
-      { cause: error },
-    );
-  }
-
-  return {
-    port,
-    close: cleanup,
-  };
 }
 
 function loadAppVersion(): string {
@@ -1218,113 +1162,6 @@ test.describe("Workspace model regressions", () => {
       await seeded.cleanup();
     }
   });
-});
-
-metroTest.describe("Workspace model restart regressions", () => {
-  metroTest(
-    "browser-created same-cwd workspace preserves repaired restart status and migrated tab ownership",
-    async ({ page, baseURL }) => {
-      metroTest.setTimeout(90_000);
-      const seeded = await seedRestartHome();
-      const origin = new URL(baseURL ?? "http://localhost").origin;
-      const daemon = await startRestartDaemon({ paseoHome: seeded.paseoHome, origin });
-      const serverId = RESTART_SERVER_ID;
-      const client = await connectRestartDaemonClient(daemon.port);
-
-      try {
-        await seedBrowserForDaemon(page, { serverId, port: daemon.port });
-
-        await expect
-          .poll(() => fetchLegacyAgent(client))
-          .toMatchObject({
-            id: LEGACY_AGENT_ID,
-            workspaceId: seeded.workspaceA,
-            status: "closed",
-          });
-
-        await expect
-          .poll(() => fetchWorkspaceStatuses(client, [seeded.workspaceA, seeded.workspaceB]))
-          .toEqual({ [seeded.workspaceA]: "done", [seeded.workspaceB]: "done" });
-
-        await page.goto(buildHostWorkspaceRoute(serverId, seeded.workspaceA));
-        await waitForSidebarHydration(page);
-        await expectWorkspaceRowHasOnlyIndicator(page, {
-          rowTestId: workspaceRowTestId(seeded.workspaceB, serverId),
-          indicator: "done",
-        });
-        await expect
-          .poll(() => getVisibleWorkspaceAgentTabIds(page), { timeout: 30_000 })
-          .toContain(`workspace-tab-agent_${LEGACY_AGENT_ID}`);
-
-        const reconciledProjectKey = (await client.listProjects()).projects.find(
-          (project) => project.projectId === seeded.projectId,
-        );
-        if (!reconciledProjectKey?.projectKey) {
-          throw new Error(`Workspace ${seeded.workspaceA} was not reconciled with a project key`);
-        }
-
-        await openGlobalNewWorkspaceComposer(page);
-        await selectNewWorkspaceProject(page, {
-          projectKey: reconciledProjectKey.projectKey,
-          projectDisplayName: seeded.projectDisplayName,
-        });
-        await expectNewWorkspaceProjectSelected(page, seeded.projectDisplayName);
-        await submitNewWorkspaceEmpty(page);
-
-        await expect
-          .poll(() => {
-            const workspaceId = parseWorkspaceIdFromPageUrl(page, serverId);
-            return workspaceId && workspaceId !== seeded.workspaceA ? workspaceId : null;
-          })
-          .not.toBeNull();
-        const createdWorkspaceId = parseWorkspaceIdFromPageUrl(page, serverId);
-        if (!createdWorkspaceId) {
-          throw new Error(`Expected browser to navigate to created workspace, got ${page.url()}`);
-        }
-
-        await expect
-          .poll(() =>
-            fetchWorkspaceStatuses(client, [
-              seeded.workspaceA,
-              seeded.workspaceB,
-              createdWorkspaceId,
-            ]),
-          )
-          .toMatchObject({
-            [seeded.workspaceA]: "done",
-            [seeded.workspaceB]: "done",
-            [createdWorkspaceId]: "done",
-          });
-
-        for (const workspaceId of [seeded.workspaceB, createdWorkspaceId]) {
-          await expectWorkspaceRowHasOnlyIndicator(page, {
-            rowTestId: workspaceRowTestId(workspaceId, serverId),
-            indicator: "done",
-          });
-        }
-        await switchSidebarToStatusGrouping(page);
-        for (const workspaceId of [seeded.workspaceB, createdWorkspaceId]) {
-          await expectWorkspaceRowInStatusBucket(page, {
-            rowTestId: workspaceRowTestId(workspaceId, serverId),
-            bucket: "done",
-          });
-        }
-
-        await expect
-          .poll(() => getVisibleWorkspaceAgentTabIds(page), { timeout: 30_000 })
-          .toEqual([]);
-
-        await page.goto(buildHostWorkspaceRoute(serverId, seeded.workspaceA));
-        await expect
-          .poll(() => getVisibleWorkspaceAgentTabIds(page), { timeout: 30_000 })
-          .toContain(`workspace-tab-agent_${LEGACY_AGENT_ID}`);
-      } finally {
-        await client.close().catch(() => undefined);
-        await daemon.close();
-        seeded.cleanup();
-      }
-    },
-  );
 });
 
 test.describe("Workspace navigation regression", () => {

@@ -3,11 +3,9 @@ import { mkdir, rm } from "node:fs/promises";
 import path from "node:path";
 import { expect, metroTest as test } from "../support/fixtures";
 import {
-  addProjectFromSetup,
   continueSetup,
   defaultSystemPromptSwitch,
   expectSetupStep,
-  expectSheetCoversSetupCard,
   finishSetup,
   goToSetupStep,
   hostGivesAgentsPaseoTools,
@@ -29,9 +27,7 @@ import {
   setupModal,
   setupPrimaryButton,
   setHostTools,
-  setupSheet,
   showSetupAgainFromSettings,
-  skipSetup,
   startSetupHost,
 } from "../support/helpers/onboarding";
 import {
@@ -40,153 +36,13 @@ import {
   saveSkillSelection,
 } from "../support/helpers/agent-skills";
 import { installDaemonWebSocketGate } from "../support/helpers/daemon-websocket-gate";
-import {
-  createCustomCommandButton,
-  echoAgentCommand,
-  fillCustomCommand,
-  openCustomCommand,
-} from "../support/helpers/custom-command";
-import { openDuplicateProvider, submitDuplicate } from "../support/helpers/provider-instances";
-import {
-  chooseProviderAction,
-  expectProviderActionEnabled,
-} from "../support/helpers/provider-header";
 import { enableRelayAndExpectOffer } from "../support/helpers/pair-device";
 import { seedWorkspace } from "../support/helpers/seed-client";
-import {
-  installAcpCatalogProvider,
-  closeAddProvider,
-  openAddProvider,
-  openProviderRegistry,
-  openSettingsHostSection,
-} from "../support/helpers/settings";
+import { openSettingsHostSection } from "../support/helpers/settings";
 import { createTempDirectory, createTempGitRepo } from "../support/helpers/workspace";
 
 // Midnight's muted foreground (#9a9db0), which the step description is drawn in.
 const MIDNIGHT_MUTED_FOREGROUND = "rgb(154, 157, 176)";
-
-test("a new user is walked through setup once", async ({ page }, testInfo) => {
-  test.setTimeout(180_000);
-  const host = await startSetupHost("fresh");
-  const repo = await createTempGitRepo("onboarding-folder-");
-
-  try {
-    await openAppAsNewUser(page, host);
-
-    await test.step("setup opens on Appearance and a theme applies at once", async () => {
-      await expectSetupStep(page, "Welcome to BySpace");
-      await pickTheme(page, "Midnight");
-      await expect(
-        setupModal(page).getByText("Let's start by picking a look", { exact: true }),
-      ).toHaveCSS("color", MIDNIGHT_MUTED_FOREGROUND);
-      await page.screenshot({ path: testInfo.outputPath("1-appearance.png") });
-    });
-
-    await test.step("Providers shows the same provider list as Settings", async () => {
-      await continueSetup(page);
-      await expectSetupStep(page, "Your providers");
-      await expect(setupModal(page).getByTestId("host-page-providers-card")).toBeVisible();
-      await page.screenshot({ path: testInfo.outputPath("2-providers.png") });
-    });
-
-    await test.step("a provider's detail and Add provider cover the setup card and lead back to it", async () => {
-      await setupModal(page)
-        .getByRole("button", { name: "Claude provider details", exact: true })
-        .click();
-      const detail = setupSheet(page, "provider-settings-sheet");
-      await expectSheetCoversSetupCard(page, detail);
-      await detail.getByRole("button", { name: "Back to providers", exact: true }).click();
-      await expect(detail).toHaveCount(0);
-
-      await openAddProvider(page, "list");
-      const add = setupSheet(page, "add-provider-sheet");
-      await expectSheetCoversSetupCard(page, add);
-      await closeAddProvider(page);
-      await expectSetupStep(page, "Your providers");
-    });
-
-    await test.step("a removed provider can be added back with Remove enabled", async () => {
-      const detail = setupSheet(page, "provider-settings-sheet");
-      await openProviderRegistry(page, "list");
-      await installAcpCatalogProvider(page, "Junie");
-      page.once("dialog", (dialog) => void dialog.accept());
-      await chooseProviderAction(page, "Remove");
-      await expect(detail).toHaveCount(0);
-
-      await openProviderRegistry(page, "list");
-      await installAcpCatalogProvider(page, "Junie");
-      await expectProviderActionEnabled(page, "Remove");
-      await detail.getByRole("button", { name: "Back to providers", exact: true }).click();
-      await expect(detail).toHaveCount(0);
-    });
-
-    await test.step("a provider is duplicated from setup", async () => {
-      const detail = setupSheet(page, "provider-settings-sheet");
-      await openDuplicateProvider(page, "list");
-      await expectSheetCoversSetupCard(page, setupSheet(page, "add-provider-sheet"));
-      await submitDuplicate(page, { name: "Second" });
-      await expect(detail.getByText("Second", { exact: true }).first()).toBeVisible({
-        timeout: 30_000,
-      });
-      await detail.getByRole("button", { name: "Back to providers", exact: true }).click();
-      await expect(detail).toHaveCount(0);
-    });
-
-    await test.step("a custom command provider is added from setup", async () => {
-      const detail = setupSheet(page, "provider-settings-sheet");
-      await openCustomCommand(page, "list");
-      await expectSheetCoversSetupCard(page, setupSheet(page, "add-provider-sheet"));
-      await fillCustomCommand(page, {
-        name: "Setup agent",
-        command: echoAgentCommand(path.join(repo.path, "runs.log")).typed,
-      });
-      await createCustomCommandButton(page).click();
-      await expect(detail.getByText("Setup agent", { exact: true }).first()).toBeVisible({
-        timeout: 30_000,
-      });
-      await detail.getByRole("button", { name: "Back to providers", exact: true }).click();
-      await expect(detail).toHaveCount(0);
-    });
-
-    await test.step("with no agent history, Add project opens the regular flow and the folder shows as added", async () => {
-      await continueSetup(page);
-      await expectSetupStep(page, "Add your projects");
-      await expect(
-        setupModal(page).getByText("No recent projects found", { exact: true }),
-      ).toBeVisible({ timeout: 60_000 });
-      await addProjectFromSetup(page, repo.path);
-      await expectSetupStep(page, "Add your projects");
-      await expect(setupModal(page).getByText(repo.path, { exact: true })).toBeVisible();
-      await expect(setupModal(page).getByText("Added", { exact: true })).toBeVisible();
-      await page.screenshot({ path: testInfo.outputPath("3-projects.png") });
-    });
-
-    await test.step("Orchestration starts with its switches on", async () => {
-      await continueSetup(page);
-      await expectSetupStep(page, "Let agents use BySpace");
-      await expect(paseoToolsSwitch(setupModal(page))).toBeChecked();
-      await expect(defaultSystemPromptSwitch(setupModal(page))).toBeChecked();
-      await expect(
-        setupModal(page).getByRole("switch", { name: "BySpace skills", exact: true }),
-      ).toBeChecked();
-      await page.screenshot({ path: testInfo.outputPath("4-orchestration.png") });
-    });
-
-    await test.step("Skip setup closes it for good", async () => {
-      await skipSetup(page);
-      await page.reload();
-      await expect(
-        page.locator('[data-testid^="sidebar-project-row-"]').filter({
-          hasText: path.basename(repo.path),
-        }),
-      ).toBeVisible({ timeout: 60_000 });
-      await expect(setupModal(page)).toHaveCount(0);
-    });
-  } finally {
-    await host.close();
-    await repo.cleanup();
-  }
-});
 
 test("a new user follows the OS between Light and pure black", async ({ page }, testInfo) => {
   const host = await startSetupHost("system-theme");

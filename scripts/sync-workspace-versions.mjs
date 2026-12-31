@@ -9,12 +9,6 @@ const rootPackagePath = path.join(rootDir, "package.json");
 const rootPackage = JSON.parse(readFileSync(rootPackagePath, "utf8"));
 const rootVersion = rootPackage.version;
 const workspacePaths = Array.isArray(rootPackage.workspaces) ? rootPackage.workspaces : [];
-const sharedMetadata = {
-  homepage: rootPackage.homepage,
-  repository: rootPackage.repository,
-  author: rootPackage.author,
-  license: rootPackage.license,
-};
 
 if (typeof rootVersion !== "string" || rootVersion.length === 0) {
   throw new Error('Root package.json must contain a valid "version"');
@@ -36,16 +30,7 @@ const STANDALONE_VERSION_PACKAGES = ["packages/app/gpui"];
 function syncWorkspaceDetails(pkg) {
   let changed = false;
 
-  if (pkg.name === "@getpaseo/desktop") {
-    for (const [field, value] of Object.entries(sharedMetadata)) {
-      if (JSON.stringify(pkg[field]) !== JSON.stringify(value)) {
-        pkg[field] = value;
-        changed = true;
-      }
-    }
-  }
-
-  // Private workspaces (app, desktop) keep "*" for internal deps so npm always
+  // Private workspaces keep "*" for internal deps so npm always
   // resolves the local sibling, never a registry artifact. Publishable workspaces
   // get the root version so their published tarballs reference real npm versions.
   const internalDepRange = pkg.private === true ? "*" : rootVersion;

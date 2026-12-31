@@ -139,20 +139,20 @@ test("GPUI desktop config resolves canonical Paseo icons on macOS and Linux via 
   const linuxConfig = await loadGpuiDesktopConfig("linux");
   assert.equal(
     path.resolve(gpuiDir, "desktop", macConfig.icon),
-    path.join(repoRoot, "packages/desktop/assets/icon.icns"),
+    path.join(repoRoot, "assets/brand/desktop/icon.icns"),
   );
   assert.equal(
     path.resolve(gpuiDir, "desktop", linuxConfig.icon),
-    path.join(repoRoot, "packages/desktop/assets/icon.png"),
+    path.join(repoRoot, "assets/brand/desktop/icon.png"),
   );
 
   assert.equal(
     await resolveConfiguredAppIcon(gpuiDir, "darwin"),
-    path.join(repoRoot, "packages/desktop/assets/icon.icns"),
+    path.join(repoRoot, "assets/brand/desktop/icon.icns"),
   );
   assert.equal(
     await resolveConfiguredAppIcon(gpuiDir, "linux"),
-    path.join(repoRoot, "packages/desktop/assets/icon.png"),
+    path.join(repoRoot, "assets/brand/desktop/icon.png"),
   );
 
   // Missing configured icon files must surface an error rather than falling back silently.

@@ -22,6 +22,7 @@ test("the product build and workspace E2E do not install the old runtimes", () =
   const root = manifest("package.json");
   const lock = manifest("package-lock.json");
   for (const name of ["server", "desktop", "cli"]) {
+    assert(!existsSync(new URL("../packages/" + name + "/package.json", import.meta.url)));
     assert(!root.workspaces.includes("packages/" + name));
     assert.equal(lock.packages["node_modules/@getpaseo/" + name], undefined);
   }

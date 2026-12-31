@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -22,7 +22,14 @@ function runWithFakeDocker(command: string) {
   const cwd = mkdtempSync(path.join(tmpdir(), "paseo-install-command-"));
   try {
     const script = `docker() { printf '%s\\n' "$@"; }\n${command}`;
-    const { status, stdout } = spawnSync("sh", ["-c", script], { cwd, encoding: "utf8" });
+    // Git for Windows exposes git.exe in cmd/ without adding bin/sh.exe to PATH.
+    let shell = "sh";
+    if (process.platform === "win32") {
+      const git = execFileSync("where.exe", ["git.exe"], { encoding: "utf8" }).split(/\r?\n/)[0];
+      shell = path.resolve(path.dirname(git), "../bin/sh.exe");
+    }
+    const { status, stdout, error } = spawnSync(shell, ["-c", script], { cwd, encoding: "utf8" });
+    if (error) throw error;
     return { status, args: stdout.split("\n").filter(Boolean) };
   } finally {
     rmSync(cwd, { recursive: true, force: true });

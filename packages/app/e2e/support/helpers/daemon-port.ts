@@ -1,7 +1,3 @@
-import {
-  ownerRequest,
-  readOwnerEndpointFromHome,
-} from "../../../../server/src/server/test-utils/owner-request";
 import { escapeRegex } from "./regex";
 
 /**
@@ -36,18 +32,6 @@ export function getE2EDaemonHome(): string {
     throw new Error("E2E_DAEMON_HOME is not set (expected from the Playwright worker fixture).");
   }
   return home;
-}
-
-export function getE2EMcpRequestInit(): RequestInit {
-  const paseoHome = process.env.E2E_PASEO_HOME;
-  if (!paseoHome) {
-    throw new Error("E2E_PASEO_HOME is not set (expected from the Playwright worker fixture).");
-  }
-  const endpoint = readOwnerEndpointFromHome(paseoHome);
-  if (!endpoint) {
-    throw new Error(`E2E daemon in ${paseoHome} has not published an ownerEndpoint in paseo.pid.`);
-  }
-  return ownerRequest(endpoint);
 }
 
 /**

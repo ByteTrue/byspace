@@ -1,7 +1,5 @@
 import { expect } from "@playwright/test";
-import { buildSettingsHostSectionRoute } from "@/utils/host-routes";
 import { test } from "../support/fixtures";
-import { openSettings } from "../support/helpers/app";
 import {
   approveSignInPrompt,
   BROKEN_TUNNEL_ERROR,
@@ -34,8 +32,6 @@ import {
   stopTunnel,
   tunnelProviderOption,
 } from "../support/helpers/mcp-server";
-import { stripServerFeature } from "../support/helpers/server-features";
-import { openSettingsHost, seedSavedSettingsHosts } from "../support/helpers/settings";
 
 test.describe("MCP Server settings", () => {
   test("starts off, turns on at the daemon /mcp URL, and serves only clients with a token", async ({
@@ -354,29 +350,5 @@ test.describe("MCP Server settings", () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(page.getByTestId("mcp-server-enabled")).toBeVisible();
     await captureMcpScreenshot(page, "compact-mcp-settings");
-  });
-
-  test("hides MCP Server for a host without the feature", async ({ page, outdatedDaemon }) => {
-    await stripServerFeature(page, {
-      port: outdatedDaemon.endpoint.split(":")[1],
-      feature: "mcpServer",
-    });
-    await seedSavedSettingsHosts(page, [outdatedDaemon]);
-    await page.reload();
-    await openSettings(page);
-    await openSettingsHost(page, outdatedDaemon.serverId);
-
-    const sidebar = page.getByTestId("settings-sidebar");
-    await expect(sidebar.getByTestId("settings-host-section-daemon")).toBeVisible();
-    await expect(sidebar.getByTestId("settings-host-section-mcp-server")).toHaveCount(0);
-
-    await page.evaluate(() => {
-      const nonce = localStorage.getItem("@byspace:e2e-seed-nonce");
-      if (nonce) localStorage.setItem("@byspace:e2e-disable-default-seed-once", nonce);
-    });
-    await page.goto(buildSettingsHostSectionRoute(outdatedDaemon.serverId, "mcp-server"));
-    await expect(page.getByTestId("mcp-server-unavailable")).toHaveText(
-      "Update this host to run the MCP Server.",
-    );
   });
 });

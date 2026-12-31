@@ -13,11 +13,7 @@ import { test, expect } from "../support/fixtures";
 import { expectComposerVisible } from "../support/helpers/composer";
 import { approveClientPluginsInUi } from "../support/helpers/plugin-execution-approval";
 import { withDirectoryPlugin } from "../support/helpers/plugin-timeline";
-import { createWsTextFrameDecoder } from "../support/helpers/ws-frames";
 import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
-import { getE2EDaemonPort, getE2EMcpRequestInit } from "../support/helpers/daemon-port";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
 test.use({
   e2eInjectPaseoTools: true,
@@ -247,93 +243,6 @@ test("received messages show their sender and open that agent", async ({ page })
     await expect.poll(() => getActiveTabTestId(page)).toContain(sender.id);
   } finally {
     await recipient.cleanup();
-  }
-});
-
-/** Calls a BySpace MCP tool as `callerAgentId`, the way that agent's provider would. */
-async function callPaseoToolAs(
-  callerAgentId: string,
-  name: string,
-  args: Record<string, unknown>,
-): Promise<Record<string, unknown>> {
-  const mcp = new Client({ name: "turn-collapse-e2e", version: "1" });
-  await mcp.connect(
-    new StreamableHTTPClientTransport(
-      new URL(
-        `http://127.0.0.1:${getE2EDaemonPort()}/_internal/mcp/agents?callerAgentId=${callerAgentId}`,
-      ),
-      { requestInit: getE2EMcpRequestInit() },
-    ),
-  );
-  try {
-    const response = await mcp.callTool({ name, arguments: args });
-    expect(response, name).not.toMatchObject({ isError: true });
-    return response.structuredContent as Record<string, unknown>;
-  } finally {
-    await mcp.close();
-  }
-}
-
-test("a delegated child holds its compact finish notice until its own delegate settles", async ({
-  page,
-}) => {
-  const frames: string[] = [];
-  page.on("websocket", (socket) => {
-    const decode = createWsTextFrameDecoder();
-    socket.on("framereceived", ({ payload }) => {
-      const text = decode(payload);
-      if (text !== null) frames.push(text);
-    });
-  });
-  const childNoticeFrames = () => frames.filter((frame) => frame.includes('"label":"Child"'));
-  const parent = await seedMockAgentWorkspace({ repoPrefix: "child-notices-", title: "Lead" });
-  try {
-    await openAgentRoute(page, parent);
-    await expectComposerVisible(page);
-    const child = await callPaseoToolAs(parent.agentId, "create_agent", {
-      workspaceId: parent.workspaceId,
-      title: "Child",
-      provider: "mock/e2e-fast-stream",
-      settings: { modeId: "load-test" },
-      initialPrompt: "Delegate the slow part",
-    });
-    const childId = String(child.agentId);
-    // The child's own delegate outlives the child's first turn.
-    const grandchild = await callPaseoToolAs(childId, "create_agent", {
-      workspaceId: parent.workspaceId,
-      title: "Grandchild",
-      provider: "mock/ten-second-stream",
-      settings: { modeId: "load-test" },
-      initialPrompt: "Take your time",
-    });
-    const notices = page.getByRole("button", { name: /^Agent .*Child/ });
-    const finished = page.getByRole("button", { name: /^Agent finished.*Child/ });
-
-    // While the child is idle waiting on its running delegate, no premature finish notice fires.
-    await parent.client.waitForAgentUpsert(childId, (agent) => agent.status === "idle");
-    const delegate = await parent.client.waitForAgentUpsert(String(grandchild.agentId), () => true);
-    expect(delegate.status, "the delegate must still be running").toBe("running");
-    await expect(finished).toHaveCount(0);
-
-    // Once the delegate finishes and the child's settled turn ends, one compact notice reaches the parent.
-    await expect(finished).toHaveCount(1, { timeout: 60_000 });
-    await expect(notices).toHaveCount(1);
-    expect(
-      childNoticeFrames().some((frame) => frame.includes("It still has agents it is waiting on.")),
-    ).toBe(false);
-    await expect(page.getByText(/still working/i)).toHaveCount(0);
-    await expect(page.getByText(/Sent by/)).toHaveCount(0);
-    await expect(page.getByText(/<agent-response>/)).toHaveCount(0);
-    // Notification events stay on the daemon: clients get only plain tool calls.
-    expect(frames.filter((frame) => frame.includes('"agentMessage"'))).toEqual([]);
-    expect(childNoticeFrames().some((frame) => frame.includes('"name":"agent_finished"'))).toBe(
-      true,
-    );
-    expect(childNoticeFrames().filter((frame) => /"name":"agent_(?!finished)/.test(frame))).toEqual(
-      [],
-    );
-  } finally {
-    await parent.cleanup();
   }
 });
 

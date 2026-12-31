@@ -13,11 +13,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { relative as relativePath } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 
 import { load } from "js-yaml";
-
-import { PUBLISH_WORKSPACES } from "./publish-release-packages.mjs";
 
 const repoRoot = new URL("../", import.meta.url);
 const ciWorkflowPath = new URL(".github/workflows/ci.yml", repoRoot);
@@ -26,9 +25,6 @@ const dockerfilePath = new URL("docker/base/Dockerfile", repoRoot);
 const nixWorkflowPath = new URL(".github/workflows/nix.yml", repoRoot);
 const desktopPackagesWorkflowPath = new URL(".github/workflows/desktop-packages.yml", repoRoot);
 const filtersPath = new URL(".github/ci-paths.yml", repoRoot);
-const serverTsconfigPath = new URL("packages/server/tsconfig.server.json", repoRoot);
-const desktopPackagePath = new URL("packages/desktop/package.json", repoRoot);
-
 function loadWorkflowYaml(relativeWorkflowPath) {
   return JSON.parse(
     execFileSync(
@@ -117,7 +113,7 @@ function filesUnder(relativeDirectory, predicate) {
   return readdirSync(directory, { recursive: true, withFileTypes: true })
     .filter((entry) => entry.isFile())
     .map((entry) =>
-      [relativeDirectory, relativePath(directory.pathname, entry.parentPath), entry.name]
+      [relativeDirectory, relativePath(fileURLToPath(directory), entry.parentPath), entry.name]
         .filter(Boolean)
         .join("/")
         .replaceAll("\\", "/"),
@@ -245,12 +241,16 @@ test("superseded CI and packaging runs cancel everywhere except main", () => {
   }
 });
 
-test("published npm packages declare and ship the repository license", () => {
+test("client packages include the repository license", () => {
+  const clientWorkspaces = [
+    "@byspace/client",
+    "@getpaseo/highlight",
+    "@getpaseo/relay",
+    "@getpaseo/protocol",
+    "@getpaseo/plugin",
+  ];
   const rootManifest = JSON.parse(readFileSync(new URL("package.json", repoRoot), "utf8"));
-  assert.match(rootManifest.scripts["release:publish"], /scripts\/publish-release-packages\.mjs/);
-  assert.match(rootManifest.scripts["release:ship"], /^npm run release:push$/);
-  assert.match(rootManifest.scripts["release:ship:beta"], /^npm run release:push$/);
-  const workspaceArgs = PUBLISH_WORKSPACES.map((workspace) => `--workspace=${workspace}`);
+  const workspaceArgs = clientWorkspaces.map((workspace) => `--workspace=${workspace}`);
   const packed = JSON.parse(
     execFileSync("npm", ["pack", "--dry-run", "--ignore-scripts", "--json", ...workspaceArgs], {
       cwd: repoRoot,
@@ -271,7 +271,7 @@ test("published npm packages declare and ship the repository license", () => {
   }));
   assert.deepEqual(
     licenses,
-    PUBLISH_WORKSPACES.map((workspace) => ({
+    clientWorkspaces.map((workspace) => ({
       name: workspace,
       license: "Apache-2.0",
       files: ["LICENSE"],
@@ -312,12 +312,6 @@ test("ordinary CI keeps app tests without prebuilding Android modules", () => {
   assert.match(app, /npm run build:app-deps/);
   assert.match(app, /npm run test --workspace=@getpaseo\/app/);
   assert.doesNotMatch(source, /test:android|expo prebuild|gradlew|actions\/setup-java/);
-});
-
-test("server builds exclude test utilities at every domain depth", () => {
-  const tsconfig = JSON.parse(readFileSync(serverTsconfigPath, "utf8"));
-  assert.ok(tsconfig.exclude.includes("src/server/**/test-utils/**"));
-  assert.ok(!tsconfig.exclude.includes("src/server/test-utils/**"));
 });
 
 test("PR routing declares stable behavior ownership", () => {
@@ -415,16 +409,8 @@ test("PR routing declares stable behavior ownership", () => {
 });
 
 test("cross-package invariants live in the suite that owns them", () => {
-  const cliTests = filesUnder("packages/cli", (path) => path.endsWith(".test.ts"));
+  const cliTests = filesUnder("cmd/byspace", (path) => path.endsWith("_test.go"));
   assert.ok(cliTests.length > 0);
-  for (const path of cliTests) {
-    assert.doesNotMatch(
-      readFileSync(new URL(path, repoRoot), "utf8"),
-      /server\/src\/server\/test-utils/,
-      path,
-    );
-  }
-
   const protocolWireCompatibility = new URL(
     "packages/protocol/src/messages.wire-compat.test.ts",
     repoRoot,
@@ -432,63 +418,16 @@ test("cross-package invariants live in the suite that owns them", () => {
   assert.match(readFileSync(protocolWireCompatibility, "utf8"), /wire schema compatibility/);
 });
 
-test("browser and desktop tests have exclusive, directory-owned suites", () => {
-  const filters = loadFilters(filtersPath);
+test("browser specs remain separate from native desktop bridges", () => {
   const browserSpecs = filesUnder("packages/app/e2e", (path) => path.endsWith(".spec.ts"));
-  const desktopSpecs = filesUnder("packages/desktop/e2e", (path) => path.endsWith(".spec.ts"));
-
   assert.ok(browserSpecs.length > 0);
-  assert.ok(desktopSpecs.length > 0);
-  assert.ok(browserSpecs.every((path) => path.startsWith("packages/app/e2e/browser/")));
-  assert.ok(desktopSpecs.every((path) => path.startsWith("packages/desktop/e2e/")));
-
-  const desktopPackage = JSON.parse(readFileSync(desktopPackagePath, "utf8"));
-  assert.match(desktopPackage.scripts.test, /--exclude ["']e2e\/\*\*["']/);
-
   for (const path of browserSpecs) {
+    assert.ok(path.startsWith("packages/app/e2e/browser/"));
     assert.doesNotMatch(
       readFileSync(new URL(path, repoRoot), "utf8"),
       /paseoDesktop|injectDesktopBridge/,
     );
   }
-  for (const path of desktopSpecs) {
-    assert.ok(path.startsWith("packages/desktop/e2e/"));
-  }
-
-  const routingSource = readFileSync(filtersPath, "utf8");
-  assert.doesNotMatch(routingSource, /desktop_bridge|playwright_desktop|browser-\*|browser-\*\//);
-  assert.deepEqual(filters.desktop, [
-    "packages/desktop/**",
-    "packages/app/src/desktop/**",
-    "packages/app/src/**/*.electron.{ts,tsx}",
-    "packages/server/src/server/browser-tools/**",
-    "packages/app/e2e/support/**",
-    "packages/app/*config.{cjs,js,ts}",
-    "packages/app/package.json",
-  ]);
-  assert.deepEqual(filters.browser, [
-    "packages/server/src/server/agent/provider-snapshot-manager.ts",
-    "packages/server/src/server/session/provider/provider-catalog-session.ts",
-    "packages/client/src/compat/normalize-provider-models.ts",
-    "packages/protocol/src/client-capabilities.ts",
-    "packages/server/src/server/agent/provider-registry.ts",
-    "packages/server/src/server/agent/agent-sdk-types.ts",
-    "packages/server/src/server/agent/providers/codex-app-server-agent.ts",
-    "packages/server/src/server/agent/providers/claude/agent.ts",
-    "packages/server/src/server/agent/plugin-provider.ts",
-    "packages/server/src/server/plugins/{index,managed-source,plugin-process,plugin-process-protocol,runtime}.ts",
-    "packages/server/src/executable-resolution/**",
-    "packages/plugin/src/server/provider.ts",
-    "packages/app/src/!(desktop)/**",
-    "packages/app/e2e/browser/**",
-    "packages/app/e2e/support/**",
-    "packages/app/assets/**",
-    "packages/app/public/**",
-    "packages/app/index.ts",
-    "packages/app/*config.{cjs,js,ts}",
-    "packages/app/package.json",
-    "packages/react-native-enriched-markdown/**",
-  ]);
 });
 
 test("Docker checks run on both native Linux architectures without publishing", () => {
@@ -768,127 +707,6 @@ test("plugin SDK tests run on real Windows", () => {
   assert.match(sdk, /^    runs-on: windows-latest$/m);
   assert.match(sdk, /run: npm run test --workspace=@getpaseo\/plugin$/m);
   assert.doesNotMatch(sdk, /continue-on-error/);
-});
-
-test("Windows units and integration run independently with complete routed coverage", () => {
-  const source = readFileSync(ciWorkflowPath, "utf8");
-  const jobs = jobBlocks(source);
-  const ubuntu = jobs.get("server-tests-ubuntu").join("\n");
-  const windows = jobs.get("server-tests-windows").join("\n");
-  const integration = jobs.get("server-integration-windows").join("\n");
-  assert.match(ubuntu, /run: npm run test --workspace=@getpaseo\/server/);
-  assert.match(windows, /run: npm run test:unit --workspace=@getpaseo\/server -- --shard=2\/2/);
-  assert.doesNotMatch(windows, /run: npm run test(?: |:integration)/);
-  assert.match(
-    integration,
-    /run: npm run test:unit --workspace=@getpaseo\/server -- --shard=1\/2$/m,
-  );
-  assert.doesNotMatch(integration, /server_plugin_tests|server_hub_contract/);
-  for (const job of [windows, integration]) {
-    assert.match(job, /^    needs: changes$/m, "both phases become eligible independently");
-    assert.match(job, /^    runs-on: windows-latest$/m);
-    assert.doesNotMatch(job, /continue-on-error|maxWorkers/);
-    for (const step of [
-      "server_capacity",
-      "server_checkout",
-      "server_node",
-      "server_fetch",
-      "server_install",
-      "server_agent_clis",
-      "server_build",
-    ]) {
-      assert.match(ubuntu, new RegExp(`&${step}\\b`));
-      assert.match(job, new RegExp(`- \\*${step}\\b`));
-    }
-    assert.match(job, /env: \*server_test_env/);
-  }
-  assert.doesNotMatch(windows, /--exclude/);
-  assert.match(windows, /- \*server_plugin_tests/);
-  assert.match(windows, /- \*server_hub_contract/);
-  assert.match(ubuntu, /run: npm run test --workspace=@getpaseo\/builtin-plugins/);
-  assert.match(ubuntu, /run: npm run test:hub-cli-contract --workspace=@getpaseo\/server/);
-
-  const scripts = JSON.parse(
-    readFileSync(new URL("packages/server/package.json", repoRoot), "utf8"),
-  ).scripts;
-  assert.equal(scripts.test, "npm run test:unit && npm run test:integration");
-  assert.equal(scripts["test:unit"], 'vitest run --fileParallelism --exclude "**/*.e2e.test.ts"');
-  assert.equal(
-    scripts["test:integration"],
-    "npm run test:integration:files && npm run test:integration:named",
-  );
-  const files = scripts["test:integration:files"];
-  assert.match(files, /^vitest run --fileParallelism [^&]+$/);
-  assert.doesNotMatch(files, / -t /);
-  // Each vitest start costs about half a minute on Windows, so the
-  // name-filtered files share one invocation and one combined filter.
-  assert.equal(
-    scripts["test:integration:named"],
-    'vitest run --fileParallelism src/server/agent/providers/omp/history.e2e.test.ts src/server/daemon-e2e/git-operations.e2e.test.ts src/server/session.create-agent-worktree-autoarchive.e2e.test.ts src/server/agent/providers/opencode-bridge.local.e2e.test.ts src/server/daemon-e2e/relay-transport.e2e.test.ts src/server/agent/agent-mcp.e2e.test.ts src/server/plugins/agent-tools.e2e.test.ts -t "agent MCP protocol negotiation|merges into|creates a worktree and auto-archives both|versioned runtime|oversized attachments|connected hosts|password-protected daemon refuses|replays selected OMP history|changes the launch wrap|negotiates protected endpoint security"',
-  );
-  // Windows runs the file list minus explicit exclusions, so a new file runs there too.
-  const windowsSteps = loadWorkflowYaml(".github/workflows/ci.yml").jobs[
-    "server-integration-windows"
-  ].steps;
-  const windowsRun = windowsSteps.find((step) => step.name === "Run server integration tests").run;
-  // Of the name-filtered tests, Windows runs the Git worktree merges and the OpenCode binaries.
-  assert.equal(
-    scripts["test:integration:named:windows"],
-    'vitest run --fileParallelism src/server/daemon-e2e/git-operations.e2e.test.ts src/server/agent/providers/opencode-bridge.local.e2e.test.ts -t "merges into|versioned runtime"',
-  );
-  assert.deepEqual(
-    windowsSteps.map((step) => step.run).filter((run) => run?.includes("test:integration")),
-    [windowsRun, "npm run test:integration:named:windows --workspace=@getpaseo/server"],
-  );
-  const [windowsCommand, ...exclusions] = windowsRun.split(" --exclude ");
-  assert.equal(windowsCommand, "npm run test:integration:files --workspace=@getpaseo/server --");
-  assert.ok(exclusions.length > 0);
-  const listed = new Set(files.split(" ").filter((arg) => arg.endsWith(".test.ts")));
-  for (const exclusion of exclusions) {
-    assert.match(exclusion, /^"[^"*]+"$/, "exclude one file by its path, not a pattern");
-    assert.ok(listed.has(exclusion.slice(1, -1)), `${exclusion} is not an integration file`);
-  }
-  const serverConfig = readFileSync(new URL("packages/server/vitest.config.ts", repoRoot), "utf8");
-  assert.doesNotMatch(serverConfig, /maxWorkers:\s*1\b/);
-
-  function condition(job) {
-    return /    if: \$\{\{ (.+) \}\}/.exec(job)[1];
-  }
-  function selected(expression, outputs, cancelled = false) {
-    return runInNewContext(expression, {
-      needs: { changes: { outputs } },
-      cancelled: () => cancelled,
-    });
-  }
-  const unitCondition = condition(windows);
-  const integrationCondition = condition(integration);
-  const unitStep =
-    /      - name: Run server unit tests \(shard 2\/2\)\n        if: \$\{\{ (.+) \}\}/.exec(
-      windows,
-    )[1];
-  const hubStep =
-    /      - &server_hub_contract\n        name: Run Hub CLI\/daemon contract\n        if: \$\{\{ (.+) \}\}/.exec(
-      ubuntu,
-    )[1];
-  const pluginStep =
-    /      - &server_plugin_tests\n        name: Run built-in plugin tests\n        if: \$\{\{ (.+) \}\}/.exec(
-      ubuntu,
-    )[1];
-  for (const [outputs, units, integrations, hub] of [
-    [{ full: "true", server: "false", hub: "false" }, true, true, false],
-    [{ full: "false", server: "true", hub: "false" }, true, true, false],
-    [{ full: "false", server: "false", hub: "true" }, true, false, true],
-    [{ full: "false", server: "false", hub: "false" }, false, false, false],
-    [{}, true, true, false],
-  ]) {
-    assert.equal(selected(unitCondition, outputs), units);
-    assert.equal(selected(integrationCondition, outputs), integrations);
-    assert.equal(selected(unitStep, outputs), integrations);
-    assert.equal(selected(pluginStep, outputs), integrations);
-    assert.equal(selected(hubStep, outputs), hub);
-    assert.equal(selected(unitCondition, outputs, true), false);
-    assert.equal(selected(integrationCondition, outputs, true), false);
-  }
 });
 
 test("desktop release creates release-manifests before entering it and uses the xcrun retry script", () => {
@@ -1695,7 +1513,10 @@ test("Nightly iOS passes nightly.json via workflow artifact under least-privileg
 
 test("BySpace acceptance is manual, read-only and checks target architectures", () => {
   const source = readFileSync(new URL(".github/workflows/byspace.yml", repoRoot), "utf8");
-  assert.match(source, /^on:\s+workflow_dispatch:\s+workflow_call:\s+permissions:\s+contents: read\s+env:/m);
+  assert.match(
+    source,
+    /^on:\s+workflow_dispatch:\s+workflow_call:\s+permissions:\s+contents: read\s+env:/m,
+  );
   assert.doesNotMatch(source, /\bwrite\b|secrets\.|publish|upload-artifact|codesign|docker push/);
   for (const target of ["windows/amd64", "windows/arm64", "linux/amd64", "darwin/arm64"]) {
     assert.ok(source.includes(target), target);
