@@ -1,5 +1,6 @@
 // Run after build:headless. Only the checkout's Go binary serves this browser.
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -17,6 +18,7 @@ const git = execFileSync(win ? "where.exe" : "which", ["git"], { encoding: "utf8
   /\r?\n/,
 )[0];
 const sandbox = mkdtempSync(path.join(tmpdir(), "byspace-ui-"));
+const bin = path.join(sandbox, "bin");
 const root = path.join(sandbox, "ExampleProject");
 const home = path.join(sandbox, "data");
 const source = path.join(root, "audit.ts");
@@ -31,9 +33,11 @@ const env = {
   TEMP: sandbox,
   TMP: sandbox,
   TMPDIR: sandbox,
-  PATH: [path.dirname(git), ...(win ? [path.join(process.env.SystemRoot, "System32")] : [])].join(
-    path.delimiter,
-  ),
+  PATH: [
+    bin,
+    path.dirname(git),
+    ...(win ? [path.join(process.env.SystemRoot, "System32")] : []),
+  ].join(path.delimiter),
   GIT_CONFIG_NOSYSTEM: "1",
   GIT_CONFIG_GLOBAL: path.join(sandbox, "empty"),
   GIT_ALLOW_PROTOCOL: "",
@@ -51,6 +55,15 @@ const cli = (...args) => JSON.parse(run(exe, "--json", "--home", home, ...args))
 let browser, started;
 try {
   mkdirSync(root);
+  mkdirSync(bin);
+  // Only a local transcript is imported. No installed Pi profile is needed.
+  execFileSync(
+    "go",
+    ["build", "-o", path.join(bin, win ? "pi.exe" : "pi"), "./cmd/byspace/testdata/acp"],
+    {
+      cwd: fileURLToPath(new URL("../../", import.meta.url)),
+    },
+  );
   writeFileSync(env.GIT_CONFIG_GLOBAL, "");
   writeFileSync(source, "const before = true;\n");
   run(git, "init", "-b", "main");
@@ -151,6 +164,35 @@ try {
     .click();
   await ui("working-diff-panel").waitFor();
   await expect(ui("changes-tree-panel")).toContainText("audit.ts");
+  const sessions = path.join(home, "pi", ".pi", "agent", "sessions", "fixture");
+  mkdirSync(sessions, { recursive: true });
+  const transcript = [
+    { type: "session", id: randomUUID(), cwd: root, version: 3 },
+    {
+      type: "message",
+      id: "u1",
+      parentId: null,
+      message: { role: "user", content: "Synthetic import request" },
+    },
+    {
+      type: "message",
+      id: "a1",
+      parentId: "u1",
+      message: { role: "assistant", content: [{ type: "text", text: "Synthetic import reply" }] },
+    },
+  ];
+  writeFileSync(
+    path.join(sessions, "fixture.jsonl"),
+    transcript.map((row) => JSON.stringify(row)).join("\n") + "\n",
+  );
+  await page.getByRole("button", { name: "Workspace actions" }).click();
+  await click("workspace-header-import-agent");
+  await ui("import-session-sheet")
+    .getByText("Synthetic import request", { exact: false })
+    .first()
+    .click();
+  await page.getByText("Synthetic import reply", { exact: false }).first().waitFor();
+  assert.equal(cli("workspace", "ls").entries[0].id, entries[0].id);
   await page.goto(origin + "/settings/general");
   await ui("settings-sidebar").waitFor();
   if (!(await ui("settings-host-section-tools").isVisible()))
@@ -168,7 +210,7 @@ try {
   await click(prompt + "reset");
   await expect(ui(prompt + "input")).toHaveValue("Saved message");
   await expect(ui(prompt + "save")).toBeDisabled();
-  console.log("PASS Go workspace, file autosave, Git changes and prompt reset");
+  console.log("PASS Go workspace, file autosave, Git changes, synthetic history and prompt reset");
 } finally {
   await browser?.close();
   if (started) cli("daemon", "stop");

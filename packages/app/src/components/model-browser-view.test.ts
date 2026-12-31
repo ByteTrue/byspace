@@ -522,6 +522,22 @@ describe("model browser keyboard navigation", () => {
     });
   });
 
+  it("distinguishes an empty provider catalog from a search with no matches", () => {
+    const input = {
+      view: { kind: "provider" as const, providerId: "pi", providerLabel: "Pi" },
+      profiles: null,
+      canCreateProfileRow: false,
+      normalizedQuery: "missing",
+    };
+    expect(
+      resolveModelBrowserProjection({ ...input, providers: [provider("pi", "Pi")] }).kind,
+    ).toBe("empty");
+    const populated = provider("pi", "Pi", [modelRow("pi", "Pi", "local", "Local")]);
+    expect(resolveModelBrowserProjection({ ...input, providers: [populated] }).kind).toBe(
+      "noSearchMatches",
+    );
+  });
+
   it("wraps active key movement across all items", () => {
     const items = resolveModelBrowserNavItems({
       view: { kind: "all" },

@@ -1682,7 +1682,7 @@ function ModelSearchEmptyState() {
   return (
     <View style={styles.emptyState}>
       <ThemedSearch size={ICON_SIZE.md} uniProps={foregroundMutedMapping} />
-      <Text style={styles.emptyStateText}>{t("modelSelector.noMatches")}</Text>
+      <Text style={styles.emptyStateText}>{t("settings.providers.models.noneDetected")}</Text>
     </View>
   );
 }
@@ -1832,7 +1832,7 @@ function ModelBrowserBrowseView({
             />
           </View>
         ) : null}
-        {projection.isEmpty ? <ModelSearchEmptyState /> : null}
+        {projection.isEmpty ? <ModelBrowserNoProviders /> : null}
       </View>
     </ModelBrowserNavContext.Provider>
   );

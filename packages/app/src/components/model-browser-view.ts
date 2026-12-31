@@ -288,7 +288,8 @@ function resolveProviderProjection<TProfile extends NavigableProfileRow>({
     };
   }
 
-  const modelRows = filterAndRankModelRows(getProviderModelRows(provider), normalizedQuery);
+  const availableRows = getProviderModelRows(provider);
+  const modelRows = filterAndRankModelRows(availableRows, normalizedQuery);
   const providerProfiles =
     profiles !== null ? profiles.filter((row) => row.provider === providerId) : null;
   const profileSection = resolveProviderProfileSection({
@@ -299,6 +300,8 @@ function resolveProviderProjection<TProfile extends NavigableProfileRow>({
   });
 
   if (modelRows.length === 0 && profileSection.kind === "none") {
+    if (normalizedQuery && availableRows.length > 0)
+      return { kind: "noSearchMatches", navItems: [] };
     return { kind: "empty", navItems: [] };
   }
 
