@@ -69,7 +69,7 @@ func (a *access) refreshTools(p *peer, ids []string, cwd string, done func()) {
 				a.sessions.catalogs[key] = prev
 				continue
 			}
-			if len(catalog.models) == 0 {
+			if len(catalog.models) == 0 && t.id != "opencode" {
 				catalog.models = prev.models
 			}
 			a.sessions.catalogs[key] = catalog
@@ -186,18 +186,7 @@ func (c *codexProcess) nativeCatalog() (toolCatalog, error) {
 		if e := c.openCode.call("/provider", nil, &data); e != nil {
 			return out, e
 		}
-		for _, raw := range array(data["all"]) {
-			v := object(raw)
-			provider := str(v["id"])
-			if provider == "" || !slices.Contains(array(data["connected"]), any(provider)) {
-				continue
-			}
-			models := object(v["models"])
-			for _, key := range slices.Sorted(maps.Keys(models)) {
-				add(provider+"/"+key, str(object(models[key])["name"]))
-			}
-		}
-		return out, nil
+		return openCodeCatalog(data, out)
 	}
 	frame := result{"type": "get_available_models"}
 	if c.protocol == "claude" {
@@ -214,6 +203,44 @@ func (c *codexProcess) nativeCatalog() (toolCatalog, error) {
 		} else if str(model["provider"]) != "" && str(model["id"]) != "" {
 			add(str(model["provider"])+"/"+str(model["id"]), str(model["name"]))
 		}
+	}
+	return out, nil
+}
+
+// OpenCode also lists console-managed API providers outside "connected".
+// These are catalog entries, not a claim that an account is signed in.
+func openCodeCatalog(data result, out toolCatalog) (toolCatalog, error) {
+	providers, ok := data["all"].([]any)
+	if !ok {
+		return out, errors.New("Invalid OpenCode provider catalog")
+	}
+	connected := array(data["connected"])
+	accessible := false
+	for _, raw := range providers {
+		v := object(raw)
+		provider := str(v["id"])
+		if provider == "" || (v["source"] != "api" && !slices.Contains(connected, any(provider))) {
+			continue
+		}
+		accessible = true
+		models := object(v["models"])
+		for _, key := range slices.Sorted(maps.Keys(models)) {
+			m := object(models[key])
+			if key == "" || m == nil {
+				continue
+			}
+			id := provider + "/" + key
+			label := str(m["name"])
+			if label == "" {
+				label = id
+			}
+			out.models = append(out.models, result{"id": id, "label": label})
+		}
+	}
+	if !accessible {
+		out.failure = "OpenCode reports no connected providers. Check the provider configuration in this host's OpenCode profile."
+	} else if len(out.models) == 0 {
+		out.failure = "OpenCode reported no models for this profile."
 	}
 	return out, nil
 }

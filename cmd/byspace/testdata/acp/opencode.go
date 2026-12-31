@@ -34,7 +34,11 @@ func serveOpenCode() {
 		case "GET /session/ses_past/message":
 			fmt.Fprint(w, `[{"info":{"sessionID":"ses_past","role":"user"},"parts":[{"type":"text","text":"User"}]},{"info":{"sessionID":"ses_past","role":"assistant"},"parts":[{"type":"text","text":"Assistant"}]}]`)
 		case "GET /provider":
-			fmt.Fprint(w, `{"connected":["demo"],"all":[{"id":"demo","models":{"fast":{"name":"Fast","id":"fast"}}}]}`)
+			if _, err := os.Stat("fixture-unconfigured"); err == nil {
+				fmt.Fprint(w, `{"connected":[],"all":[{"id":"offline","source":"config","models":{"paid":{"name":"Disconnected"}}}]}`)
+				return
+			}
+			fmt.Fprint(w, `{"connected":["demo"],"all":[{"id":"demo","models":{"fast":{"name":"Fast","id":"fast"}}},{"id":"opencode","source":"api","name":"OpenCode","models":{"fixture-free":{"name":"Fixture Flash Free"}}},{"id":"offline","source":"config","models":{"paid":{"name":"Disconnected"}}}]}`)
 		case "GET /command":
 			fmt.Fprint(w, `[{"name":"example","description":"Example"}]`)
 		case "POST /session", "GET /session/ses_local":

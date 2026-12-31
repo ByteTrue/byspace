@@ -73,13 +73,17 @@ func main() {
 			if req.Params["refreshToken"] != false {
 				os.Exit(5)
 			}
+			if _, err := os.Stat("fixture-signed-out"); err == nil {
+				out = `{"account":null}`
+				break
+			}
 			out = `{"account":{"type":"chatgpt","email":"synthetic@example.invalid"},"userId":"user1"}`
 		case "account/rateLimits/read":
-			out = `{"accountId":"workspace","rateLimits":{"planType":"plus","primary":{"windowDurationMins":300,"usedPercent":42,"resetsAt":1924992000},"secondary":{"windowDurationMins":10080,"usedPercent":74}}}`
+			out = `{"accountId":"workspace","rateLimits":{"planType":"plus","credits":{"balance":1234,"hasCredits":true,"unlimited":false},"primary":{"windowDurationMins":300,"usedPercent":42,"resetsAt":1924992000},"secondary":{"windowDurationMins":10080,"usedPercent":74},"individualLimit":{"remainingPercent":67,"resetsAt":1924992000}},"rateLimitsByLimitId":{"codex":{"limitId":"codex","primary":{"usedPercent":42,"windowDurationMins":300}},"review":{"limitId":"review","limitName":"Review","primary":{"windowDurationMins":60,"usedPercent":19}}}}`
 		case "usage/read":
 			out = `{"usage":{"tier":"Pro","observedAtMs":1924992000000,"window":{"resetsAtMs":1924992000000,"usedPercent":45,"windowDurationMins":300},"weekly":{"usedPercent":20,"resetsAtMs":1924992000000}}}`
 		case "model/list":
-			out = `{"data":[]}`
+			out = `{"data":[{"id":"catalog-visible","displayName":"Fixture Visible","isDefault":true},{"id":"catalog-hidden","displayName":"Fixture Hidden","hidden":true}]}`
 		default:
 			os.Exit(6)
 		}

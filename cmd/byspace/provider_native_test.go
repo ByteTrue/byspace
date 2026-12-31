@@ -103,6 +103,9 @@ func TestNativeModels(t *testing.T) {
 		return entries
 	}
 	entries := refresh()
+	if rows, _ := entries["opencode"]["models"].([]any); len(rows) != 2 || rows[1].(record)["id"] != "opencode/fixture-free" {
+		t.Fatal("unexpected OpenCode catalog", rows)
+	}
 	for name, expected := range map[string]string{"claude": "fast", "pi": "demo/fast", "omp": "demo/fast", "opencode": "demo/fast"} {
 		row := entries[name]
 		if row["models"] == nil || row["models"].([]any)[0].(record)["id"] != expected {

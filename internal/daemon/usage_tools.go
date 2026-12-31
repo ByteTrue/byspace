@@ -6,9 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"os/exec"
-	"strconv"
+	"slices"
 	"strings"
 	"time"
 )
@@ -30,7 +31,10 @@ func fetchUsage(ctx context.Context, home, id, instance string, accountID *strin
 		}
 		account := object(info["account"])
 		if account == nil {
-			return unavailable("Not signed in to Codex")
+			if instance == "codex" {
+				return unavailable("Not signed in to Codex in this BySpace profile. A separate Codex CLI login may use another profile. To sign in interactively on this host, use byspace provider login codex with the same BySpace home.")
+			}
+			return unavailable("Not signed in to Codex in this BySpace provider profile.")
 		}
 		if account["type"] != "chatgpt" {
 			return unavailable("No subscription quota for this account")
@@ -214,21 +218,36 @@ func codexQuota(data result) result {
 	if limits == nil {
 		return malformedQuota()
 	}
-	windows := []result{}
+	// Match account/rateLimits/updated for credit amounts, individual spend
+	// and named limits. Keep malformed primary windows distinct from no quota.
 	for _, slot := range []string{"primary", "secondary"} {
-		if limits[slot] == nil {
+		if limits[slot] != nil {
+			if _, ok := object(limits[slot])["usedPercent"].(float64); !ok {
+				return malformedQuota()
+			}
+		}
+	}
+	report := DecodeUsageObservation("codex", data)
+	windows := report["windows"].([]result)
+	// The primary snapshot is normally repeated in the per-limit map.
+	primary := strings.TrimSpace(str(limits["limitId"]))
+	if primary == "" {
+		primary = "codex"
+	}
+	byID := object(data["rateLimitsByLimitId"])
+	for _, id := range slices.Sorted(maps.Keys(byID)) {
+		group := object(byID[id])
+		if id == "" || id == primary || str(group["limitId"]) != id {
 			continue
 		}
-		w := durationQuota(object(limits[slot]), false, slot)
-		if w == nil {
-			return malformedQuota()
+		extra := DecodeUsageObservation("codex", result{"rateLimits": group})
+		for _, w := range extra["windows"].([]result) {
+			if w["id"] != "individual_limit" {
+				windows = append(windows, w)
+			}
 		}
-		windows = append(windows, w)
 	}
-	report := result{"status": "available", "windows": windows, "planLabel": str(limits["planType"])}
-	if balance, err := strconv.ParseFloat(str(object(limits["credits"])["balance"]), 64); err == nil && !math.IsInf(balance, 0) && !math.IsNaN(balance) {
-		report["balances"] = []result{{"id": "credits", "label": "Credits", "unit": "credits", "remaining": balance}}
-	}
+	report["windows"] = windows
 	if len(windows) == 0 && report["balances"] == nil {
 		return noQuota("No usage quota reported")
 	}
