@@ -1,30 +1,29 @@
 import { DaemonClient } from "@byspace/client/internal/daemon-client";
 import { DaemonClientCore } from "@byspace/client/internal/daemon-client-core";
-import type { SyncTestHost } from "../../../server/src/server/sync/test-utils/host";
+import type { SyncTestHost } from "../../../../test-support/client/sync/test-utils/host";
 
-// The daemon side of app sync tests is the server's own sync code: `handleSyncRequest` and its
-// backends, served over the in-memory transport a real `DaemonClient` connects to.
-export { createMemoryCollectionBackend } from "../../../server/src/server/sync";
+// Exercise a real DaemonClient over a deterministic in-memory sync fixture.
+export { createMemoryCollectionBackend } from "../../../../test-support/client/sync";
 export {
   createDirectoryBackend,
   createDirectorySource,
   type DirectoryAgent,
   TestDirectory,
-} from "../../../server/src/server/sync/test-utils/directory";
+} from "../../../../test-support/client/sync/test-utils/directory";
 export {
   createSyncTestHost,
   type SyncTestConnection,
   type SyncTestHost,
   type SyncTestRoute,
   syncRoute,
-} from "../../../server/src/server/sync/test-utils/host";
+} from "../../../../test-support/client/sync/test-utils/host";
 export {
   createMemoryTimelineStore,
   createTimelineBackend,
   TestTimeline,
   type TimelineBackend,
   timelineReducer,
-} from "../../../server/src/server/sync/test-utils/timeline";
+} from "../../../../test-support/client/sync/test-utils/timeline";
 
 const silent = { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} };
 

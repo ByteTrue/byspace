@@ -12,23 +12,23 @@ import type { SessionOutboundMessage } from "@getpaseo/protocol/messages";
 import { AgentQueueCollection } from "@getpaseo/protocol/sync/resources";
 import { afterEach, describe, expect, test, vi } from "vitest";
 // The daemon side of these proofs is the server's own sync code; the client never ships it.
-import type { PersistedQueuedMessage } from "../../../server/src/server/agent/agent-messages/store.js";
-import { createAgentQueueBackend } from "../../../server/src/server/session/agent-queue-source.js";
+import type { PersistedQueuedMessage } from "../../../../test-support/client/sync/queue.js";
+import { createAgentQueueBackend } from "../../../../test-support/client/sync/queue.js";
 import {
   createDirectoryBackend,
   createDirectorySource,
   type DirectoryAgent,
   directoryProjection,
   TestDirectory,
-} from "../../../server/src/server/sync/test-utils/directory.js";
-import { SyncRefusedError } from "../../../server/src/server/sync/index.js";
+} from "../../../../test-support/client/sync/test-utils/directory.js";
+import { SyncRefusedError } from "../../../../test-support/client/sync/index.js";
 import {
   createSyncTestHost,
   type SyncTestConnection,
   type SyncTestHost,
   type SyncTestRoute,
   syncRoute,
-} from "../../../server/src/server/sync/test-utils/host.js";
+} from "../../../../test-support/client/sync/test-utils/host.js";
 import {
   createMemoryTimelineStore,
   createTimelineBackend,
@@ -36,8 +36,8 @@ import {
   type TimelineRow,
   type TimelineStore,
   timelineReducer,
-} from "../../../server/src/server/sync/test-utils/timeline.js";
-import { openSqliteTimelineStore } from "../../../server/src/server/sync/test-utils/sqlite-timeline.js";
+} from "../../../../test-support/client/sync/test-utils/timeline.js";
+import { openSqliteTimelineStore } from "../../../../test-support/client/sync/test-utils/sqlite-timeline.js";
 import { DaemonClientCore, type Logger } from "../daemon-client-core.js";
 import { OwnedSubscriptions } from "../connection/owned.js";
 import {

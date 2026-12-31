@@ -180,15 +180,7 @@ describe("access vocabulary (retired words check)", () => {
   });
 
   it("keeps CLI access and host-password user-facing strings free of retired words", () => {
-    const files = [
-      "packages/cli/src/commands/access/index.ts",
-      "packages/cli/src/commands/access/commands.ts",
-      "packages/cli/src/commands/access/control.ts",
-      "packages/cli/src/commands/access/sign-in-text.ts",
-      "packages/cli/src/commands/daemon/index.ts",
-      "packages/cli/src/commands/daemon/set-password.ts",
-      "packages/cli/src/utils/client.ts",
-    ];
+    const files = ["internal/cli/access.go", "internal/cli/password.go", "internal/cli/output.go"];
 
     const violations: string[] = [];
     for (const relPath of files) {
@@ -206,11 +198,7 @@ describe("access vocabulary (retired words check)", () => {
   });
 
   it("keeps host access and password error/refusal messages free of retired words", () => {
-    const files = [
-      "packages/server/src/server/access/index.ts",
-      "packages/server/src/server/access/internal/store.ts",
-      "packages/server/src/server/auth/daemon-password-store.ts",
-    ];
+    const files = ["internal/daemon/access.go", "internal/daemon/password.go"];
 
     const violations: string[] = [];
     for (const relPath of files) {

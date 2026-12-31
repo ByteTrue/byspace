@@ -3,14 +3,13 @@ import { vi } from "vitest";
 import type {
   TestTimelineProjection,
   TimelineProjectionModule,
-} from "../../../server/src/server/test-utils/timeline-projection-contract";
-import type { ProjectedTimelineForwardFetchPlan } from "@/timeline/timeline-sync-plan";
+} from "../../../../test-support/client/test-utils/timeline-projection-contract";
+import type { ProjectedTimelineFetchPlan } from "@/timeline/timeline-sync-plan";
 import type { TimelineResponsePayload } from "@/timeline/viewed-timeline-sync";
 
-// The daemon's own rules decide which rows a page holds and how they merge. A plain import would
-// typecheck most of the server under the app's settings, which it does not pass.
+// Shared page fixtures exercise client reducers without a running host.
 export const { createTestTimelineProjection } = await vi.importActual<TimelineProjectionModule>(
-  "../../../server/src/server/test-utils/timeline-projection",
+  "../../../../test-support/client/test-utils/timeline-projection",
 );
 
 /** The daemon's answer to a page request, over a history whose last row is at `head`. */
@@ -26,7 +25,7 @@ export function answerTimelineRead({
 }: {
   history: TestTimelineProjection;
   head: number;
-  request: ProjectedTimelineForwardFetchPlan;
+  request: ProjectedTimelineFetchPlan;
   /** Off for a host that cuts a page inside a turn, whatever the app prefers. */
   keepsWholeTurns?: boolean;
   limit: number;
@@ -39,7 +38,7 @@ export function answerTimelineRead({
     ...request,
     wholeTurns: keepsWholeTurns && request.wholeTurns,
     limit,
-    cursorSeq: request.direction === "after" ? request.cursor.seq : undefined,
+    cursorSeq: request.direction !== "tail" ? request.cursor.seq : undefined,
     bounds: window,
   });
   return {

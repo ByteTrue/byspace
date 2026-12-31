@@ -1,13 +1,8 @@
-/**
- * The app's own chat sync, reducer and store against a real daemon, whose pages hold at most 200
- * rows and whose live updates name the row they change.
- */
-import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
-import { DaemonClient } from "@byspace/client/internal/daemon-client";
+import { afterEach, expect, it } from "vitest";
+import { answerTimelineRead, createTestTimelineProjection } from "@/test/timeline-page";
 import type { AgentTimelineItem } from "@getpaseo/protocol/agent-types";
 import { selectAgentTimelineState, useSessionStore } from "@/stores/session-store";
 import { createTestTimelineOwner } from "@/test/timeline-owner";
-import { type DaemonProcess, startDaemonProcess } from "@/test-utils/daemon-process";
 import type { StreamItem } from "@/types/stream";
 import {
   planTimelineOlderFetch,
@@ -51,29 +46,38 @@ function describeItem(item: StreamItem): string {
   throw new Error(`Unexpected ${item.kind} row`);
 }
 
-/** One chat on screen, wired to the daemon as `session-context.tsx` wires it. */
+/** One chat on screen, with deterministic in-memory pages and live updates. */
 class OpenChat {
   /** Every page the daemon sent, in order. */
   readonly pages: TimelineResponsePayload[] = [];
-  private client!: DaemonClient;
+  private history = createTestTimelineProjection("codex");
+  private head = 0;
+  private connected = false;
+  append(items: AgentTimelineItem[]) {
+    for (const item of items) {
+      const seq = ++this.head;
+      const timestamp = new Date(seq * 1000);
+      const turnId = "turn";
+      const { seqStart } = this.history.append({
+        item,
+        seq,
+        timestamp: timestamp.toISOString(),
+        turnId,
+      });
+      if (this.connected)
+        this.owner.applyStreamEvent(this.agentId, {
+          event: { type: "timeline", item, provider: "codex", turnId },
+          seq,
+          seqStart,
+          epoch: "fixture",
+          timestamp,
+        });
+    }
+  }
   private readonly owner = createTestTimelineOwner({
     serverId: SERVER_ID,
     storage: { readTimeline: async () => undefined, commitTimeline: () => undefined },
-    canCheckFreshness: () =>
-      this.client.getLastServerInfoMessage()?.features?.timelineFreshnessCheck === true,
-    observe: (agentIds, cursors) => {
-      const observation = this.client.observeTimeline(agentIds, { cursors });
-      observation.subscribe({
-        snapshot: () => {},
-        update: (message) => {
-          if (message.type !== "agent_stream") return;
-          const { agentId, event, seq, seqStart, epoch } = message.payload;
-          const timestamp = new Date(message.payload.timestamp);
-          this.owner.applyStreamEvent(agentId, { event, seq, seqStart, epoch, timestamp });
-        },
-      });
-      return observation;
-    },
+    canCheckFreshness: () => false,
     fetchPage: (_agentId, request, options) => this.read(request, options),
     fetchLatestTail: async () => {
       await this.read(planTimelineTailFetch());
@@ -86,19 +90,19 @@ class OpenChat {
   }
 
   async connect(): Promise<void> {
-    this.client = await connectClient();
+    this.connected = true;
     this.owner.setConnected(true);
     await expect.poll(() => this.owner.getAgentTimelineStatus(this.agentId)).toBe("ready");
   }
 
   async disconnect(): Promise<void> {
     this.owner.setConnected(false);
-    await this.client.close();
+    this.connected = false;
   }
 
   async close(): Promise<void> {
     this.owner.dispose();
-    await this.client.close();
+    this.connected = false;
     useSessionStore.getState().clearSession(SERVER_ID);
   }
 
@@ -126,7 +130,16 @@ class OpenChat {
   }
 
   private async read(request: ProjectedTimelineFetchPlan, options?: TimelineResponseApplyOptions) {
-    const page = await this.client.fetchAgentTimeline(this.agentId, request);
+    const page = answerTimelineRead({
+      history: this.history,
+      head: this.head,
+      request,
+      keepsWholeTurns: false,
+      limit: PAGE_ROWS,
+      epoch: "fixture",
+      agentId: this.agentId,
+      agent: null,
+    });
     this.pages.push(page);
     const outcome = this.owner.applyTimelineResponse(page, options);
     if (outcome === "stale") throw new Error("No test rewinds, so no page can be stale");
@@ -134,37 +147,15 @@ class OpenChat {
   }
 }
 
-let host: DaemonProcess;
 let chat: OpenChat | undefined;
-
-beforeAll(async () => {
-  host = await startDaemonProcess();
-}, TIMEOUT_MS);
-
 afterEach(async () => {
   await chat?.close();
   chat = undefined;
 });
 
-afterAll(() => host?.close(), TIMEOUT_MS);
-
-async function connectClient(): Promise<DaemonClient> {
-  const client = new DaemonClient({
-    url: `ws://${host.daemon.endpoint}/ws`,
-    clientId: "daemon-pages-app",
-    reconnect: { enabled: false },
-  });
-  await client.connect();
-  return client;
-}
-
-/** Opens a chat over an agent that already has these rows. */
 async function openChat(...items: AgentTimelineItem[]): Promise<OpenChat> {
-  const client = await connectClient();
-  const { id } = await client.createAgent({ provider: "codex", cwd: "/tmp", title: "Chat" });
-  await client.close();
-  await host.appendTimelineItems(id, items);
-  chat = new OpenChat(id);
+  chat = new OpenChat("chat");
+  chat.append(items);
   await chat.connect();
   return chat;
 }
@@ -180,7 +171,7 @@ it(
     await open.disconnect();
     // The slow tool's row stays at 2. Its result is the last thing the daemon stored, at 223.
     const missed = finishedTools("missed", PAGE_ROWS);
-    await host.appendTimelineItems(open.agentId, [...missed, tool("slow", "completed")]);
+    open.append([...missed, tool("slow", "completed")]);
     await open.connect();
 
     const tail = open.pages.at(-1);
@@ -220,17 +211,12 @@ it(
     expect(open.range).toMatchObject({ startSeq: 3, endSeq: 202 });
 
     // The slow tool's row was not loaded: the update moves the loaded end and shows nothing.
-    await host.appendTimelineItems(open.agentId, [reply("two."), tool("slow", "completed")]);
+    open.append([reply("two."), tool("slow", "completed")]);
     await expect.poll(() => open.range).toMatchObject({ startSeq: 3, endSeq: 204 });
     expect(open.shown()).toEqual([...recentRows, "loaded running", "One two."]);
 
     // The daemon starts a new reply row after a tool, and continues one across a notice.
-    await host.appendTimelineItems(open.agentId, [
-      tool("loaded", "completed"),
-      reply("Three "),
-      notice("Notice"),
-      reply("four."),
-    ]);
+    open.append([tool("loaded", "completed"), reply("Three "), notice("Notice"), reply("four.")]);
     await expect.poll(() => open.range).toMatchObject({ startSeq: 3, endSeq: 208 });
     const loadedRows = [...recentRows, "loaded completed", "One two.", "Three four.", "Notice"];
     expect(open.shown()).toEqual(loadedRows);
