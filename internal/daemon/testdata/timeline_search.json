@@ -33,5 +33,12 @@
   {"name":"literalTags","text":"<p>**bold** &amp; _fine_</p>\n\n<em>second</em>","counts":{"<p>bold & fine</p>":1,"</p> <em>":0,"<em>second</em>":1}},
   {"name":"multipleLinks","text":"[one](url1) and [two](url2 'other')\n[third](url3)","counts":{"one and two third":1,"url2":0,"other":0}},
   {"name":"crlf","text":"first\r\nsecond\r\n\r\nthird","counts":{"first second":1,"second third":0}},
-  {"name":"emptyBlocks","text":"##\n\n---\n\n> \n\n![empty](file)","counts":{"##":0,"empty":0,"file":0}}
+  {"name":"emptyBlocks","text":"##\n\n---\n\n> \n\n![empty](file)","counts":{"##":0,"empty":0,"file":0}},
+  {"name":"tableEndZH","text":"A | B\n--- | ---\nx | y\n下一段 **重点**\n下一行","counts":{"重点 下一行":1,"重点":1,"y 下一段":0}},
+  {"name":"tableEndEN","text":"A | B\n--- | ---\nhi | bye\nend of table\nclosing words","counts":{"table closing":1,"bye end":0}},
+  {"name":"tableBlank","text":"A | B\n--- | ---\nx | y\n\n下一段 **重点**\n下一行","counts":{"重点 下一行":1}},
+  {"name":"bodyBlank","text":"A | B\n--- | ---\nx | y\n下一段 **重点**\n\n下一行","counts":{"重点 下一行":0}},
+  {"name":"tripleTilde","text":"a ~~~red~~~ b","counts":{"a ~~~red~~~ b":0,"a ~red~ b":1,"a red b":0,"red":1}},
+  {"name":"doubleTilde","text":"a ~~red~~ b","counts":{"a ~~red~~ b":0,"a red b":1}},
+  {"name":"literalTilde","text":"a `~~~red~~~` b","counts":{"a ~~~red~~~ b":1,"a ~red~ b":0}}
 ]

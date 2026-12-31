@@ -80,12 +80,13 @@ func newPara(p *parseState, s line) (line, bool) {
 	text := s.trimSpaceString()
 
 	if b != nil && b.table != nil {
-		if indented && text != "" && text != "|" {
+		if indented && text != "|" && strings.Contains(text, "|") {
 			// Continue table.
 			b.table.addRow(text)
 			return line{}, true
 		}
-		// Blank or unindented line ends table.
+		// A line without a pipe resumes ordinary paragraph parsing, even
+		// without a blank separator (markdown-it 10).
 		// (So does a new block structure, but the caller has checked that already.)
 		// So does a line with just a pipe:
 		// https://github.com/github/cmark-gfm/pull/127 and

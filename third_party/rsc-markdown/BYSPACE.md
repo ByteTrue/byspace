@@ -17,6 +17,8 @@ local changes when refreshing the copy.
 
 - parse.go and inline.go disable raw HTML blocks and tags, retaining text,
   entity recognition and ordinary angle-bracket autolinks.
+- para.go ends a table on a line without pipes. inline.go allows matching
+  triple tildes so the timeline projection retains the outer literal pair.
 - table.go separates cells outside paired backticks and leaves escapes to
   inline parsing, matching markdown-it 10 for literal pipes in code.
 - emoji.go and entity.go omit upstream generation directives whose generator

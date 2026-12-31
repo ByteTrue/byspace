@@ -693,12 +693,11 @@ func parseEmph(p *parseState, s string, i int) (Inline, int, int, bool) {
 		}
 	}
 	if c == '~' && j-i != 2 {
-		// Goldmark does not accept ~text~
-		// and incorrectly accepts ~~~text~~~.
-		// Only ~~ is correct.
 		p.corner = true
 	}
-	if c == '~' && j-i > 2 {
+	// A matching inline triple consumes one strike pair and leaves one
+	// literal tilde on each side in the timeline text projection.
+	if c == '~' && j-i > 3 {
 		return &Plain{s[i:j]}, i, j, true
 	}
 
