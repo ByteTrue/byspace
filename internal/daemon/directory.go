@@ -17,6 +17,8 @@ import (
 )
 
 type directoryRequest struct {
+	localWorkspaceLookup bool // Set only by the authorized local metadata handler.
+
 	listRows            bool
 	Providers           []string
 	Since               string
@@ -116,6 +118,9 @@ func (a *access) directoryFrame(p *peer, raw []byte) bool {
 	} else if json.Unmarshal(raw, &r) != nil || r.RequestID == "" {
 		err = errors.New("invalid_request: Invalid request")
 	} else {
+		if r.Type == "fetch_workspace_request" {
+			r.localWorkspaceLookup = p.localConnection() && p.account == "owner"
+		}
 		if r.Type == "project.icon.set.request" {
 			var icon struct{ Source avatarSource }
 			json.Unmarshal(raw, &icon)
@@ -207,6 +212,11 @@ func (a *access) directory(p *peer, r directoryRequest) (result, error) {
 	storageFailure := func(err error) (result, error) {
 		var field, msg string
 		switch r.Type {
+		case "fetch_workspace_request":
+			if r.localWorkspaceLookup {
+				return nil, errors.New("fetch_workspace_failed: Failed to fetch workspace")
+			}
+			return nil, err
 		case "workspace.title.set.request":
 			field, msg = "title", "Failed to set workspace title"
 		case "workspace.pin.set.request":

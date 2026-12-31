@@ -97,8 +97,20 @@ func (d *directoryTx) workspace(r directoryRequest) (result, error) {
 	case "workspace.create.request", "open_project_request":
 		return d.createWorkspace(r)
 	}
+	if r.Type == "fetch_workspace_request" && r.localWorkspaceLookup {
+		r.WorkspaceID = strings.TrimSpace(r.WorkspaceID)
+		if r.WorkspaceID == "" {
+			return result{"workspace": nil, "error": "workspaceId is required"}, nil
+		}
+	}
 	w, err := d.loadWorkspace(r.WorkspaceID)
 	if r.Type == "fetch_workspace_request" {
+		if err != nil && r.localWorkspaceLookup {
+			if errors.Is(err, errWorkspaceNotFound) {
+				return result{"workspace": nil, "error": nil}, nil
+			}
+			return nil, err
+		}
 		if err != nil {
 			return result{"workspace": nil, "error": err.Error()}, nil
 		}

@@ -35,7 +35,13 @@ func (a *access) workspaceAttention(p *peer, raw []byte) bool {
 	results := []result{}
 	cleared := []string{}
 	for _, wid := range ids {
-		updated, err := a.changeAttention(wid, mark)
+		var updated []string
+		var err error
+		if mark && p.localConnection() && p.account == "owner" {
+			updated, err = a.changeAttention(wid, mark)
+		} else {
+			updated, err = a.changeAttentionScoped(wid, mark, false)
+		}
 		item := result{"workspaceId": wid, "clearedAgentIds": updated, "success": err == nil, "error": nil}
 		if err != nil {
 			item["error"] = err.Error()
@@ -60,6 +66,10 @@ func (a *access) workspaceAttention(p *peer, raw []byte) bool {
 }
 
 func (a *access) changeAttention(wid string, mark bool) ([]string, error) {
+	return a.changeAttentionScoped(wid, mark, true)
+}
+
+func (a *access) changeAttentionScoped(wid string, mark, resolveLocalParents bool) ([]string, error) {
 	updated := []string{}
 	var active bool
 	if err := a.db.QueryRow("SELECT EXISTS(SELECT 1 FROM workspaces WHERE id=? AND archived IS NULL)", wid).Scan(&active); err != nil || !active {
@@ -71,6 +81,7 @@ func (a *access) changeAttention(wid string, mark bool) ([]string, error) {
 	}
 	defer rows.Close()
 	var agents []result
+	visible := map[string]bool{}
 	for rows.Next() {
 		var raw []byte
 		var s result
@@ -80,16 +91,35 @@ func (a *access) changeAttention(wid string, mark bool) ([]string, error) {
 		if err = json.Unmarshal(raw, &s); err != nil {
 			return updated, err
 		}
+		// Index only ordinary active rows in this workspace, before testing
+		// eligibility. A read or busy parent still makes its child ineligible.
+		if mark && resolveLocalParents {
+			if s["workspaceId"] != wid || s["internal"] == true || s["background"] == true {
+				continue
+			}
+			visible[str(s["id"])] = true
+		}
 		if len(array(s["pendingPermissions"])) != 0 || s["attentionReason"] == "permission" || s["internal"] == true || (s["requiresAttention"] == true) == mark {
 			continue
 		}
-		if mark && (s["background"] == true || object(s["labels"])[parentAgentLabel] != nil || s["status"] != "idle" && s["status"] != "closed" && s["status"] != "error") {
+		if mark && (s["background"] == true || (!resolveLocalParents && object(s["labels"])[parentAgentLabel] != nil) || s["status"] != "idle" && s["status"] != "closed" && s["status"] != "error") {
 			continue
 		}
 		agents = append(agents, s)
 	}
 	if err = rows.Err(); err != nil {
 		return updated, err
+	}
+	if mark && resolveLocalParents {
+		// Only a root can be selected. A visible direct parent rules out
+		// the child even in a cycle. Never look up a label outside this set.
+		for len(agents) > 0 {
+			parent := strings.TrimSpace(str(object(agents[0]["labels"])[parentAgentLabel]))
+			if parent == "" || !visible[parent] {
+				break
+			}
+			agents = agents[1:]
+		}
 	}
 	if mark && len(agents) == 0 {
 		return updated, errors.New("Workspace has no read agent to mark unread: " + wid)
