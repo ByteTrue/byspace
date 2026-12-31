@@ -36,12 +36,14 @@ export function useFileDropZoneController({ disabled }: { disabled: boolean }) {
     [hasSink],
   );
 
-  const getEligibleSink = useCallback((): FileDropSink | null => {
-    if (disabledRef.current || suppressed.value || !hasSink.value) {
-      return null;
-    }
+  const getRegisteredSink = useCallback((): FileDropSink | null => {
+    if (disabledRef.current || !hasSink.value) return null;
     return activeGetSink.current?.() ?? null;
-  }, [hasSink, suppressed]);
+  }, [hasSink]);
+
+  const getEligibleSink = useCallback((): FileDropSink | null => {
+    return suppressed.value ? null : getRegisteredSink();
+  }, [getRegisteredSink, suppressed]);
 
   const ctx = useMemo<FileDropContextValue>(
     () => ({ isDragging, suppressed, hasSink, registerSink }),
@@ -51,6 +53,7 @@ export function useFileDropZoneController({ disabled }: { disabled: boolean }) {
   return {
     isDragging,
     getEligibleSink,
+    getRegisteredSink,
     ctx,
   };
 }

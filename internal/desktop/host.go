@@ -14,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ByteTrue/byspace/internal/daemon"
 	"github.com/ByteTrue/byspace/internal/local"
@@ -38,21 +39,22 @@ type settings struct {
 }
 
 type Host struct {
-	SetBadge         func(int64) error
-	MuteIfUnmuted    func() (func() error, error)
-	outputMu         sync.Mutex
-	muting           map[*Window]bool
-	restore          func() error
-	shuttingDown     bool
-	closeOutput      func()
-	clearNativeStore func(string) error
-	profileUse       map[string]int
-	Offline          OfflineUpdate
-	windows          map[*Window]bool
-	mu               sync.Mutex
-	home             string
-	settings         settings
-	owned            instance
+	SetBadge          func(int64) error
+	MuteIfUnmuted     func() (func() error, error)
+	outputMu          sync.Mutex
+	muting            map[*Window]bool
+	restore           func() error
+	shuttingDown      bool
+	closeOutput       func()
+	clearNativeStore  func(string) error
+	profileUse        map[string]int
+	Offline           OfflineUpdate
+	windows           map[*Window]bool
+	mu                sync.Mutex
+	home              string
+	settings          settings
+	preferenceWarning string
+	owned             instance
 }
 
 type Window struct {
@@ -69,6 +71,37 @@ type Window struct {
 	emit           func(any)
 	mu             sync.Mutex
 	sessions       map[string]*websocket.Conn
+}
+
+func (s settings) validPreferences() bool {
+	return (s.Channel == "stable" || s.Channel == "nightly") && (s.Updates.Mode == "automatic" || s.Updates.Mode == "notify" || s.Updates.Mode == "off")
+}
+
+// encoding/json ignores null for scalar and struct fields. Do not silently
+// turn a damaged opt-out into the default value or overwrite the source.
+func validPreferenceDocument(b []byte) bool {
+	var document fields
+	if !utf8.Valid(b) || json.Unmarshal(b, &document) != nil || document == nil {
+		return false
+	}
+	for key, value := range document {
+		switch strings.ToLower(key) {
+		case "releasechannel", "updates", "notifications", "daemon":
+			if value == nil {
+				return false
+			}
+			group, _ := value.(fields)
+			for field, v := range group {
+				switch strings.ToLower(field) {
+				case "mode", "playsound", "managebuiltindaemon", "keeprunningafterquit":
+					if v == nil {
+						return false
+					}
+				}
+			}
+		}
+	}
+	return true
 }
 
 func New(home string) (*Host, error) {
@@ -91,8 +124,16 @@ func New(home string) (*Host, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err = json.Unmarshal(b, &h.settings); err != nil {
-		return nil, err
+	// Decode a copy: a type error can leave partially applied preferences.
+	next := h.settings
+	if !validPreferenceDocument(b) || json.Unmarshal(b, &next) != nil || !next.validPreferences() {
+		// Preserve the original for recovery. Never opt the user into background
+		// management or automatic updates because a preference could not be read.
+		h.settings.Daemon.Manage = false
+		h.settings.Updates.Mode = "off"
+		h.preferenceWarning = "Desktop preferences in desktop.json are invalid. The file has been preserved. Temporary settings are read-only, with automatic updates and built-in daemon management off. Repair the file and restart BySpace."
+	} else {
+		h.settings = next
 	}
 	return h, nil
 }
@@ -180,11 +221,14 @@ func (w *Window) Invoke(ctx context.Context, source, top, command string, args j
 	case "get_desktop_settings":
 		return h.settings, nil
 	case "patch_desktop_settings":
+		if h.preferenceWarning != "" {
+			return nil, errors.New(h.preferenceWarning)
+		}
 		next := h.settings
 		if err := json.Unmarshal(args, &next); err != nil {
 			return nil, err
 		}
-		if next.Channel != "stable" && next.Channel != "nightly" || next.Updates.Mode != "automatic" && next.Updates.Mode != "notify" && next.Updates.Mode != "off" {
+		if !next.validPreferences() {
 			return nil, errors.New("Invalid desktop update preferences")
 		}
 		if err := save(h.home, "desktop.json", next); err != nil {

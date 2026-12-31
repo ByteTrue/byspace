@@ -24,9 +24,10 @@ import (
 )
 
 type shell struct {
-	app     *application.App
-	host    *Host
-	windows sync.Map
+	app      *application.App
+	host     *Host
+	windows  sync.Map
+	geometry *windowGeometry
 }
 
 type view struct {
@@ -52,7 +53,7 @@ func Run(ctx context.Context, home string, target fields) error {
 	defer log.Close()
 	bindOutput(h)
 	logger := slog.New(slog.NewTextHandler(log, nil))
-	s := &shell{host: h}
+	s := &shell{host: h, geometry: launchGeometry(h.home, true)}
 	s.app = application.New(application.Options{
 		Name: "BySpace", Logger: logger,
 		Windows: application.WindowsOptions{WebviewUserDataPath: filepath.Join(h.home, "WebView2")},
@@ -69,6 +70,9 @@ func Run(ctx context.Context, home string, target fields) error {
 		},
 		RawMessageHandler: s.handle,
 		OnShutdown: func() {
+			if err := s.geometry.flush(true); err != nil {
+				logger.Error("Save window position", "error", err)
+			}
 			h.stopOutput()
 			stop, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 			defer cancel()
@@ -80,7 +84,7 @@ func Run(ctx context.Context, home string, target fields) error {
 		},
 	})
 	s.menu()
-	s.open("", target)
+	s.openWindow("", target, s.geometry)
 	done := context.AfterFunc(ctx, s.app.Quit)
 	defer done()
 	return s.app.Run()
@@ -94,17 +98,16 @@ func post(win application.Window, msg fields) {
 }
 
 func (s *shell) open(project string, target fields) {
+	s.openWindow(project, target, launchGeometry(s.host.home, false))
+}
+
+func (s *shell) openWindow(project string, target fields, geometry *windowGeometry) {
 	// Wails only attaches the Windows application menu to a framed window.
-	opts := application.WebviewWindowOptions{Title: "BySpace", URL: "/", Width: 1280, Height: 820, MinWidth: 480, MinHeight: 380, Frameless: runtime.GOOS == "linux", UseApplicationMenu: true, EnableFileDrop: true}
-	var bounds application.Rect
-	b, _ := os.ReadFile(filepath.Join(s.host.home, "window.json"))
-	if json.Unmarshal(b, &bounds) == nil && bounds.Width >= 480 && bounds.Height >= 380 {
-		opts.Width, opts.Height = bounds.Width, bounds.Height
-		opts.X, opts.Y = bounds.X, bounds.Y
-		opts.InitialPosition = application.WindowXY
-	}
-	s.windows.Range(func(k, v any) bool { opts.X += 24; opts.Y += 24; return true })
+	opts := application.WebviewWindowOptions{Title: "BySpace", URL: "/", Width: 1200, Height: 800, MinWidth: minWindowWidth, MinHeight: minWindowHeight, Frameless: runtime.GOOS == "linux", UseApplicationMenu: true, EnableFileDrop: true}
 	win := s.app.Window.NewWithOptions(opts)
+	if geometry != nil {
+		geometry.bind(s, win)
+	}
 	v := &view{pending: project, navigation: target}
 	v.session = s.host.Window(func(data any) { post(win, fields{"event": "local-daemon-transport-event", "value": data}) })
 	v.session.Browser = newBrowser(win)
@@ -158,11 +161,6 @@ func (s *shell) open(project string, target fields) {
 	win.RegisterHook(events.Common.WindowClosing, func(*application.WindowEvent) {
 		s.windows.Delete(win.ID())
 		go v.session.Close()
-		if !win.IsMinimised() && !win.IsFullscreen() && !win.IsMaximised() {
-			if err := save(s.host.home, "window.json", win.Bounds()); err != nil {
-				win.Error("Save window position: %v", err)
-			}
-		}
 	})
 }
 

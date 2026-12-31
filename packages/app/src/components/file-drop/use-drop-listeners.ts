@@ -39,6 +39,7 @@ interface UseDropListenersOptions {
   isDragging: SharedValue<boolean>;
   /** Returns the currently eligible sink, or null when disabled, suppressed, or sinkless. */
   getEligibleSink: () => FileDropSink | null;
+  getRegisteredSink: () => FileDropSink | null;
   disabled: boolean;
 }
 
@@ -49,6 +50,7 @@ interface UseDropListenersOptions {
 export function useDropListeners({
   isDragging,
   getEligibleSink,
+  getRegisteredSink,
   disabled,
 }: UseDropListenersOptions): RefObject<HTMLElement | null> {
   const containerRef = useRef<HTMLElement | null>(null);
@@ -217,7 +219,8 @@ export function useDropListeners({
           // No post-persist busy re-check: a mixed drop's own generic upload flips the busy flag,
           // and re-checking would discard the image from the same drop. The guard at drop start
           // already rejects drops that begin while busy.
-          onFiles(attachments);
+          if (disposed || sink !== getRegisteredSink()) return;
+          sink.onFiles?.(attachments);
         } catch (error) {
           console.error("[useDropListeners] Failed to process dropped files:", error);
         }
@@ -248,7 +251,7 @@ export function useDropListeners({
       disposed = true;
       runCleanup();
     };
-  }, [isDragging, getEligibleSink]);
+  }, [isDragging, getEligibleSink, getRegisteredSink]);
 
   return containerRef;
 }

@@ -1,10 +1,12 @@
-import { useEffect, useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
 import { useFileDropContext } from "./context";
 import type { FileDropSink } from "./types";
 
 interface UseFileDropOptions {
   /** When true, the zone hides the backdrop and rejects drops atomically (e.g. while submitting). */
   disabled?: boolean;
+  /** A draft change invalidates work already awaiting native resolution. */
+  receiverKey?: string;
 }
 
 /**
@@ -15,17 +17,30 @@ interface UseFileDropOptions {
 export function useFileDrop(sink: FileDropSink, options?: UseFileDropOptions): void {
   const ctx = useFileDropContext();
   const sinkRef = useRef(sink);
-  sinkRef.current = sink;
+  useLayoutEffect(() => {
+    sinkRef.current = sink;
+  });
+  const receiverKey = options?.receiverKey;
   const disabled = options?.disabled ?? false;
 
   const registerSink = ctx?.registerSink;
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!registerSink) return;
-    return registerSink(() => sinkRef.current);
-  }, [registerSink]);
+    if (receiverKey === undefined) return registerSink(() => sinkRef.current);
+    // Stable for this registration only, with the latest committed handlers.
+    const receiver: FileDropSink = {
+      get onGenericFiles() {
+        return sinkRef.current.onGenericFiles;
+      },
+      get onFiles() {
+        return sinkRef.current.onFiles;
+      },
+    };
+    return registerSink(() => receiver);
+  }, [registerSink, receiverKey]);
 
   const suppressed = ctx?.suppressed;
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!suppressed) return;
     suppressed.value = disabled;
     return () => {
