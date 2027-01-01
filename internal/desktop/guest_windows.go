@@ -23,6 +23,7 @@ type windowsBrowser struct {
 }
 type nativeGuest struct {
 	*windowsBrowser
+	surface                        guestHWND
 	id                             int
 	env, controller, page, blocked *webObject
 	ready                          chan error
@@ -62,6 +63,12 @@ func (g *nativeGuest) EnvironmentCompleted(hr webviewloader.HRESULT, env *webvie
 		g.ready <- unavailable
 		return 0
 	}
+	surface, err := createGuestWindow(guestHWND(uintptr(hwnd)))
+	if err != nil {
+		g.ready <- err
+		return 0
+	}
+	g.surface = surface
 	env.AddRef()
 	g.env = (*webObject)(unsafe.Pointer(env))
 	cb := combridge.New[controllerReady](func(hr uintptr, arg unsafe.Pointer) {
@@ -74,7 +81,7 @@ func (g *nativeGuest) EnvironmentCompleted(hr webviewloader.HRESULT, env *webvie
 		g.ready <- g.configure()
 	})
 	defer cb.Close()
-	if err := g.env.call(3, uintptr(hwnd), cb.Ref()); err != nil {
+	if err := g.env.call(3, uintptr(g.surface), cb.Ref()); err != nil {
 		g.ready <- err
 	}
 	return 0
@@ -235,6 +242,7 @@ func (g *nativeGuest) close() {
 	g.controller.release()
 	g.blocked.release()
 	g.env.release()
+	g.surface.destroy()
 }
 
 type nativeReply struct {
@@ -262,13 +270,20 @@ func (b *windowsBrowser) Do(ctx context.Context, id int, cmd string, a GuestActi
 			g.visible = false
 			if a.Right <= a.Left || a.Bottom <= a.Top {
 				g.generation++
+				g.surface.hide()
 				return g.controller.call(4, 0)
 			}
-			rect := [4]int32{int32(a.Left), int32(a.Top), int32(a.Right), int32(a.Bottom)}
+			rect := [4]int32{0, 0, int32(a.Right - a.Left), int32(a.Bottom - a.Top)}
 			if err := g.controller.call(6, uintptr(unsafe.Pointer(&rect))); err != nil {
+				g.surface.hide()
 				return err
 			}
 			if err := g.controller.call(4, 1); err != nil {
+				g.surface.hide()
+				return err
+			}
+			if err := g.surface.place(a); err != nil {
+				g.surface.hide()
 				return err
 			}
 			g.visible = true
