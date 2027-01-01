@@ -218,6 +218,21 @@ func TestCodexConcurrentCreationReplay(t *testing.T) {
 	}
 }
 
+func TestCodexMultiQuestion(t *testing.T) {
+	f, c, _, id := conversation(t, "ask multiple")
+	if out := f.ok("wait", id, "--timeout", "4s"); out["status"] != "permission" {
+		t.Fatal(out)
+	}
+	answers := record{"Color": "Purple", "Favorites?": "Green, Blue", "Another?": "Purple"}
+	send(t, c, record{"type": "session", "message": record{"type": "agent_permission_response", "agentId": id, "requestId": "permission-question1", "response": record{"behavior": "allow", "updatedInput": record{"answers": answers}}}})
+	if ack := receive(t, c)["message"].(record); ack["type"] != "agent_permission_resolved" {
+		t.Fatal(ack)
+	}
+	if out := f.ok("wait", id, "--timeout", "4s"); out["status"] != "idle" {
+		t.Fatal(out)
+	}
+}
+
 func TestCodexQuestionAndToolProgress(t *testing.T) {
 	f, addr := codexFixture(t)
 	c, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
@@ -227,12 +242,20 @@ func TestCodexQuestionAndToolProgress(t *testing.T) {
 	rpc(t, c, record{"type": "agent.create.request", "agentId": id, "config": record{"provider": "codex", "cwd": t.TempDir()}, "initialPrompt": "ask"}, "agent.create.response")
 	observer.SetReadDeadline(time.Now().Add(10 * time.Second))
 	var steps []string
+	var questionSteps []string
 	for {
 		ev := receive(t, observer)["message"].(record)["payload"].(record)["event"].(record)
 		switch ev["type"] {
 		case "timeline":
 			item := ev["item"].(record)
 			if item["type"] == "tool_call" {
+				if item["name"] == "request_user_input" {
+					questionSteps = append(questionSteps, item["status"].(string))
+					if item["callId"] != "question1" || item["status"] == "completed" && item["detail"].(record)["text"] != "Color: Favorite color?\n\nAnswers:\n\nq: Green" {
+						t.Fatal(item)
+					}
+					continue
+				}
 				steps = append(steps, item["status"].(string))
 			}
 		case "permission_requested":
@@ -240,12 +263,21 @@ func TestCodexQuestionAndToolProgress(t *testing.T) {
 			if request["kind"] != "question" || request["id"] != "permission-question1" {
 				t.Fatal(request)
 			}
+			for _, key := range []string{"input", "metadata"} {
+				question := request[key].(record)["questions"].([]any)[0].(record)
+				if options, ok := question["options"].([]any); !ok || len(options) != 0 {
+					t.Fatalf("question form needs an empty options array: %v", question)
+				}
+			}
 			send(t, c, record{"type": "session", "message": record{"type": "agent_permission_response", "agentId": id, "requestId": request["id"], "response": record{"behavior": "allow", "updatedInput": record{"answers": record{"Color": "Green"}}}}})
 			ack := receive(t, c)["message"].(record)
 			if ack["type"] != "agent_permission_resolved" {
 				t.Fatal(ack)
 			}
 		case "turn_completed":
+			if len(questionSteps) != 2 || questionSteps[0] != "running" || questionSteps[1] != "completed" {
+				t.Fatal(questionSteps)
+			}
 			if len(steps) != 2 || steps[0] != "running" || steps[1] != "completed" {
 				t.Fatal(steps)
 			}

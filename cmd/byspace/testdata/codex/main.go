@@ -67,6 +67,14 @@ func main() {
 				continue
 			}
 			if req.ID == float64(21) {
+				if behavior == "ask multiple" {
+					answers := req.Result["answers"].(obj)
+					if fmt.Sprint(answers["q"].(obj)["answers"]) != "[Green Blue]" || fmt.Sprint(answers["other"].(obj)["answers"]) != "[Purple]" {
+						return
+					}
+					enc.Encode(obj{"method": "turn/completed", "params": obj{"turn": obj{"id": "turn", "status": "completed"}}})
+					continue
+				}
 				answers := req.Result["answers"].(obj)["q"].(obj)["answers"].([]any)
 				if answers[0] != "Green" {
 					return
@@ -226,6 +234,15 @@ func main() {
 			if behavior == "hold" || behavior == "Resume working." || behavior == "ignore" || behavior == "interrupt-reject" {
 				out["result"] = obj{"turn": obj{"id": "turn"}}
 				break
+			}
+			if behavior == "ask multiple" {
+				enc.Encode(obj{"id": req.ID, "result": obj{"turn": obj{"id": "turn"}}})
+				questions := []obj{
+					{"id": "q", "header": "Color", "question": "Favorites?", "multiSelect": true, "options": []obj{{"label": "Green"}, {"label": "Blue"}}},
+					{"id": "other", "header": "Color", "question": "Another?", "options": nil},
+				}
+				enc.Encode(obj{"id": 21, "method": "item/tool/requestUserInput", "params": obj{"threadId": "test-thread", "turnId": "turn", "itemId": "question1", "questions": questions}})
+				continue
 			}
 			if req.Params["input"].([]any)[0].(obj)["text"] == "ask" {
 				enc.Encode(obj{"id": req.ID, "result": obj{"turn": obj{"id": "turn"}}})

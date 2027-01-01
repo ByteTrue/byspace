@@ -242,6 +242,7 @@ func (r *agentRun) ask(m codexMessage) bool {
 	}
 	meta := result{"itemId": p["itemId"], "threadId": p["threadId"], "turnId": p["turnId"]}
 	request := result{"id": id, "provider": r.agent["provider"], "kind": "tool", "name": m.Method, "metadata": meta}
+	var timelineItem result
 	if reason := str(p["reason"]); reason != "" {
 		request["description"] = reason
 	}
@@ -302,17 +303,16 @@ func (r *agentRun) ask(m codexMessage) bool {
 		request["name"] = "CodexFileChange"
 		request["detail"] = result{"type": "unknown", "input": result{"reason": p["reason"]}, "output": nil}
 	case "item/tool/requestUserInput", "tool/requestUserInput":
+		questions := codexQuestions(p["questions"])
+		if len(questions) == 0 {
+			return r.writeResult(m.ID, result{"answers": result{}})
+		}
+		p["questions"] = questions
+		timelineItem = codexQuestionItem(p, "running", nil)
 		request["title"], request["kind"], request["name"] = "Question", "question", "request_user_input"
 		meta["questions"] = p["questions"]
 		request["input"] = result{"questions": p["questions"]}
-		lines := []string{}
-		for _, q := range array(p["questions"]) {
-			lines = append(lines, str(object(q)["header"])+": "+str(object(q)["question"]))
-			if object(q)["isSecret"] == true {
-				return r.writeResult(m.ID, result{"answers": result{}})
-			}
-		}
-		request["detail"] = result{"type": "plain_text", "text": strings.Join(lines, "\n\n"), "icon": "brain"}
+		request["detail"] = timelineItem["detail"]
 	default:
 		select {
 		case r.client.send <- result{"id": m.ID, "error": result{"code": -32601, "message": "Unsupported request"}}:
@@ -328,7 +328,7 @@ func (r *agentRun) ask(m codexMessage) bool {
 	s := r.agent
 	s["pendingPermissions"] = append(s["pendingPermissions"].([]result), request)
 	s["attentionReason"], s["requiresAttention"], s["attentionTimestamp"] = "permission", true, nowISO()
-	if r.a.commitAgent(s, nil, false) != nil {
+	if r.a.commitAgent(s, timelineItem, false) != nil {
 		return false
 	}
 	r.a.settleWatches()
@@ -392,16 +392,31 @@ func (r *agentRun) answer(p *peer, id string, response result) bool {
 		}
 		reply = result{"outcome": outcome}
 	}
+	var timelineItem result
 	if strings.HasSuffix(m.Method, "requestUserInput") {
 		answers := result{}
+		display := result{}
 		if allow {
 			raw := object(object(response["updatedInput"])["answers"])
 			for _, q := range array(m.Params["questions"]) {
 				question := object(q)
-				v := raw[str(question["header"])]
+				// The desktop supplies both keys. Prefer the prompt because
+				// two questions may share the same tab header.
+				v, found := raw[str(question["question"])]
+				if !found {
+					v = raw[str(question["header"])]
+				}
 				values := []string{}
-				if text := str(v); text != "" {
-					values = append(values, text)
+				if text := strings.TrimSpace(str(v)); text != "" {
+					if question["multiSelect"] == true {
+						for _, choice := range strings.Split(text, ",") {
+							if choice = strings.TrimSpace(choice); choice != "" {
+								values = append(values, choice)
+							}
+						}
+					} else {
+						values = append(values, text)
+					}
 				}
 				for _, option := range array(v) {
 					if str(option) != "" {
@@ -410,10 +425,19 @@ func (r *agentRun) answer(p *peer, id string, response result) bool {
 				}
 				if len(values) > 0 {
 					answers[str(question["id"])] = result{"answers": values}
+					display[str(question["id"])] = values
 				}
 			}
 			if len(answers) == 0 {
 				return false
+			}
+			timelineItem = codexQuestionItem(m.Params, "completed", display)
+		} else if response["interrupt"] == true {
+			timelineItem = codexQuestionItem(m.Params, "canceled", nil)
+		} else {
+			timelineItem = codexQuestionItem(m.Params, "failed", nil)
+			if message := str(response["message"]); message != "" {
+				timelineItem["error"] = result{"message": message}
 			}
 		}
 		reply = result{"answers": answers}
@@ -445,7 +469,7 @@ func (r *agentRun) answer(p *peer, id string, response result) bool {
 	if len(left) == 0 {
 		s["attentionReason"], s["requiresAttention"] = nil, false
 	}
-	if r.a.commitAgent(s, nil, false) != nil {
+	if r.a.commitAgent(s, timelineItem, false) != nil {
 		return false
 	}
 	delete(r.pending, id)
