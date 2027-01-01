@@ -303,6 +303,9 @@ func (r *agentRun) acceptOpenCodeV2(method string, p result) bool {
 	case "session.tool.success":
 		return r.nativeTool(str(p["id"]), "", nil, p["content"], "completed")
 	case "session.tool.failed", "session.tool.error":
+		if object(p["error"])["type"] == "aborted" {
+			return r.nativeTool(str(p["id"]), "", nil, p["error"], "canceled")
+		}
 		return r.nativeTool(str(p["id"]), "", nil, p["error"], "failed")
 	}
 	return false

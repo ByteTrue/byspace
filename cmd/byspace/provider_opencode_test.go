@@ -169,6 +169,10 @@ func TestOpenCodeV2Conversation(t *testing.T) {
 						}
 					case "ask":
 						emit("permission.asked", record{"id": "perm_local", "action": "shell", "resources": []string{"fixture"}})
+					case "declined":
+						emit("session.tool.input.started", record{"id": "question-1", "name": "question"})
+						emit("session.tool.failed", record{"id": "question-1", "error": record{"type": "aborted", "message": "The user dismissed this question"}})
+						emit("session.execution.interrupted", record{})
 					case "hold":
 					case "cancelled":
 						emit("session.execution.interrupted", record{})
@@ -264,6 +268,11 @@ func TestOpenCodeV2Conversation(t *testing.T) {
 			t.Fatal(msg)
 		}
 		awaitProvider(t, c, id, "idle")
+	}
+	rows = f.ok("agent", "logs", id)["entries"].([]any)
+	last := rows[len(rows)-1].(record)["item"].(record)
+	if last["callId"] != "question-1" || last["status"] != "canceled" || last["error"] != nil {
+		t.Fatal("incorrect dismissal status", last)
 	}
 	message(t, c, id, "third", "hold", "queue")
 	if out := rpc(t, c, record{"type": "cancel_agent_request", "agentId": id}, "cancel_agent_response"); out["error"] != nil || out["agent"].(record)["status"] != "idle" {
