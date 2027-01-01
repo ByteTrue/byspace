@@ -21,7 +21,8 @@ type workspaceSort struct {
 
 // Match only descriptor values. Never use the query to open paths or read file content.
 func workspaceMatchClass(w result, query string) int {
-	tokens := strings.Fields(strings.ToLower(query))
+	lower := cases.Lower(language.Und).String
+	tokens := strings.Fields(lower(query))
 	if len(tokens) == 0 {
 		return historyWord
 	}
@@ -44,7 +45,8 @@ func workspaceMatchClass(w result, query string) int {
 		}
 		fields = append(fields, metadataSearchFields(raw)...)
 	}
-	return historyClass(tokens, fields...)
+	// Workspace search allows subsequences, but not spelling corrections.
+	return textFieldsClass(tokens, fields, lower, false)
 }
 
 type directoryPageKey struct {

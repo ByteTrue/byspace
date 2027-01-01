@@ -56,7 +56,7 @@ func historyTypo(token, word string) bool {
 	return historyEdits(token, word, budget) || historyEdits(token, word[:min(len(word), len(token))], budget) || historyEdits(token, word[:min(len(word), len(token)+budget)], budget)
 }
 
-func historyToken(token, text string) int {
+func historyToken(token, text string, typoTolerant bool) int {
 	best := historyMiss
 	for start := 0; start < len(text); {
 		i := strings.Index(text[start:], token)
@@ -84,6 +84,9 @@ func historyToken(token, text string) int {
 			}
 		}
 	}
+	if !typoTolerant {
+		return historyMiss
+	}
 	for _, word := range strings.FieldsFunc(text, func(c rune) bool { return !historyLetter(c) }) {
 		if historyTypo(token, word) {
 			return historyScattered
@@ -93,15 +96,15 @@ func historyToken(token, text string) int {
 }
 
 func historyClass(tokens []string, fields ...string) int {
-	return historyClassWithLower(tokens, fields, strings.ToLower)
+	return textFieldsClass(tokens, fields, strings.ToLower, true)
 }
 
-func historyClassWithLower(tokens, fields []string, lower func(string) string) int {
+func textFieldsClass(tokens, fields []string, lower func(string) string, typoTolerant bool) int {
 	worst := historyWord
 	for _, token := range tokens {
 		best := historyMiss
 		for _, field := range fields {
-			best = min(best, historyToken(token, lower(field)))
+			best = min(best, historyToken(token, lower(field), typoTolerant))
 			if best == historyWord {
 				break
 			}
@@ -115,11 +118,11 @@ func historyClassWithLower(tokens, fields []string, lower func(string) string) i
 }
 
 func prepareHistoryNameQuery(query string) func(...string) bool {
-	// Only passive history names use full Unicode lowercase on both sides.
+	// Passive history names use full lowercase and tolerate spelling mistakes.
 	// Keep the caser local to this list read and leave timeline folding alone.
 	lower := cases.Lower(language.Und).String
 	tokens := strings.Fields(lower(query))
 	return func(fields ...string) bool {
-		return historyClassWithLower(tokens, fields, lower) != historyMiss
+		return textFieldsClass(tokens, fields, lower, true) != historyMiss
 	}
 }
