@@ -139,6 +139,8 @@ func (d *directoryTx) archive(r directoryRequest) (result, error) {
 				action = ""
 			} else if !isDir(path) {
 				action = "recreate_directory"
+				// A recreated managed folder is empty. Do not preview or persist the old branch.
+				w["branch"] = nil
 			}
 		} else if w["workspaceKind"] == "worktree" {
 			action, err = d.recoverTree(w, false)
@@ -150,6 +152,8 @@ func (d *directoryTx) archive(r directoryRequest) (result, error) {
 		}
 		if action != "" {
 			state = result{"kind": "recoverable", "workspaceId": id, "workspaceName": w["name"], "action": action, "branch": w["branch"]}
+		} else if w["projectId"] != nil && w["workspaceKind"] != "worktree" {
+			state["reason"], state["message"] = "workspace_directory_missing", "The archived workspace directory no longer exists and cannot be recreated."
 		} else {
 			state["reason"], state["message"] = "directory_missing", "Workspace directory is unavailable"
 		}
