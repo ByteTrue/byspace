@@ -360,6 +360,13 @@ func (r *agentRun) ask(m codexMessage) bool {
 }
 func array(v any) []any { a, _ := v.([]any); return a }
 func (r *agentRun) writeResult(id json.RawMessage, reply result) bool {
+	if r.client.protocol == "pi" && reply["contentItems"] != nil {
+		data, err := json.Marshal(reply)
+		if err != nil {
+			return false
+		}
+		return r.writeNative(result{"type": "extension_ui_response", "id": id, "value": string(data)})
+	}
 	select {
 	case r.client.send <- result{"id": id, "result": reply}:
 		return true

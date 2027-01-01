@@ -34,6 +34,7 @@ func (a *access) narrowAgentTools() {
 		for name := range run.allowed {
 			if !run.permitsTool(name) {
 				delete(run.allowed, name)
+				run.staleRuntime = true
 			}
 		}
 	}

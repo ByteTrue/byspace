@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 )
 
 func arg(key string) string {
@@ -15,7 +16,7 @@ func arg(key string) string {
 	return os.Args[i+1]
 }
 func servePi(name string) {
-	if name == "omp" && (arg("--mode") != "rpc-ui" || arg("--approval-mode") != "always-ask") || name == "pi" && (arg("--mode") != "rpc" || arg("--tools") != "read,grep,find,ls") {
+	if name == "omp" && (arg("--mode") != "rpc-ui" || arg("--approval-mode") != "always-ask") || name == "pi" && (arg("--mode") != "rpc" || !strings.HasPrefix(arg("--tools")+",", "read,grep,find,ls,")) {
 		return
 	}
 	enc, dec := json.NewEncoder(os.Stdout), json.NewDecoder(os.Stdin)
@@ -81,6 +82,11 @@ func servePi(name string) {
 				enc.Encode(obj{"type": "agent_end"})
 			}
 		case "extension_ui_response":
+			if m["id"] == "tool-ui" {
+				enc.Encode(obj{"type": "message_update", "assistantMessageEvent": obj{"type": "text_delta", "delta": m["value"]}})
+				enc.Encode(obj{"type": "agent_end"})
+				continue
+			}
 			if m["id"] != "request" || name == "omp" && m["value"] != "Deny" || name == "pi" && m["confirmed"] != false {
 				return
 			}
@@ -99,6 +105,14 @@ func servePi(name string) {
 			}
 			reply(nil)
 			switch m["message"] {
+			case "profiles":
+				b, e := os.ReadFile(arg("--extension"))
+				if e != nil || !strings.Contains(string(b), "list_profiles") || !slices.Contains(strings.Split(arg("--tools"), ","), "list_profiles") {
+					enc.Encode(obj{"type": "agent_end"})
+					continue
+				}
+				enc.Encode(obj{"type": "extension_ui_request", "method": "input", "title": "BySpace session tool", "placeholder": `{"callId":"tool-1","tool":"list_profiles","arguments":{}}`, "id": "tool-ui"})
+				continue
 			case "split":
 				for _, mid := range []string{"first", "second"} {
 					enc.Encode(obj{"type": "message_start", "message": obj{"role": "assistant"}})

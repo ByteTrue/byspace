@@ -117,6 +117,32 @@ func waitAgentTool(t *testing.T, c *websocket.Conn, id string, status string) re
 	}
 	return r
 }
+func TestPiSessionTools(t *testing.T) {
+	_, c := toolFixture(t, "pi")
+	got := rpc(t, c, record{"type": "agent.create.request", "config": record{"provider": "pi", "cwd": t.TempDir(), "model": "fast"}, "initialPrompt": "profiles"}, "agent.create.response")
+	if got["agent"] == nil {
+		t.Fatal(got["error"])
+	}
+	id := got["agent"].(record)["id"].(string)
+	answerTool(t, c, id, "allow")
+	if r := waitAgentTool(t, c, id, "idle"); !strings.Contains(r["lastMessage"].(string), `"success":true`) {
+		t.Fatal(r)
+	}
+	message(t, c, id, "second", "profiles", "queue")
+	answerTool(t, c, id, "deny")
+	if r := waitAgentTool(t, c, id, "idle"); !strings.Contains(r["lastMessage"].(string), `"success":false`) {
+		t.Fatal(r)
+	}
+	message(t, c, id, "revoked", "profiles", "queue")
+	waitAgentTool(t, c, id, "permission")
+	rpc(t, c, record{"type": "set_daemon_config_request", "config": record{"tools": record{"groups": record{"orchestration": false}}}}, "set_daemon_config_response")
+	answerTool(t, c, id, "allow")
+	if r := waitAgentTool(t, c, id, "idle"); !strings.Contains(r["lastMessage"].(string), "no longer allowed") {
+		t.Fatal(r)
+	}
+	message(t, c, id, "after", "profiles", "queue")
+	waitAgentTool(t, c, id, "idle")
+}
 func TestAgentToolScope(t *testing.T) {
 	f, addr := codexFixture(t)
 	c, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])

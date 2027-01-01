@@ -99,7 +99,7 @@ func (a *access) runAgent(run *agentRun, register bool, ready func(error)) {
 	}
 	options := run.launchOptions()
 	run.instructions = str(options["developerInstructions"])
-	launch, e := a.providerLaunchWithInstructions(provider, run.instructions)
+	launch, e := a.providerLaunchWithOptions(provider, options)
 	if e != nil {
 		ready(e)
 		return

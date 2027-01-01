@@ -127,13 +127,23 @@ func (t sessionTool) valid(name string, args result) bool {
 	}
 	return true
 }
+func (a *access) sessionToolProvider(id string) string {
+	if a.codexInstance(id) {
+		return "codex"
+	}
+	if t, _, ok := a.resolveTool(id); ok && t.id == "pi" {
+		return t.id
+	}
+	return ""
+}
 func (r *agentRun) permitsTool(name string) bool {
 	if r.delegated {
 		return false
 	}
 	a := r.a
 	active := a.data.account(r.owner.ID)
-	if !a.codexInstance(str(r.agent["provider"])) || active == nil || r.disposed || r.agent["archivedAt"] != nil || !a.activeWorkspace(r.agent) {
+	base := a.sessionToolProvider(str(r.agent["provider"]))
+	if base == "" || active == nil || r.disposed || r.agent["archivedAt"] != nil || !a.activeWorkspace(r.agent) {
 		return false
 	}
 	for _, permission := range []string{"daemon.read", "workspace.read", "workspace.write"} {
@@ -157,7 +167,7 @@ func (r *agentRun) permitsTool(name string) bool {
 	if tool["enabled"] != true || object(tool["groups"])[group] != true {
 		return false
 	}
-	for _, id := range []string{"codex", str(r.agent["provider"])} {
+	for _, id := range []string{base, str(r.agent["provider"])} {
 		v, ok := a.relay.live.Value("agents.providers." + id + ".byspaceTools")
 		if !ok {
 			continue
@@ -212,7 +222,7 @@ func (r *agentRun) launchOptions() result {
 			tools = append(tools, result{"type": "function", "name": name, "description": t.description, "inputSchema": t.schema(name)})
 		}
 	}
-	if len(tools) > 0 && (r.agent["persistence"] == nil || r.voice != nil) {
+	if len(tools) > 0 && (r.agent["persistence"] == nil || r.voice != nil || !r.a.codexInstance(str(r.agent["provider"]))) {
 		params["dynamicTools"] = tools
 	}
 	return params

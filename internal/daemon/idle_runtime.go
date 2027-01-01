@@ -18,6 +18,7 @@ type idleRuntime struct {
 	since               time.Time
 	protected           bool
 	owner, instructions string
+	allowed             map[string]bool
 	agent               result
 }
 
@@ -113,7 +114,7 @@ func (r *agentRun) park() {
 	if acct := a.data.account(r.owner.ID); acct == nil || !acct.can("workspace.write") || a.sessions.running[id] != r {
 		return
 	}
-	a.sessions.idle[id] = &idleRuntime{client: r.client, cancel: r.cancel, since: time.Now(), agent: s, owner: r.owner.ID, instructions: r.instructions}
+	a.sessions.idle[id] = &idleRuntime{client: r.client, cancel: r.cancel, since: time.Now(), agent: s, owner: r.owner.ID, instructions: r.instructions, allowed: maps.Clone(r.allowed)}
 	r.parked = true
 }
 func (a *access) claimIdle(r *agentRun) *idleRuntime {
@@ -123,7 +124,7 @@ func (a *access) claimIdle(r *agentRun) *idleRuntime {
 		return nil
 	}
 	defer delete(a.sessions.idle, id)
-	if r.reusable() && idle.owner == r.owner.ID && idle.instructions == r.instructions && sameSession(idle.agent, r.agent) {
+	if r.reusable() && idle.owner == r.owner.ID && idle.instructions == r.instructions && maps.Equal(idle.allowed, r.allowed) && sameSession(idle.agent, r.agent) {
 		select {
 		case <-idle.client.done:
 		default:

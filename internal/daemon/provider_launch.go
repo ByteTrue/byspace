@@ -19,10 +19,12 @@ func hasProviderOverride(cfg result) bool {
 // Resolve before dropping the session lock. Configuration changes cannot
 // replace the tool or its environment midway through a turn.
 func (a *access) providerLaunch(id string) (launchProvider, error) {
-	return a.providerLaunchWithInstructions(id, "")
+	return a.providerLaunchWithOptions(id, nil)
 }
 
-func (a *access) providerLaunchWithInstructions(id, instructions string) (launchProvider, error) {
+func (a *access) providerLaunchWithOptions(id string, options result) (launchProvider, error) {
+	instructions := str(options["developerInstructions"])
+	tools, _ := options["dynamicTools"].([]result)
 	if id == "codex" || object(a.sessions.instances[id])["extends"] == "codex" {
 		spec, err := a.codexLaunch(id)
 		if err != nil {
@@ -83,6 +85,16 @@ func (a *access) providerLaunchWithInstructions(id, instructions string) (launch
 			if e != nil {
 				cancel()
 				return nil, e
+			}
+			if wire == "pi" && len(tools) > 0 {
+				var name string
+				extra, name, e = piToolArgs(home, extra, tools)
+				if e != nil {
+					cancel()
+					return nil, e
+				}
+				stop := cancel
+				cancel = func() { stop(); os.Remove(name) }
 			}
 			args = append(args, extra...)
 		}

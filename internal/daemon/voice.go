@@ -117,7 +117,7 @@ func (a *access) voiceFrame(p *peer, r speechRequest) {
 		out["error"] = "Agent unavailable"
 		return
 	}
-	if !a.codexInstance(str(agent["provider"])) {
+	if a.sessionToolProvider(str(agent["provider"])) == "" {
 		out["error"] = "Provider does not support the speak tool"
 		return
 	}

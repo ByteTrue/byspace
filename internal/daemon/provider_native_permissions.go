@@ -22,6 +22,9 @@ func (r *agentRun) nativePermission(id, name string, input result, questions []a
 func (r *agentRun) nativeUI(p result) bool {
 	title := str(p["title"])
 	id := str(p["id"])
+	if r.client.protocol == "pi" && p["method"] == "input" && title == "BySpace session tool" {
+		return r.piTool(id, str(p["placeholder"]))
+	}
 	switch p["method"] {
 	case "confirm":
 		return r.nativePermission(id, title, result{"message": p["message"]}, nil, "confirm")
