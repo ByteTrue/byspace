@@ -6,7 +6,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,14 +19,11 @@ import (
 )
 
 func TestTerminalWorkspaceRestart(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("isolated POSIX shell fixture")
-	}
 	f, addr := startPrivate(t)
 	c, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
 	root := t.TempDir()
 	w := rpc(t, c, record{"type": "workspace.create.request", "source": record{"kind": "directory", "path": root}}, "workspace.create.response")["workspace"].(record)
-	r := record{"type": "create_terminal_request", "workspaceId": w["id"], "cwd": t.TempDir(), "terminalId": "first", "command": "/bin/sh"}
+	r := record{"type": "create_terminal_request", "workspaceId": w["id"], "cwd": t.TempDir(), "terminalId": "first"}
 	if got := rpc(t, c, r, "create_terminal_response"); got["error"] == nil {
 		t.Fatal(got)
 	}
@@ -47,14 +47,19 @@ func TestTerminalWorkspaceRestart(t *testing.T) {
 }
 
 func TestTerminalTwoDevices(t *testing.T) {
+	shell, greeting, size := "/bin/sh", "echo 你好; /bin/stty size\r", "/bin/stty size\r"
 	if runtime.GOOS == "windows" {
-		t.Skip("POSIX stty")
+		shell = filepath.Join(t.TempDir(), "size.exe")
+		if b, err := exec.Command("go", "build", "-o", shell, "./testdata/terminal-size").CombinedOutput(); err != nil {
+			t.Fatalf("build terminal size probe: %v: %s", err, b)
+		}
+		greeting, size = "你好\r", "size\r"
 	}
 	f, addr := startPrivate(t)
 	owner, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
 	root := t.TempDir()
 	w := rpc(t, owner, record{"type": "workspace.create.request", "source": record{"kind": "directory", "path": root}}, "workspace.create.response")["workspace"].(record)
-	created := rpc(t, owner, record{"type": "create_terminal_request", "workspaceId": w["id"], "cwd": root, "terminalId": "first", "command": "/bin/sh"}, "create_terminal_response")
+	created := rpc(t, owner, record{"type": "create_terminal_request", "workspaceId": w["id"], "cwd": root, "terminalId": "first", "command": shell}, "create_terminal_response")
 	if created["error"] != nil {
 		t.Fatal(created)
 	}
@@ -89,21 +94,21 @@ func TestTerminalTwoDevices(t *testing.T) {
 	read(owner, 5, x, "")
 	write(owner, 3, x, `{"intent":"claim","rows":31,"cols":92}`)
 	start := time.Now()
-	write(owner, 2, x, "echo 你好; /bin/stty size\r")
+	write(owner, 2, x, greeting)
 	if b := read(owner, 1, x, "31 92"); !strings.Contains(b, "你好") || strings.Contains(b, "EARLY") {
 		t.Fatal(b)
 	}
-	t.Log("input to stty output", time.Since(start))
+	t.Log("input to size output", time.Since(start))
 	other, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
 	y := attach(other)
 	if b := read(other, 5, y, ""); !strings.Contains(b, "你好") || strings.Contains(b, "EARLY") {
 		t.Fatal(b)
 	}
 	write(other, 3, y, `{"intent":"update","rows":10,"cols":20}`)
-	write(other, 2, y, "/bin/stty size\r")
+	write(other, 2, y, size)
 	read(other, 1, y, "31 92")
 	write(other, 3, y, `{"intent":"claim","rows":12,"cols":35}`)
-	write(other, 2, y, "/bin/stty size\r")
+	write(other, 2, y, size)
 	read(owner, 1, x, "12 35")
 	_, key, _ := ed25519.GenerateKey(nil)
 	h := hello()
@@ -116,19 +121,22 @@ func TestTerminalTwoDevices(t *testing.T) {
 	write(guest, 2, z, "echo FORBIDDEN\r")
 	write(guest, 3, z, `{"intent":"claim","rows":11,"cols":11}`)
 	rpc(t, guest, record{"type": "list_terminals_request"}, "list_terminals_response")
-	write(other, 2, y, "/bin/stty size\r")
+	write(other, 2, y, size)
 	if b := read(guest, 1, z, "12 35"); strings.Contains(b, "FORBIDDEN") {
 		t.Fatal(b)
 	}
 }
 
 func TestTerminalCLI(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("isolated POSIX shell")
-	}
 	f, addr := startPrivate(t)
 	root := t.TempDir()
-	f.ok("daemon", "config", "set", "daemon.terminalProfiles", `[{"id":"shell","name":"Local","command":"/bin/sh","args":["{{{prompt}}}"]}]`)
+	profiles := `[{"id":"shell","name":"Local","command":"/bin/sh","args":["{{{prompt}}}"]}]`
+	pwd := "pwd"
+	if runtime.GOOS == "windows" {
+		profiles = `[{"id":"shell","name":"Local","command":"cmd.exe","args":["/d","/k","{{{prompt}}}"]}]`
+		pwd = "cd"
+	}
+	f.ok("daemon", "config", "set", "daemon.terminalProfiles", profiles)
 	c, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
 	sub := rpc(t, c, record{"type": "subscribe_terminals_request", "cwd": root}, "terminals_changed")
 	info := f.ok("terminal", "create", "--cwd", root, "--profile", "shell")
@@ -138,11 +146,11 @@ func TestTerminalCLI(t *testing.T) {
 	if changed["subscriptionId"] != sub["subscriptionId"] || changed["terminals"].([]any)[0].(record)["name"] != "Local" {
 		t.Fatal(changed)
 	}
-	f.ok("terminal", "send-keys", id, "pwd", "Enter")
+	f.ok("terminal", "send-keys", id, pwd, "Enter")
 	deadline := time.Now().Add(3 * time.Second)
 	for {
 		got := f.ok("terminal", "capture", id)
-		if strings.Contains(fmt.Sprint(got["lines"]), root) {
+		if slices.Contains(got["lines"].([]any), any(root)) {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -162,9 +170,6 @@ func TestTerminalCLI(t *testing.T) {
 }
 
 func TestTerminalOwnershipOnArchive(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("POSIX fixture")
-	}
 	f, addr := startPrivate(t)
 	root := t.TempDir()
 	c, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
@@ -258,14 +263,15 @@ func TestTerminalSlowObserverAndExit(t *testing.T) {
 }
 
 func TestTerminalCrashRecovery(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("POSIX fixture")
-	}
 	f, _ := startPrivate(t)
 	root := t.TempDir()
 	id := f.ok("terminal", "create", "--cwd", root)["id"].(string)
 	defer f.cmd("terminal", "kill", id).Run()
-	f.ok("terminal", "send-keys", id, "marker=survived_crash", "Enter")
+	setMarker, readMarker := "marker=survived_crash", "echo $marker"
+	if runtime.GOOS == "windows" {
+		setMarker, readMarker = "set marker=survived_crash", "echo %marker%"
+	}
+	f.ok("terminal", "send-keys", id, setMarker, "Enter")
 	before := f.ok("status")
 	proc, err := os.FindProcess(int(before["workerPid"].(float64)))
 	if err != nil {
@@ -285,10 +291,10 @@ func TestTerminalCrashRecovery(t *testing.T) {
 			t.Fatal("daemon worker did not recover")
 		}
 	}
-	f.ok("terminal", "send-keys", id, "echo $marker", "Enter")
+	f.ok("terminal", "send-keys", id, readMarker, "Enter")
 	for {
 		got := f.ok("terminal", "capture", id)
-		if strings.Count(fmt.Sprint(got["lines"]), "survived_crash") >= 2 {
+		if slices.Contains(got["lines"].([]any), any("survived_crash")) {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -299,9 +305,6 @@ func TestTerminalCrashRecovery(t *testing.T) {
 
 // Only session essentials belong in the PTY, never arbitrary daemon settings.
 func TestTerminalPrivateEnvironment(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("POSIX fixture")
-	}
 	f := isolated(t)
 	f.env = append(f.env, "TEST_DAEMON_ONLY=synthetic-marker")
 	f.ok("daemon", "config", "set", "daemon.listen", "127.0.0.1:0")
@@ -309,7 +312,11 @@ func TestTerminalPrivateEnvironment(t *testing.T) {
 	defer f.cmd("stop").Run()
 	id := f.ok("terminal", "create", "--cwd", t.TempDir())["id"].(string)
 	defer f.cmd("terminal", "kill", id).Run()
-	f.ok("terminal", "send-keys", id, "echo value=$TEST_DAEMON_ONLY:$TERM", "Enter")
+	probe := "echo value=$TEST_DAEMON_ONLY:$TERM"
+	if runtime.GOOS == "windows" {
+		probe = "if defined TEST_DAEMON_ONLY (echo %TEST_DAEMON_ONLY%) else (echo value=:%TERM%)"
+	}
+	f.ok("terminal", "send-keys", id, probe, "Enter")
 	deadline := time.Now().Add(3 * time.Second)
 	for {
 		got := fmt.Sprint(f.ok("terminal", "capture", id)["lines"])
