@@ -77,6 +77,10 @@ func open(l Launch) (device, error) {
 	var si windows.StartupInfoEx
 	si.Cb = uint32(unsafe.Sizeof(si))
 	si.ProcThreadAttributeList = attrs.List()
+	// Leave all three standard handles null so the console initializes them.
+	// Otherwise cmd.exe can pick up the worker's short-lived startup pipes
+	// and exit on EOF before the first ConPTY input arrives.
+	si.Flags = windows.STARTF_USESTDHANDLES
 	d.job, err = windows.CreateJobObject(nil, nil)
 	if err != nil {
 		return nil, err
