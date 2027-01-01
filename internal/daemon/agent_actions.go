@@ -184,7 +184,10 @@ func (a *access) agentAction(p *peer, r agentRead, raw []byte, batch func(result
 		}
 		s["status"], s["requiresAttention"], s["attentionReason"] = "closed", false, nil
 	case "agent.unarchive.request":
-		delete(s, "archivedAt")
+		if s["archivedAt"] != nil {
+			delete(s, "archivedAt")
+			s["status"] = "idle"
+		}
 	case "update_agent_request":
 		if name, ok := v["name"].(string); ok {
 			s["title"] = nullable(strings.TrimSpace(name))

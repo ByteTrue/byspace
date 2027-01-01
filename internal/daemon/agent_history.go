@@ -125,7 +125,7 @@ func (c *codexProcess) history(id, cwd string) ([]historyItem, error) {
 
 // Reconcile only the current provider segment. Preserve every existing row,
 // including local tool output and assistant messages, on a mismatch.
-func (a *access) reconcileHistory(s result, items []historyItem, codex bool) (bool, error) {
+func (a *access) historyContinuation(s result, items []historyItem, codex bool) ([]historyItem, bool, error) {
 	id := str(s["id"])
 	rows, e := a.db.Query(`SELECT coalesce(t.turn,''),json_extract(v.entry,'$.item.text') FROM visible_rows v
  LEFT JOIN prompt_turns t ON v.agent=t.agent AND t.message=json_extract(v.entry,'$.item.messageId')
@@ -133,7 +133,7 @@ func (a *access) reconcileHistory(s result, items []historyItem, codex bool) (bo
  AND v.anchor > (SELECT coalesce(max(anchor),0) FROM visible_rows WHERE agent=? AND json_extract(entry,'$.item.type')='provider_switch')
  ORDER BY v.anchor`, id, id)
 	if e != nil {
-		return false, e
+		return nil, false, e
 	}
 	defer rows.Close()
 	for i, item := range items {
@@ -142,23 +142,20 @@ func (a *access) reconcileHistory(s result, items []historyItem, codex bool) (bo
 		}
 		if !rows.Next() {
 			if err := rows.Err(); err != nil {
-				return false, err
+				return nil, false, err
 			}
-			if err := rows.Close(); err != nil {
-				return false, err
-			}
-			return true, a.saveAgentState(s, nil, false, 0, false, &historyImport{items: items[i:]})
+			return items[i:], true, nil
 		}
 		var turn, text string
 		if e = rows.Scan(&turn, &text); e != nil {
-			return false, e
+			return nil, false, e
 		}
 		// Native adapters synthesize turn IDs on each read. Codex persists its own.
 		if turn == "" || codex && turn != item.turn || strings.TrimSpace(text) != strings.TrimSpace(item.text) {
-			return false, nil
+			return nil, false, nil
 		}
 	}
-	return !rows.Next(), rows.Err()
+	return nil, !rows.Next(), rows.Err()
 }
 func (a *access) refreshAgent(p *peer, r agentRead) {
 	id := r.AgentID
@@ -226,7 +223,10 @@ func (a *access) refreshAgent(p *peer, r agentRead) {
 			fail("Provider transcript changed during reload")
 			return
 		}
-		verified, e := a.reconcileHistory(now, items, !custom)
+		extra, verified, e := a.historyContinuation(now, items, !custom)
+		if e == nil && len(extra) > 0 {
+			e = a.saveAgentState(now, nil, false, 0, false, &historyImport{items: extra})
+		}
 		if e != nil {
 			fail(e.Error())
 			return

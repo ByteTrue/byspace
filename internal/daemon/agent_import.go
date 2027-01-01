@@ -60,20 +60,50 @@ func (h *historyImport) writeRows(tx *sql.Tx, s result) error {
 	}
 	return nil
 }
-func (a *access) imported(provider, thread string) bool {
-	rows, err := a.db.Query(`SELECT DISTINCT json_extract(snapshot,'$.provider') FROM agents WHERE json_extract(snapshot,'$.persistence.sessionId')=?`, thread)
+
+// Keep the previous segments of live agents reserved. Only archived foreground
+// sessions are eligible for import, never hidden background work.
+func (a *access) ownedThreads(provider string) (map[string]bool, error) {
+	rows, err := a.db.Query(`WITH owners AS (
+ SELECT a.id,a.snapshot FROM agents a JOIN workspaces w ON w.id=a.workspace
+ WHERE json_extract(a.snapshot,'$.archivedAt') IS NULL OR json_extract(w.descriptor,'$.background')=1
+ OR json_extract(a.snapshot,'$.background')=1 OR json_extract(a.snapshot,'$.internal')=1
+ )
+ SELECT json_extract(snapshot,'$.provider'),json_extract(snapshot,'$.persistence.sessionId') FROM owners
+ WHERE json_extract(snapshot,'$.persistence.sessionId') IS NOT NULL
+ UNION ALL SELECT json_extract(v.entry,'$.item.fromProvider'),json_extract(v.entry,'$.item.fromSessionId')
+ FROM visible_rows v JOIN owners o ON o.id=v.agent WHERE json_extract(v.entry,'$.item.type')='provider_switch'
+ AND json_extract(v.entry,'$.item.fromSessionId') IS NOT NULL`)
 	if err != nil {
-		return true
+		return nil, err
 	}
 	defer rows.Close()
+	owned := map[string]bool{}
 	store := a.codexStore(provider)
 	for rows.Next() {
-		var owner string
-		if rows.Scan(&owner) != nil || owner == provider || store != "" && store == a.codexStore(owner) {
-			return true
+		var owner, thread string
+		if err := rows.Scan(&owner, &thread); err != nil {
+			return nil, err
+		}
+		if owner == provider || store != "" && store == a.codexStore(owner) {
+			owned[thread] = true
 		}
 	}
-	return rows.Err() != nil
+	return owned, rows.Err()
+}
+
+func (a *access) archivedThread(provider, thread string) (result, error) {
+	var id string
+	err := a.db.QueryRow(`SELECT id FROM agents WHERE json_extract(snapshot,'$.archivedAt') IS NOT NULL
+ AND json_extract(snapshot,'$.provider')=? AND json_extract(snapshot,'$.persistence.sessionId')=?
+ ORDER BY seq DESC LIMIT 1`, provider, thread).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return a.loadAgent(id)
 }
 
 // Snapshot only existing workspace directory keys. No filesystem discovery.
@@ -217,9 +247,12 @@ func (a *access) providerHistory(p *peer, r agentRead, raw []byte) {
 		fail("Select an active workspace for provider history")
 		return
 	}
-	if importing && ((!custom && !agentUUID.MatchString(thread)) || thread == "" || len(thread) > 1024 || a.imported(provider, thread)) {
-		fail("Invalid or already imported thread")
-		return
+	if importing {
+		owned, err := a.ownedThreads(provider)
+		if err != nil || (!custom && !agentUUID.MatchString(thread)) || thread == "" || len(thread) > 1024 || owned[thread] {
+			fail("Invalid or already imported thread")
+			return
+		}
 	}
 	label := "Codex"
 	var launch launchProvider
@@ -266,6 +299,11 @@ func (a *access) providerHistory(p *peer, r agentRead, raw []byte) {
 			reportListingError(err)
 			return
 		}
+		owned, err := a.ownedThreads(provider)
+		if err != nil {
+			fail("Cannot verify session ownership")
+			return
+		}
 		if !importing {
 			var active map[string]bool
 			if all || staticList {
@@ -288,7 +326,7 @@ func (a *access) providerHistory(p *peer, r agentRead, raw []byte) {
 				if id == "" || !custom && !agentUUID.MatchString(id) {
 					continue
 				}
-				if a.imported(provider, id) {
+				if owned[id] {
 					filtered++
 					continue
 				}
@@ -317,7 +355,7 @@ func (a *access) providerHistory(p *peer, r agentRead, raw []byte) {
 			reply("fetch_recent_provider_sessions_response", result{"entries": entries, "filteredAlreadyImportedCount": filtered})
 			return
 		}
-		if a.imported(provider, thread) || len(items) == 0 {
+		if owned[thread] || len(items) == 0 {
 			fail("Empty or already imported thread")
 			return
 		}
@@ -342,10 +380,37 @@ func (a *access) providerHistory(p *peer, r agentRead, raw []byte) {
 		if nativeHandle != "" {
 			object(s["persistence"])["nativeHandle"] = nativeHandle
 		}
-		if e := a.saveAgentState(s, nil, true, 0, true, &historyImport{items: items, newWorkspace: req.NewWorkspace}); e != nil {
+		previous, err := a.archivedThread(provider, thread)
+		if err != nil {
+			fail(err.Error())
+			return
+		}
+		size := len(items)
+		if previous != nil {
+			id := str(previous["id"])
+			if previous["cwd"] != req.Cwd || a.rewindPending(id) || a.sessions.running[id] != nil {
+				fail("Archived session is unavailable in this workspace")
+				return
+			}
+			items, _, err = a.historyContinuation(previous, items, !custom)
+			if err != nil {
+				fail(err.Error())
+				return
+			}
+			if err = a.db.QueryRow("SELECT count(*) FROM visible_rows WHERE agent=?", id).Scan(&size); err != nil {
+				fail(err.Error())
+				return
+			}
+			size += len(items)
+			previous["workspaceId"], previous["status"], previous["persistence"] = workspace, "idle", s["persistence"]
+			delete(previous, "archivedAt")
+			clearParent(object(previous["labels"]))
+			s = previous
+		}
+		if e := a.saveAgentState(s, nil, previous == nil, 0, true, &historyImport{items: items, newWorkspace: req.NewWorkspace, restore: previous != nil}); e != nil {
 			fail(e.Error())
 			return
 		}
-		reply("status", result{"status": "agent_resumed", "agent": s, "agentId": s["id"], "timelineSize": len(items)})
+		reply("status", result{"status": "agent_resumed", "agent": s, "agentId": s["id"], "timelineSize": size})
 	}()
 }

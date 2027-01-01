@@ -20,6 +20,7 @@ const agentSchema = providerChildrenSchema + hostSchema + subscriptionSchema + r
  CREATE VIEW IF NOT EXISTS agent_directory AS SELECT id,seq FROM agents UNION ALL SELECT id,seq FROM removed_agents;
  CREATE TABLE IF NOT EXISTS agent_events(agent TEXT REFERENCES agents(id),seq INTEGER,entry TEXT NOT NULL,PRIMARY KEY(agent,seq));
  CREATE TABLE IF NOT EXISTS agent_rows(agent TEXT REFERENCES agents(id),anchor INTEGER,seq INTEGER,entry TEXT NOT NULL,PRIMARY KEY(agent,anchor),UNIQUE(agent,seq));
+ CREATE INDEX IF NOT EXISTS agent_provider_switches ON agent_rows(agent,anchor) WHERE json_extract(entry,'$.item.type')='provider_switch';
  CREATE TABLE IF NOT EXISTS agent_messages(agent TEXT REFERENCES agents(id),message TEXT,owner TEXT NOT NULL,content TEXT NOT NULL,outcome TEXT,PRIMARY KEY(agent,message));`
 
 var codexModes = []result{{"id": "auto", "label": "Default Permissions"}, {"id": "read-only", "label": "Read Only"}}
@@ -62,6 +63,7 @@ func (a *access) persistAgent(s, item result, register bool, retireFrom int) err
 type historyImport struct {
 	items        []historyItem
 	newWorkspace bool
+	restore      bool
 	entries      []result
 }
 
@@ -123,10 +125,15 @@ func (a *access) saveAgentState(s, item result, register bool, retireFrom int, n
 		}
 	}
 	query := "INSERT INTO agents(seq,snapshot,id,workspace) VALUES(?,?,?,?)"
+	args := []any{seq, string(raw), s["id"], s["workspaceId"]}
 	if !register {
 		query = "UPDATE agents SET seq=?,snapshot=? WHERE id=? AND workspace=?"
+		if imported != nil && imported.restore {
+			query = "UPDATE agents SET seq=?,snapshot=?,workspace=? WHERE id=? AND json_extract(snapshot,'$.archivedAt') IS NOT NULL"
+			args[2], args[3] = args[3], args[2]
+		}
 	}
-	res, e := tx.Exec(query, seq, string(raw), s["id"], s["workspaceId"])
+	res, e := tx.Exec(query, args...)
 	if e != nil {
 		return e
 	}

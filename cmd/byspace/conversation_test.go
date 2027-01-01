@@ -381,6 +381,25 @@ func TestConversationHistoryImport(t *testing.T) {
 	if duplicate := rpc(t, b, r, "status"); duplicate["status"] != "agent_create_failed" {
 		t.Fatal("stale alias selection duplicated a session", duplicate)
 	}
+	rpc(t, a, record{"type": "archive_agent_request", "agentId": result["agentId"]}, "agent_archived")
+	req["providers"] = []string{"codex"}
+	if recent := rpc(t, a, req, "fetch_recent_provider_sessions_response"); len(recent["entries"].([]any)) != 1 {
+		t.Fatal("archived foreground thread must be available for restoration", recent)
+	}
+	if err := os.WriteFile(marker, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	r["providerId"] = "codex"
+	delete(r, "workspaceId")
+	r["newWorkspace"] = true
+	restored := rpc(t, b, r, "status")
+	if restored["agentId"] != result["agentId"] || restored["timelineSize"] != float64(4) {
+		t.Fatal("restore duplicated or replaced existing history", restored)
+	}
+	saved := rpc(t, a, record{"type": "fetch_agent_request", "agentId": result["agentId"]}, "fetch_agent_response")["agent"].(record)
+	if saved["archivedAt"] != nil || saved["workspaceId"] == s["workspaceId"] || saved["status"] != "idle" {
+		t.Fatal("restore ignored destination", saved)
+	}
 }
 func TestConversationBackground(t *testing.T) {
 	_, a, b, id := conversation(t, "background")

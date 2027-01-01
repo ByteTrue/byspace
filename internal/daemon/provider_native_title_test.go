@@ -107,3 +107,31 @@ func TestMissingDefaultListing(t *testing.T) {
 		}
 	}
 }
+
+func TestImportOwnership(t *testing.T) {
+	t.Setenv("CODEX_HOME", t.TempDir())
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	a := &access{db: db}
+	a.sessions.instances = result{"alias": result{"extends": "codex", "enabled": false}}
+	if _, err = db.Exec(`CREATE TABLE workspaces(id TEXT,descriptor TEXT);
+ INSERT INTO workspaces VALUES('fg','{}'),('bg','{"background":true}');
+ CREATE TABLE agents(id TEXT,workspace TEXT,snapshot TEXT);
+ INSERT INTO agents VALUES
+ ('a','fg','{"provider":"codex","archivedAt":"then","persistence":{"sessionId":"restore"}}'),
+ ('b','fg','{"provider":"alias","background":true,"archivedAt":"then","persistence":{"sessionId":"hidden"}}'),
+ ('c','bg','{"provider":"codex","archivedAt":"then","persistence":{"sessionId":"hidden-workspace"}}'),
+ ('d','fg','{"provider":"pi","persistence":{"sessionId":"different"}}');
+ CREATE TABLE visible_rows(agent TEXT,entry TEXT);
+ INSERT INTO visible_rows VALUES('d','{"item":{"type":"provider_switch","fromProvider":"alias","fromSessionId":"previous"}}');`); err != nil {
+		t.Fatal(err)
+	}
+	owned, err := a.ownedThreads("codex")
+	if err != nil || len(owned) != 3 || !owned["previous"] || !owned["hidden"] || !owned["hidden-workspace"] {
+		t.Fatal(owned, err)
+	}
+}

@@ -155,6 +155,11 @@ func TestNativeHistory(t *testing.T) {
 					parent = "other-" + role
 				}
 				file.Close()
+				rpc(t, c, record{"type": "archive_agent_request", "agentId": agent["id"]}, "agent_archived")
+				restored := rpc(t, c, imp, "status")
+				if restored["agentId"] != agent["id"] || restored["timelineSize"] != float64(4) || restored["agent"].(record)["workspaceId"] == agent["workspaceId"] {
+					t.Fatal("archived import did not preserve identity, placement and external history", restored)
+				}
 				for i := 0; i < 2; i++ {
 					if got := rpc(t, c, refresh, "status"); got["historyDiverged"] != false || got["timelineSize"] != float64(4) {
 						t.Fatal(got)
