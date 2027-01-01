@@ -175,6 +175,12 @@ func TestOpenCodeV2Conversation(t *testing.T) {
 						emit("session.tool.failed", record{"id": "question-1", "error": record{"type": "aborted", "message": "The user dismissed this question"}})
 						emit("session.execution.interrupted", record{})
 					case "hold":
+					case "split":
+						for _, id := range []string{"first", "second"} {
+							emit("session.text.delta", record{"assistantMessageID": id, "ordinal": 0, "delta": "Reply "})
+							emit("session.text.ended", record{"assistantMessageID": id, "ordinal": 0, "text": "Reply " + id})
+						}
+						emit("session.execution.succeeded", record{})
 					case "cancelled":
 						emit("session.execution.interrupted", record{})
 					default:
@@ -347,6 +353,13 @@ func TestOpenCodeV2Conversation(t *testing.T) {
 		t.Fatal(r)
 	}
 	awaitProvider(t, c, id, "idle")
+	message(t, c, id, "two-replies", "split", "queue")
+	awaitProvider(t, c, id, "idle")
+	rows = f.ok("agent", "logs", id)["entries"].([]any)
+	a, b := rows[len(rows)-2].(record)["item"].(record), rows[len(rows)-1].(record)["item"].(record)
+	if a["text"] != "Reply first" || b["text"] != "Reply second" || a["messageId"] == b["messageId"] {
+		t.Fatal(a, b)
+	}
 	message(t, c, id, "fourth", "hold", "queue")
 	if out := rpc(t, c, record{"type": "cancel_agent_request", "agentId": id}, "cancel_agent_response"); out["error"] != nil || out["agent"].(record)["status"] != "idle" {
 		t.Fatal(out)

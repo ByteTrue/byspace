@@ -70,6 +70,13 @@ func servePi(name string) {
 			}
 			reply(nil)
 			switch m["message"] {
+			case "split":
+				for _, mid := range []string{"first", "second"} {
+					enc.Encode(obj{"type": "message_start", "message": obj{"role": "assistant"}})
+					enc.Encode(obj{"type": "message_update", "assistantMessageEvent": obj{"type": "text_delta", "delta": "Reply " + mid}})
+				}
+				enc.Encode(obj{"type": "agent_end"})
+				continue
 			case "details":
 				enc.Encode(obj{"type": "tool_execution_start", "toolName": "read", "args": obj{"path": "sample"}, "toolCallId": "call_example"})
 				enc.Encode(obj{"type": "tool_execution_end", "toolName": "read", "result": obj{"content": []obj{{"type": "text", "text": "example"}}}, "toolCallId": "call_example"})

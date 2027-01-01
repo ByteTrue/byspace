@@ -317,7 +317,7 @@ func (r *agentRun) acceptOpenCodeV2(method string, p result) bool {
 		}
 		if text != "" {
 			o.parts[key] += text
-			return r.nativeText(text, strings.HasPrefix(method, "session.reasoning."))
+			return r.nativePart(key, text, strings.HasPrefix(method, "session.reasoning."))
 		}
 	case "permission.asked":
 		if !openCodeID.MatchString(str(p["id"])) {

@@ -52,6 +52,7 @@ type agentRun struct {
 	replies         []func(string)
 	pending         map[string]codexMessage
 	streamed        map[string]bool
+	nativeMessageID string
 	a               *access
 	agent           result
 	client          *codexProcess

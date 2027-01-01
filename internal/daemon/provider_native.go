@@ -302,11 +302,21 @@ func (r *agentRun) nativeEnd(status string) bool {
 	return r.accept(codexMessage{Method: "turn/completed", Params: result{"turn": result{"id": object(r.agent["activeTurn"])["turnId"], "status": status}}})
 }
 func (r *agentRun) nativeText(text string, thinking bool) bool {
+	return r.nativePart(r.nativeMessageID, text, thinking)
+}
+
+// A single turn may contain multiple assistant messages, especially when
+// the user steers it. Merge deltas only within the same provider message.
+func (r *agentRun) nativePart(id, text string, thinking bool) bool {
+	if id == "" {
+		id = str(object(r.agent["activeTurn"])["turnId"])
+	}
 	method := "item/agentMessage/delta"
 	if thinking {
 		method = "item/reasoning/textDelta"
+		id += ":reasoning"
 	}
-	return r.accept(codexMessage{Method: method, Params: result{"itemId": object(r.agent["activeTurn"])["turnId"], "delta": text}})
+	return r.accept(codexMessage{Method: method, Params: result{"itemId": id, "delta": text}})
 }
 func (r *agentRun) acceptNative(m codexMessage) bool {
 	p := m.Params
@@ -328,6 +338,10 @@ func (r *agentRun) acceptNative(m codexMessage) bool {
 		return r.nativeTool(str(p["toolCallId"]), str(p["toolName"]), p["args"], p["result"], status)
 	case "extension_ui_request":
 		return r.nativeUI(p)
+	case "message_start":
+		if object(p["message"])["role"] == "assistant" {
+			r.nativeMessageID = newAgentID()
+		}
 	case "message_update":
 		delta := object(p["assistantMessageEvent"])
 		if delta["type"] == "text_delta" || delta["type"] == "thinking_delta" {

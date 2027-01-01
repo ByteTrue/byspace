@@ -319,14 +319,14 @@ func (r *agentRun) acceptOpenCode(m codexMessage) bool {
 			prev := o.parts[id]
 			o.parts[id] = text
 			if strings.HasPrefix(text, prev) {
-				return r.nativeText(text[len(prev):], kind == "reasoning")
+				return r.nativePart(id, text[len(prev):], kind == "reasoning")
 			}
 		}
 	case "message.part.delta":
 		if o.roles[str(p["messageID"])] == "assistant" && p["field"] == "text" {
 			id := str(p["partID"])
 			o.parts[id] += str(p["delta"])
-			return r.nativeText(str(p["delta"]), false)
+			return r.nativePart(id, str(p["delta"]), false)
 		}
 	}
 	return false

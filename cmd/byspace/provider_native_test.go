@@ -133,6 +133,19 @@ func TestPiCompactionCommands(t *testing.T) {
 	}
 }
 
+func TestNativeReplyBoundaries(t *testing.T) {
+	f, c := toolFixture(t, "pi", "omp", "claude")
+	rpc(t, c, record{"type": "set_daemon_config_request", "config": record{"providers": record{"omp": record{"enabled": true}}}}, "set_daemon_config_response")
+	for _, name := range []string{"pi", "omp", "claude"} {
+		id := toolConversation(t, c, name, "split")["agent"].(record)["id"].(string)
+		awaitProvider(t, c, id, "idle")
+		rows := f.ok("agent", "logs", id)["entries"].([]any)
+		if len(rows) != 3 || rows[1].(record)["item"].(record)["text"] != "Reply first" || rows[2].(record)["item"].(record)["text"] != "Reply second" {
+			t.Errorf("%s merged or duplicated messages: %d", name, len(rows))
+		}
+	}
+}
+
 func TestNativeCommandDiscovery(t *testing.T) {
 	_, c := toolFixture(t, "pi", "omp", "claude", "opencode")
 	rpc(t, c, record{"type": "set_daemon_config_request", "config": record{"providers": record{"omp": record{"enabled": true}}}}, "set_daemon_config_response")

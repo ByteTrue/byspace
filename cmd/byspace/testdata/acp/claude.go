@@ -59,6 +59,14 @@ func serveClaude() {
 			}
 			text := m["message"].(obj)["content"].([]any)[0].(obj)["text"]
 			switch text {
+			case "split":
+				for _, mid := range []string{"first", "second"} {
+					enc.Encode(obj{"type": "stream_event", "session_id": id, "event": obj{"type": "message_start", "message": obj{"id": mid}}})
+					enc.Encode(obj{"type": "stream_event", "session_id": id, "event": obj{"type": "content_block_delta", "delta": obj{"type": "text_delta", "text": "Reply " + mid}}})
+					enc.Encode(obj{"type": "assistant", "session_id": id, "message": obj{"id": mid, "role": "assistant", "content": []obj{{"type": "text", "text": "Reply " + mid}}}})
+				}
+				enc.Encode(obj{"type": "result", "subtype": "success", "session_id": id})
+				continue
 			case "details":
 				enc.Encode(obj{"type": "assistant", "session_id": id, "message": obj{"role": "assistant", "content": []obj{{"type": "tool_use", "id": "call_example", "name": "read", "input": obj{"path": "sample"}}}}})
 				enc.Encode(obj{"type": "user", "session_id": id, "message": obj{"role": "user", "content": []obj{{"type": "tool_result", "tool_use_id": "call_example", "content": "example"}}}})

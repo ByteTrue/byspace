@@ -26,7 +26,10 @@ func (r *agentRun) acceptClaude(m codexMessage) bool {
 	case "stream_event":
 		event := object(p["event"])
 		if event["type"] == "message_start" {
-			delete(r.streamed, str(object(r.agent["activeTurn"])["turnId"]))
+			r.nativeMessageID = str(object(event["message"])["id"])
+			if r.nativeMessageID == "" {
+				r.nativeMessageID = newAgentID()
+			}
 		}
 		if event["type"] == "content_block_delta" {
 			delta := object(event["delta"])
@@ -38,7 +41,14 @@ func (r *agentRun) acceptClaude(m codexMessage) bool {
 			}
 		}
 	case "assistant", "user":
-		streamed := r.streamed[str(object(r.agent["activeTurn"])["turnId"])]
+		id := str(object(p["message"])["id"])
+		if id == "" {
+			id = r.nativeMessageID
+		}
+		if id == "" {
+			id = str(object(r.agent["activeTurn"])["turnId"])
+		}
+		streamed := r.streamed[id]
 		for _, raw := range array(object(p["message"])["content"]) {
 			b := object(raw)
 			if b["type"] == "tool_use" && r.nativeTool(str(b["id"]), str(b["name"]), b["input"], nil, "running") {
@@ -53,7 +63,7 @@ func (r *agentRun) acceptClaude(m codexMessage) bool {
 					return true
 				}
 			}
-			if m.Method == "assistant" && !streamed && b["type"] == "text" && r.nativeText(str(b["text"]), false) {
+			if m.Method == "assistant" && !streamed && b["type"] == "text" && r.nativePart(id, str(b["text"]), false) {
 				return true
 			}
 		}
