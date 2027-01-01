@@ -16,14 +16,10 @@ nav: Provider 与事件
 const agent = await client.agents.create({
   config: {
     provider: "codex/gpt-5.5",
-    modeId: "full-access",
-    thinkingOptionId: "high",
-    options: {
-      web_search: "disabled",
-    },
+    modeId: "read-only",
   },
   cwd: process.cwd(),
-  prompt: "Implement the accepted plan and run focused tests.",
+  prompt: "Review the plan and list the files it would change.",
 });
 ```
 
@@ -157,7 +153,7 @@ const unsubscribe = agent.backgroundWork.subscribe((items) => render(items));
 unsubscribe();
 ```
 
-订阅建立后，`subscribe()` 会向监听器投递当前列表；每次重连后和每次变化时，也会投递完整列表。用 `list()` 执行单次读取。每项包含 `id`、`kind`（`"shell"`、`"monitor"` 或 `"other"`，未知值按 `"other"` 处理）、可为 `null` 的 `description`、可选的 `command`，以及 Paseo 首次观察到该项的时间 `startedAt`。列表属于当前 Provider 会话，不会持久化。运行时丢失后，旧项会被清除。列表不可用时会报告错误，而不是返回空列表。
+订阅建立后，`subscribe()` 会向监听器投递当前列表；每次重连后和每次变化时，也会投递完整列表。用 `list()` 执行单次读取。每项包含 `id`、`kind`（`"shell"`、`"monitor"` 或 `"other"`，未知值按 `"other"` 处理）、可为 `null` 的 `description`、可选的 `command`，以及 BySpace 首次观察到该项的时间 `startedAt`。列表属于当前 Provider 会话，不会持久化。运行时丢失后，旧项会被清除。列表不可用时会报告错误，而不是返回空列表。
 
 传入 `subscribe(listener, { onError })` 可接收订阅建立或列表读取失败的错误。建立失败后，需要创建新的订阅；列表读取失败后，下次重连时会重新读取。未提供 `onError` 时会记录错误。
 

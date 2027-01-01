@@ -8,7 +8,7 @@ category: Automate
 
 # Recipes
 
-Each example assumes a connected `client` created with `createPaseoClient()` from `@getpaseo/client`. See [TypeScript SDK](/docs/sdk) to connect and [TypeScript SDK API](/docs/reference/sdk) for full signatures.
+Each example assumes a connected `client` created with `createBySpaceClient()` from `@byspace/client`. See [TypeScript SDK](/docs/sdk) to connect and [TypeScript SDK API](/docs/reference/sdk) for full signatures.
 
 ## Turn an issue into visible work
 

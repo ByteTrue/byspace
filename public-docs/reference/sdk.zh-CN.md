@@ -1,14 +1,14 @@
 ---
 title: TypeScript SDK API
-description: "@getpaseo/client 的公开配置、方法、句柄、Provider 选项、默认值与生命周期行为。"
+description: "@byspace/client 的公开配置、方法、句柄、Provider 选项、默认值与生命周期行为。"
 nav: TypeScript SDK API
 ---
 
 # TypeScript SDK API {#typescript-sdk-api}
 
-所有受支持的运行时值和 TypeScript 类型都从 `@getpaseo/client` 导入。实践教程和常用模式见 [SDK 概览](/docs/sdk)、[Agent 与工作区](/docs/sdk/agents-and-workspaces)、[Provider 与事件](/docs/sdk/providers-and-events)和[示例集](/docs/sdk/recipes)。
+从 `@byspace/client` 导入主 API，从 `@byspace/client/node` 导入 Node 工具。实践教程和常用模式见 [SDK 概览](/docs/sdk)、[Agent 与工作区](/docs/sdk/agents-and-workspaces)、[Provider 与事件](/docs/sdk/providers-and-events)和[示例集](/docs/sdk/recipes)。
 
-## `createPaseoClient(config)` {#createpaseoclient}
+## `createBySpaceClient(config)` {#createbyspaceclient}
 
 创建一个客户端，但不打开连接。
 
@@ -20,18 +20,19 @@ nav: TypeScript SDK API
 
 常用的可选配置：
 
-| 字段                    | 类型          | 默认值       | 含义                                      |
-| ----------------------- | ------------- | ------------ | ----------------------------------------- |
-| `clientId`              | `string`      | 自动生成     | 用于日志和订阅的稳定标识符。              |
-| `password`              | `string`      | 未设置       | daemon 密码。                             |
-| `authHeader`            | `string`      | 未设置       | 用于代理的完整 Authorization 请求头的值。 |
-| `connectTimeoutMs`      | `number`      | 客户端默认值 | 连接截止时间。                            |
-| `reconnect.enabled`     | `boolean`     | 客户端默认值 | 意外断开后重新连接。                      |
-| `reconnect.baseDelayMs` | `number`      | 客户端默认值 | 首次重连的延迟。                          |
-| `reconnect.maxDelayMs`  | `number`      | 客户端默认值 | 重连的最大延迟。                          |
-| `logger`                | `PaseoLogger` | 未设置       | 接收 debug、info、warning 和 error 日志。 |
+| 字段                    | 类型             | 默认值       | 含义                                                                             |
+| ----------------------- | ---------------- | ------------ | -------------------------------------------------------------------------------- |
+| `clientId`              | `string`         | 自动生成     | 用于日志和订阅的稳定标识符。                                                     |
+| `deviceKeyStore`        | `DeviceKeyStore` | 未设置       | 保存配对身份。Node 可用 `@byspace/client/node` 中的 `createFileDeviceKeyStore`。 |
+| `invite`                | `string`         | 未设置       | 首次连接时使用的一次性邀请令牌。                                                 |
+| `authHeader`            | `string`         | 未设置       | 用于代理的完整 Authorization 请求头的值。                                        |
+| `connectTimeoutMs`      | `number`         | 客户端默认值 | 连接截止时间。                                                                   |
+| `reconnect.enabled`     | `boolean`        | 客户端默认值 | 意外断开后重新连接。                                                             |
+| `reconnect.baseDelayMs` | `number`         | 客户端默认值 | 首次重连的延迟。                                                                 |
+| `reconnect.maxDelayMs`  | `number`         | 客户端默认值 | 重连的最大延迟。                                                                 |
+| `logger`                | `BySpaceLogger`  | 未设置       | 接收 debug、info、warning 和 error 日志。                                        |
 
-使用中继端到端加密的客户端还可以传入 `e2ee.enabled` 和 `e2ee.daemonPublicKeyB64`。`appVersion`、`runtimeGeneration` 和运行时指标选项供 Paseo 自己的客户端界面使用；普通集成可以省略它们。
+使用中继端到端加密的客户端还可以传入 `e2ee.enabled` 和 `e2ee.daemonPublicKeyB64`。`appVersion`、`runtimeGeneration` 和运行时指标选项供 BySpace 自己的客户端界面使用；普通集成可以省略它们。
 
 ## 客户端生命周期 {#client-lifecycle}
 
@@ -46,15 +47,15 @@ nav: TypeScript SDK API
 
 ## `client.agents` {#clientagents}
 
-| 方法                                   | 结果                                | 行为                                                                                      |
-| -------------------------------------- | ----------------------------------- | ----------------------------------------------------------------------------------------- |
-| `list(options?)`                       | `PaseoAgentListResult`              | 列出一页 Agent。`scope`、`filter`、`sort`、`page` 和 `subscribe` 与 daemon 目录查询一致。 |
-| `create(options)`                      | `PaseoAgentHandle`                  | 为 `cwd` 创建一个 Agent 和一个新的工作区。需要 `config`。                                 |
-| `ref(agentOrId)`                       | `PaseoAgentHandle`                  | 创建一个本地句柄，不发起请求。                                                            |
-| `subscribe(handler)`                   | 取消订阅函数                        | 此 API 实例的本地监听器。需要一个由你持有的 `list({ subscribe: {} })` 观察。              |
-| `subscribeAttention(listener)`         | 订阅                                | 当某个 Agent 需要人处理时发出通知。见 [Agent 提醒](#agent-attention)。                    |
-| `listRecentProviderSessions(options?)` | `PaseoRecentProviderSessionsResult` | 列出可以导入的 Provider 会话。见 [Provider 会话](#provider-sessions)。                    |
-| `import(options)`                      | `PaseoAgentHandle`                  | 把一个 Provider 会话导入为 Agent。                                                        |
+| 方法                                   | 结果                                  | 行为                                                                                      |
+| -------------------------------------- | ------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `list(options?)`                       | `BySpaceAgentListResult`              | 列出一页 Agent。`scope`、`filter`、`sort`、`page` 和 `subscribe` 与 daemon 目录查询一致。 |
+| `create(options)`                      | `BySpaceAgentHandle`                  | 为 `cwd` 创建一个 Agent 和一个新的工作区。需要 `config`。                                 |
+| `ref(agentOrId)`                       | `BySpaceAgentHandle`                  | 创建一个本地句柄，不发起请求。                                                            |
+| `subscribe(handler)`                   | 取消订阅函数                          | 此 API 实例的本地监听器。需要一个由你持有的 `list({ subscribe: {} })` 观察。              |
+| `subscribeAttention(listener)`         | 订阅                                  | 当某个 Agent 需要人处理时发出通知。见 [Agent 提醒](#agent-attention)。                    |
+| `listRecentProviderSessions(options?)` | `BySpaceRecentProviderSessionsResult` | 列出可以导入的 Provider 会话。见 [Provider 会话](#provider-sessions)。                    |
+| `import(options)`                      | `BySpaceAgentHandle`                  | 把一个 Provider 会话导入为 Agent。                                                        |
 
 `list({ subscribe: {} })` 还会返回一个 `subscriptionId` 和一个由你持有的 `subscription`。它的 `subscribe({ snapshot, update, error? })` 回调会先收到快照，再收到限定范围的线上更新；`release()` 结束这次观察。支持该能力的 daemon 会分配 ID，并让各个观察相互独立。较旧的 daemon 使用本地 ID 及其既有的共享投递行为。普通的列表调用不会创建观察。工作区列表遵循同样的契约。见 [Provider 与事件](/docs/sdk/providers-and-events)。
 
@@ -104,7 +105,7 @@ toolPolicy: {
 `subscribeAttention(listener)` 投递主机实时发出的提醒：某个 Agent 完成、出错或等待权限确认时发出。它并非每个回合一个事件：如果回合结束时该 Agent 仍在等待它启动的其他 Agent，不会发出 `finished` 提醒；已有待处理的权限请求时，新到的权限请求不会再次提醒。无需先列出或跟踪 Agent。调用返回值或 `release()` 即可停止。
 
 ```ts
-const attention = paseo.agents.subscribeAttention((event) => {
+const attention = client.agents.subscribeAttention((event) => {
   if (event.type === "error") {
     console.error(event.error);
     return;
@@ -128,17 +129,17 @@ await attention.release();
 
 接收事件需要 `workspace.read` 或 `hub.execute` 权限。有 `daemon.read` 但两者都没有的调用方，订阅的 `ready` 会正常 resolve，但收不到任何事件。
 
-当客户端未连接，或主机不支持 `features.explicitEventSubscriptions` 时，`subscribeAttention` 会抛出错误。`paseo.dispose()` 和关闭客户端都会结束订阅。
+当客户端未连接，或主机不支持 `features.explicitEventSubscriptions` 时，`subscribeAttention` 会抛出错误。`client.dispose()` 和关闭客户端都会结束订阅。
 
 ### Provider 会话 {#provider-sessions}
 
-Provider 会保存自己的会话，包括在 Paseo 之外开始的会话。`listRecentProviderSessions` 返回还没有 Agent 持有的会话，最近活动的排在前面；`import` 把其中一个变成 Agent。
+Provider 会保存自己的会话，包括在 BySpace 之外开始的会话。`listRecentProviderSessions` 返回还没有 Agent 持有的会话，最近活动的排在前面；`import` 把其中一个变成 Agent。
 
 ```ts
-const { entries } = await paseo.agents.listRecentProviderSessions({ cwd: "/repo/app" });
+const { entries } = await client.agents.listRecentProviderSessions({ cwd: "/repo/app" });
 const session = entries[0];
 if (session) {
-  const agent = await paseo.agents.import({
+  const agent = await client.agents.import({
     providerId: session.providerId,
     providerHandleId: session.providerHandleId,
     cwd: session.cwd,
@@ -164,81 +165,81 @@ if (session) {
 | `newWorkspace`                   | 设为 `true` 时为 `cwd` 创建一个新工作区并导入。较旧的主机会忽略它，使用该目录上已打开的工作区。 |
 | `labels`                         | Agent 的标签。                                                                                  |
 
-`workspaceId` 和 `newWorkspace` 只能传一个。两者都不传时，Agent 加入 `cwd` 上已打开的工作区；没有的话，Paseo 会创建一个。
+`workspaceId` 和 `newWorkspace` 只能传一个。两者都不传时，Agent 加入 `cwd` 上已打开的工作区；没有的话，BySpace 会创建一个。
 
 列出会话需要 `workspace.read` 权限，导入需要 `workspace.write`。两者都接受 `requestId` 和 `timeoutMs`。
 
 ### Agent 句柄 {#agent-handle}
 
-| 成员                                                     | 结果                                       | 行为                                                                                                                                                         |
-| -------------------------------------------------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `id`                                                     | `string`                                   | 稳定的 daemon Agent ID。                                                                                                                                     |
-| `address`                                                | `AgentAddress`                             | 完整的 `{ serverId, agentId }` 身份；需要连接到主机才能确定。                                                                                                |
-| `workspaceId`                                            | `string \| null`                           | 当前所在的工作区。                                                                                                                                           |
-| `cwd`                                                    | `string \| null`                           | 当前工作目录。                                                                                                                                               |
-| `status`                                                 | Agent 状态或 `null`                        | 当前的生命周期状态。                                                                                                                                         |
-| `capabilities`                                           | 能力标志或 `null`                          | Provider 会话支持的能力。                                                                                                                                    |
-| `availableModes`                                         | Agent 模式或 `null`                        | 会话可以切换到的模式。                                                                                                                                       |
-| `pendingPermissions`                                     | 权限请求或 `null`                          | 等待回应的请求。                                                                                                                                             |
-| `activeTurn`                                             | 当前轮次或 `null`                          | 正在进行的轮次，包含 `turnId` 和 `startedAt`。                                                                                                               |
-| `lastUsage`                                              | 用量或 `null`                              | 上一轮的 token 数、费用和上下文窗口用量。                                                                                                                    |
-| `lastError`                                              | `string \| null`                           | daemon 为该 Agent 记录的最后一个错误。                                                                                                                       |
-| `options`                                                | `Record<string, unknown> \| null`          | Agent 当前生效的 Provider 选项（`config.json` 默认值与 Agent 自身选项合并后的结果）。                                                                        |
-| `controls`                                               | Provider 控件或 `null`                     | Provider 希望界面如何绘制其选项。控件不保存取值，请从 `options` 读取。                                                                                       |
-| `metadata`                                               | `Record<string, JsonValue> \| null`        | 插件保存在该 Agent 上的数据。Paseo 从不读取其中的键。                                                                                                        |
-| `features`                                               | Agent 功能或 `null`                        | 已弃用；请改用 `controls` 和 `options`。                                                                                                                     |
-| `runtimeInfo`                                            | 运行时信息或 `null`                        | 实时的 Provider、会话 ID、模型、思考选项和模式。                                                                                                             |
-| `archivedAt`                                             | `string \| null`                           | 归档时间戳；Agent 处于活动状态时为 `null`。                                                                                                                  |
-| `provider`                                               | Provider ID 或 `null`                      | Agent 使用的 Provider。                                                                                                                                      |
-| `title`                                                  | `string \| null`                           | Agent 标题。                                                                                                                                                 |
-| `labels`                                                 | 标签或 `null`                              | Agent 上的标签。                                                                                                                                             |
-| `model`                                                  | `string \| null`                           | 选定的模型。                                                                                                                                                 |
-| `currentModeId`                                          | `string \| null`                           | 当前使用的模式。                                                                                                                                             |
-| `thinkingOptionId`                                       | `string \| null`                           | 配置的思考选项；`null` 也表示 Provider 默认值。                                                                                                              |
-| `effectiveThinkingOptionId`                              | `string \| null`                           | 实际使用的思考选项，包括 Provider 默认值。                                                                                                                   |
-| `requiresAttention`                                      | `boolean \| null`                          | Agent 是否在等待查看。                                                                                                                                       |
-| `attentionReason`                                        | 原因或 `null`                              | 需要关注的原因。                                                                                                                                             |
-| `attentionTimestamp`                                     | `string \| null`                           | 开始需要关注的时间。                                                                                                                                         |
-| `sessionMetrics`                                         | 指标或 `null`                              | Provider 报告的会话指标。                                                                                                                                    |
-| `createdAt`                                              | `string \| null`                           | 创建时间戳。                                                                                                                                                 |
-| `updatedAt`                                              | `string \| null`                           | 最后更新时间戳。                                                                                                                                             |
-| `lastUserMessageAt`                                      | `string \| null`                           | 最后一条用户消息的时间戳。                                                                                                                                   |
-| `background`                                             | `boolean \| null`                          | 在默认列表、标签页和通知中隐藏。                                                                                                                             |
-| `current()`                                              | `PaseoAgent \| null`                       | 此句柄观察到的当前详细值；从不发起请求。                                                                                                                     |
-| `refresh(requestId?)`                                    | `PaseoAgentRefetchResult \| null`          | 获取当前的 Agent 及其所在项目。                                                                                                                              |
-| `reload(options?)`                                       | `Promise<PaseoAgentRefetchResult \| null>` | 使用当前配置重新打开 Provider 会话并重新运行会话打开钩子。会中断正在进行的轮次并返回刷新后的快照。选项：`requestId`。                                        |
-| `send(text, options?)`                                   | `Promise<void>`                            | 在 daemon 接受提示词后 resolve。                                                                                                                             |
-| `cancel(options?)`                                       | `Promise<void>`                            | 停止正在进行的轮次。                                                                                                                                         |
-| `delete(options?)`                                       | `Promise<void>`                            | 永久删除 Agent 及其历史记录。要保留它们，请用 `archive()`。                                                                                                  |
-| `unarchive(options?)`                                    | `Promise<void>`                            | 取消归档 Agent，但不重新加载。需要 `features.unarchiveAgent`。                                                                                               |
-| `clearAttention(options?)`                               | `Promise<void>`                            | 清除 Agent 的待关注状态。                                                                                                                                    |
-| `update(patch, options?)`                                | `Promise<void>`                            | 设置 `title` 并合并 `labels`。空白标题会被忽略；未传入的标签保持不变。                                                                                       |
-| `applyConfig(patch, options?)`                           | `Promise<{ notice }>`                      | 一次性更改模型、模式、思考选项和 Provider 选项。见[更改运行中的 Agent](#change-a-running-agent)。                                                            |
-| `rewind(options)`                                        | `Promise<void>`                            | 把对话、文件或两者回退到较早的某条用户消息。                                                                                                                 |
-| `buildForkContext(options?)`                             | `Promise<PaseoAgentForkContextResult>`     | 把 Agent 的历史打包成附件，供新 Agent 使用。                                                                                                                 |
-| `switchProvider(options)`                                | `Promise<PaseoAgentSwitchProviderResult>`  | 把对话切换到另一个 Provider，不发送提示词。                                                                                                                  |
-| `respondToPermission(options)`                           | `Promise<void>`                            | 按 `requestId` 以允许或拒绝的 `response` 回应一个待处理的权限请求。                                                                                          |
-| `setOptions(patch)`                                      | `Promise<void>`                            | 更新 Agent 自身的 Provider 选项。顶层键替换原值；`null` 移除该键以重新应用 `config.json` 或 Provider 默认值。如果 Provider 无法在线应用某个键，则会 reject。 |
-| `setMetadata(patch)`                                     | `Promise<void>`                            | 设置 Agent 上的顶层插件元数据键；`null` 移除该键。需要主机支持 `entityMetadata`。                                                                            |
-| `run(text, options?)`                                    | `PaseoAgentRunResult`                      | 发送提示词并等待该轮结束。`timeoutMs` 控制等待时间，默认 10 分钟。                                                                                           |
-| `waitForFinish(timeoutMs?)`                              | `PaseoAgentRunResult`                      | 等待当前轮次结束，包括初始提示词。默认超时：10 分钟。                                                                                                        |
-| `commands(options?)`                                     | `PaseoAgentCommandsResult`                 | 向正在运行的会话查询它的斜杠命令和技能，包括内置的。选项：`requestId`。                                                                                      |
-| `subscribe(handler)`                                     | 取消订阅函数                               | 把 Agent 目录更新过滤到此 ID，并刷新句柄的属性。                                                                                                             |
-| `archive()`                                              | `{ archivedAt }`                           | 软删除 Agent 并关闭它的运行时。                                                                                                                              |
-| `detach()`                                               | `Promise<void>`                            | 解除父子关系，但不停止 Agent。                                                                                                                               |
-| `backgroundWork.list(options?)`                          | `Promise<PaseoAgentBackgroundWorkItem[]>`  | 单次读取 Agent 当前的后台工作。需要 `features.agentBackgroundWork`；选项为 `requestId` 和 `timeout`。                                                        |
-| `backgroundWork.stop(item, options?)`                    | `Promise<void>`                            | 停止可停止的项目并等待提供方确认。传入 `list` 或 `subscribe` 返回的项目。需要 `features.agentBackgroundWorkStop`。                                           |
-| `backgroundWork.subscribe(listener, options?)`           | `() => void`                               | 向监听器投递当前列表，并在每次重连和变化时投递完整列表。`onError` 接收读取失败的错误；需要 `features.agentBackgroundWork`。返回取消订阅函数。                |
-| `queue.list(options?)`                                   | `Promise<PaseoAgentQueueState>`            | 读取该 Agent 排队中的后续消息。选项：`requestId`、`timeout`。                                                                                                |
-| `queue.withdraw(messageId, options?)`                    | `Promise<PaseoAgentQueueWithdrawResult>`   | 在排队消息执行前将其撤回。选项：`requestId`、`timeout`。                                                                                                     |
-| `queue.promote(messageId, activeTurnBehavior, options?)` | `Promise<PaseoAgentQueuePromoteResult>`    | 使用指定的 `activeTurnBehavior` 立即提升并发送某条排队消息。选项：`requestId`、`timeout`。                                                                   |
-| `queue.subscribe(listener, options?)`                    | `() => void`                               | 向监听器投递当前队列状态以及每次变更。`onError` 接收读取失败的错误。返回取消订阅函数。                                                                       |
+| 成员                                                     | 结果                                         | 行为                                                                                                                                                         |
+| -------------------------------------------------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `id`                                                     | `string`                                     | 稳定的 daemon Agent ID。                                                                                                                                     |
+| `address`                                                | `AgentAddress`                               | 完整的 `{ serverId, agentId }` 身份；需要连接到主机才能确定。                                                                                                |
+| `workspaceId`                                            | `string \| null`                             | 当前所在的工作区。                                                                                                                                           |
+| `cwd`                                                    | `string \| null`                             | 当前工作目录。                                                                                                                                               |
+| `status`                                                 | Agent 状态或 `null`                          | 当前的生命周期状态。                                                                                                                                         |
+| `capabilities`                                           | 能力标志或 `null`                            | Provider 会话支持的能力。                                                                                                                                    |
+| `availableModes`                                         | Agent 模式或 `null`                          | 会话可以切换到的模式。                                                                                                                                       |
+| `pendingPermissions`                                     | 权限请求或 `null`                            | 等待回应的请求。                                                                                                                                             |
+| `activeTurn`                                             | 当前轮次或 `null`                            | 正在进行的轮次，包含 `turnId` 和 `startedAt`。                                                                                                               |
+| `lastUsage`                                              | 用量或 `null`                                | 上一轮的 token 数、费用和上下文窗口用量。                                                                                                                    |
+| `lastError`                                              | `string \| null`                             | daemon 为该 Agent 记录的最后一个错误。                                                                                                                       |
+| `options`                                                | `Record<string, unknown> \| null`            | Agent 当前生效的 Provider 选项（`config.json` 默认值与 Agent 自身选项合并后的结果）。                                                                        |
+| `controls`                                               | Provider 控件或 `null`                       | Provider 希望界面如何绘制其选项。控件不保存取值，请从 `options` 读取。                                                                                       |
+| `metadata`                                               | `Record<string, JsonValue> \| null`          | 插件保存在该 Agent 上的数据。BySpace 从不读取其中的键。                                                                                                      |
+| `features`                                               | Agent 功能或 `null`                          | 已弃用；请改用 `controls` 和 `options`。                                                                                                                     |
+| `runtimeInfo`                                            | 运行时信息或 `null`                          | 实时的 Provider、会话 ID、模型、思考选项和模式。                                                                                                             |
+| `archivedAt`                                             | `string \| null`                             | 归档时间戳；Agent 处于活动状态时为 `null`。                                                                                                                  |
+| `provider`                                               | Provider ID 或 `null`                        | Agent 使用的 Provider。                                                                                                                                      |
+| `title`                                                  | `string \| null`                             | Agent 标题。                                                                                                                                                 |
+| `labels`                                                 | 标签或 `null`                                | Agent 上的标签。                                                                                                                                             |
+| `model`                                                  | `string \| null`                             | 选定的模型。                                                                                                                                                 |
+| `currentModeId`                                          | `string \| null`                             | 当前使用的模式。                                                                                                                                             |
+| `thinkingOptionId`                                       | `string \| null`                             | 配置的思考选项；`null` 也表示 Provider 默认值。                                                                                                              |
+| `effectiveThinkingOptionId`                              | `string \| null`                             | 实际使用的思考选项，包括 Provider 默认值。                                                                                                                   |
+| `requiresAttention`                                      | `boolean \| null`                            | Agent 是否在等待查看。                                                                                                                                       |
+| `attentionReason`                                        | 原因或 `null`                                | 需要关注的原因。                                                                                                                                             |
+| `attentionTimestamp`                                     | `string \| null`                             | 开始需要关注的时间。                                                                                                                                         |
+| `sessionMetrics`                                         | 指标或 `null`                                | Provider 报告的会话指标。                                                                                                                                    |
+| `createdAt`                                              | `string \| null`                             | 创建时间戳。                                                                                                                                                 |
+| `updatedAt`                                              | `string \| null`                             | 最后更新时间戳。                                                                                                                                             |
+| `lastUserMessageAt`                                      | `string \| null`                             | 最后一条用户消息的时间戳。                                                                                                                                   |
+| `background`                                             | `boolean \| null`                            | 在默认列表、标签页和通知中隐藏。                                                                                                                             |
+| `current()`                                              | `BySpaceAgent \| null`                       | 此句柄观察到的当前详细值；从不发起请求。                                                                                                                     |
+| `refresh(requestId?)`                                    | `BySpaceAgentRefetchResult \| null`          | 获取当前的 Agent 及其所在项目。                                                                                                                              |
+| `reload(options?)`                                       | `Promise<BySpaceAgentRefetchResult \| null>` | 使用当前配置重新打开 Provider 会话并重新运行会话打开钩子。会中断正在进行的轮次并返回刷新后的快照。选项：`requestId`。                                        |
+| `send(text, options?)`                                   | `Promise<void>`                              | 在 daemon 接受提示词后 resolve。                                                                                                                             |
+| `cancel(options?)`                                       | `Promise<void>`                              | 停止正在进行的轮次。                                                                                                                                         |
+| `delete(options?)`                                       | `Promise<void>`                              | 永久删除 Agent 及其历史记录。要保留它们，请用 `archive()`。                                                                                                  |
+| `unarchive(options?)`                                    | `Promise<void>`                              | 取消归档 Agent，但不重新加载。需要 `features.unarchiveAgent`。                                                                                               |
+| `clearAttention(options?)`                               | `Promise<void>`                              | 清除 Agent 的待关注状态。                                                                                                                                    |
+| `update(patch, options?)`                                | `Promise<void>`                              | 设置 `title` 并合并 `labels`。空白标题会被忽略；未传入的标签保持不变。                                                                                       |
+| `applyConfig(patch, options?)`                           | `Promise<{ notice }>`                        | 一次性更改模型、模式、思考选项和 Provider 选项。见[更改运行中的 Agent](#change-a-running-agent)。                                                            |
+| `rewind(options)`                                        | `Promise<void>`                              | 把对话、文件或两者回退到较早的某条用户消息。                                                                                                                 |
+| `buildForkContext(options?)`                             | `Promise<BySpaceAgentForkContextResult>`     | 把 Agent 的历史打包成附件，供新 Agent 使用。                                                                                                                 |
+| `switchProvider(options)`                                | `Promise<BySpaceAgentSwitchProviderResult>`  | 把对话切换到另一个 Provider，不发送提示词。                                                                                                                  |
+| `respondToPermission(options)`                           | `Promise<void>`                              | 按 `requestId` 以允许或拒绝的 `response` 回应一个待处理的权限请求。                                                                                          |
+| `setOptions(patch)`                                      | `Promise<void>`                              | 更新 Agent 自身的 Provider 选项。顶层键替换原值；`null` 移除该键以重新应用 `config.json` 或 Provider 默认值。如果 Provider 无法在线应用某个键，则会 reject。 |
+| `setMetadata(patch)`                                     | `Promise<void>`                              | 设置 Agent 上的顶层插件元数据键；`null` 移除该键。需要主机支持 `entityMetadata`。                                                                            |
+| `run(text, options?)`                                    | `BySpaceAgentRunResult`                      | 发送提示词并等待该轮结束。`timeoutMs` 控制等待时间，默认 10 分钟。                                                                                           |
+| `waitForFinish(timeoutMs?)`                              | `BySpaceAgentRunResult`                      | 等待当前轮次结束，包括初始提示词。默认超时：10 分钟。                                                                                                        |
+| `commands(options?)`                                     | `BySpaceAgentCommandsResult`                 | 向正在运行的会话查询它的斜杠命令和技能，包括内置的。选项：`requestId`。                                                                                      |
+| `subscribe(handler)`                                     | 取消订阅函数                                 | 把 Agent 目录更新过滤到此 ID，并刷新句柄的属性。                                                                                                             |
+| `archive()`                                              | `{ archivedAt }`                             | 软删除 Agent 并关闭它的运行时。                                                                                                                              |
+| `detach()`                                               | `Promise<void>`                              | 解除父子关系，但不停止 Agent。                                                                                                                               |
+| `backgroundWork.list(options?)`                          | `Promise<BySpaceAgentBackgroundWorkItem[]>`  | 单次读取 Agent 当前的后台工作。需要 `features.agentBackgroundWork`；选项为 `requestId` 和 `timeout`。                                                        |
+| `backgroundWork.stop(item, options?)`                    | `Promise<void>`                              | 停止可停止的项目并等待提供方确认。传入 `list` 或 `subscribe` 返回的项目。需要 `features.agentBackgroundWorkStop`。                                           |
+| `backgroundWork.subscribe(listener, options?)`           | `() => void`                                 | 向监听器投递当前列表，并在每次重连和变化时投递完整列表。`onError` 接收读取失败的错误；需要 `features.agentBackgroundWork`。返回取消订阅函数。                |
+| `queue.list(options?)`                                   | `Promise<BySpaceAgentQueueState>`            | 读取该 Agent 排队中的后续消息。选项：`requestId`、`timeout`。                                                                                                |
+| `queue.withdraw(messageId, options?)`                    | `Promise<BySpaceAgentQueueWithdrawResult>`   | 在排队消息执行前将其撤回。选项：`requestId`、`timeout`。                                                                                                     |
+| `queue.promote(messageId, activeTurnBehavior, options?)` | `Promise<BySpaceAgentQueuePromoteResult>`    | 使用指定的 `activeTurnBehavior` 立即提升并发送某条排队消息。选项：`requestId`、`timeout`。                                                                   |
+| `queue.subscribe(listener, options?)`                    | `() => void`                                 | 向监听器投递当前队列状态以及每次变更。`onError` 接收读取失败的错误。返回取消订阅函数。                                                                       |
 
 从 `workspaceId` 到 `background` 的属性反映句柄最近观察到的快照。由 `ref()` 得到的句柄在 `refresh()`、`reload()`、`run()`、`waitForFinish()`、时间线重新获取或 `subscribe()` 投递快照之前，这些属性都读作 `null`。已观察到的快照中的可选值也读作 `null`。当你需要整个快照，或需要区分这些状态时，请调用 `current()`。
 
-`PaseoAgentRunResult` 包含 `status`、`final`、`error` 和 `lastMessage`。存在 `final` 时会刷新句柄。
+`BySpaceAgentRunResult` 包含 `status`、`final`、`error` 和 `lastMessage`。存在 `final` 时会刷新句柄。
 
-`PaseoAgentCommandsResult` 包含 `agentId`、`commands` 和 `error`。每条命令都有 `name`、`description`、`argumentHint`，以及取值为 `"command"` 或 `"skill"` 的可选 `kind`。无法回答的 Provider 会在 `error` 中报告，而不是 reject；完全不提供命令列表的 Provider 返回空数组。
+`BySpaceAgentCommandsResult` 包含 `agentId`、`commands` 和 `error`。每条命令都有 `name`、`description`、`argumentHint`，以及取值为 `"command"` 或 `"skill"` 的可选 `kind`。无法回答的 Provider 会在 `error` 中报告，而不是 reject；完全不提供命令列表的 Provider 返回空数组。
 
 ### 时间线句柄 {#timeline-handle}
 
@@ -294,7 +295,7 @@ await agent.send("Review what you see so far.", {
 
 ### Provider 子 Agent {#provider-subagents}
 
-`agent.providerSubagents` 读取 Provider 在该 Agent 会话内部运行的子 Agent。它们不是 Paseo 子 Agent。
+`agent.providerSubagents` 读取 Provider 在该 Agent 会话内部运行的子 Agent。它们不是 BySpace 子 Agent。
 
 | 方法                             | 结果                       | 行为                                                                                                                 |
 | -------------------------------- | -------------------------- | -------------------------------------------------------------------------------------------------------------------- |
@@ -315,21 +316,21 @@ const { subagents } = await agent.providerSubagents.list();
 
 ## `client.projects` {#clientprojects}
 
-| 方法                                      | 结果                       | 行为                                                                   |
-| ----------------------------------------- | -------------------------- | ---------------------------------------------------------------------- |
-| `list(options?)`                          | `PaseoProjectListResult`   | 列出每个已注册的项目，包括没有活动工作区的项目。                       |
-| `subscribe(handler)`                      | 取消订阅函数               | 请求之后的项目更新；取消订阅会释放这项需求。初始状态由 `list()` 提供。 |
-| `add(cwd, options?)`                      | `PaseoProject`             | 将主机上的一个目录注册为项目。                                         |
-| `rename(projectId, customName, options?)` | `{ customName }`           | 设置自定义名称。`null` 恢复 Paseo 推导出的名称。                       |
-| `remove(projectId, options?)`             | `PaseoProjectRemoveResult` | 移除项目并归档其工作区。                                               |
+| 方法                                      | 结果                         | 行为                                                                   |
+| ----------------------------------------- | ---------------------------- | ---------------------------------------------------------------------- |
+| `list(options?)`                          | `BySpaceProjectListResult`   | 列出每个已注册的项目，包括没有活动工作区的项目。                       |
+| `subscribe(handler)`                      | 取消订阅函数                 | 请求之后的项目更新；取消订阅会释放这项需求。初始状态由 `list()` 提供。 |
+| `add(cwd, options?)`                      | `BySpaceProject`             | 将主机上的一个目录注册为项目。                                         |
+| `rename(projectId, customName, options?)` | `{ customName }`             | 设置自定义名称。`null` 恢复 BySpace 推导出的名称。                     |
+| `remove(projectId, options?)`             | `BySpaceProjectRemoveResult` | 移除项目并归档其工作区。                                               |
 
 显式的事件观察和清理见 [Provider 与事件](/docs/sdk/providers-and-events#follow-provider-catalog-changes)。
 
 ```ts
-const project = await paseo.projects.add("/Users/me/dev/storefront");
-await paseo.projects.rename(project.projectId, "Storefront");
+const project = await client.projects.add("/Users/me/dev/storefront");
+await client.projects.rename(project.projectId, "Storefront");
 
-const result = await paseo.projects.remove(project.projectId);
+const result = await client.projects.remove(project.projectId);
 if (result.status === "blocked") {
   for (const { workspaceId, warnings } of result.blocked) {
     console.warn(workspaceId, warnings.map((warning) => warning.message).join(" "));
@@ -341,59 +342,59 @@ if (result.status === "blocked") {
 `remove` 接受 `{ force?, requestId?, timeoutMs? }`，resolve 为以下两种结果之一：
 
 - `{ status: "removed", removedWorkspaceIds }`。
-- 当某个工作区有警告时为 `{ status: "blocked", blocked, removedWorkspaceIds }`，项目会保留。`blocked` 列出每个工作区及其 `PaseoArchiveWarning[]`，与[工作区归档](#workspace-archive)的警告相同。`removedWorkspaceIds` 通常为空；如果警告是在移除过程中出现的，其中列出的工作区已经归档。
+- 当某个工作区有警告时为 `{ status: "blocked", blocked, removedWorkspaceIds }`，项目会保留。`blocked` 列出每个工作区及其 `BySpaceArchiveWarning[]`，与[工作区归档](#workspace-archive)的警告相同。`removedWorkspaceIds` 通常为空；如果警告是在移除过程中出现的，其中列出的工作区已经归档。
 
-传 `force: true` 时，Paseo 跳过检查（包括插件检查）并移除项目。除非设置了 `timeoutMs`，`remove` 没有截止时间。
+传 `force: true` 时，BySpace 跳过检查（包括插件检查）并移除项目。除非设置了 `timeoutMs`，`remove` 没有截止时间。
 
 `add`、`rename` 和 `remove` 需要 `workspace.manage` 权限，接受 `requestId` 和 `timeoutMs`。
 
 ## `client.workspaces` {#clientworkspaces}
 
-| 方法                               | 结果                          | 行为                                                                                                      |
-| ---------------------------------- | ----------------------------- | --------------------------------------------------------------------------------------------------------- |
-| `list(options?)`                   | `PaseoWorkspaceListResult`    | 列出、过滤、分页或订阅工作区目录。                                                                        |
-| `open(cwd)`                        | `PaseoWorkspaceHandle`        | 复用某个目录的活动工作区，或创建一个。                                                                    |
-| `create(options)`                  | `PaseoWorkspaceHandle`        | 总是创建一个新的、由目录或 Paseo worktree 支撑的工作区。`background: true` 会把它从默认的发现结果中隐藏。 |
-| `ref(workspaceOrId)`               | `PaseoWorkspaceHandle`        | 创建一个本地句柄。                                                                                        |
-| `archive(workspaceOrId, options?)` | `PaseoWorkspaceArchiveResult` | 无需先创建句柄即可归档。见[工作区归档](#workspace-archive)。                                              |
-| `subscribe(handler)`               | 取消订阅函数                  | 此 API 实例的本地监听器。需要一个由你持有的 `list({ subscribe: {} })` 观察。                              |
-| `listArchived(options?)`           | `{ workspaces, hasMore }`     | 列出已归档的工作区，最新归档在前。见[已归档的工作区](#archived-workspaces)。                              |
-| `labels`                           | `PaseoWorkspaceLabelActions`  | 主机的标签目录。见[工作区标签](#workspace-labels)。                                                       |
+| 方法                               | 结果                            | 行为                                                                                                        |
+| ---------------------------------- | ------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `list(options?)`                   | `BySpaceWorkspaceListResult`    | 列出、过滤、分页或订阅工作区目录。                                                                          |
+| `open(cwd)`                        | `BySpaceWorkspaceHandle`        | 复用某个目录的活动工作区，或创建一个。                                                                      |
+| `create(options)`                  | `BySpaceWorkspaceHandle`        | 总是创建一个新的、由目录或 BySpace worktree 支撑的工作区。`background: true` 会把它从默认的发现结果中隐藏。 |
+| `ref(workspaceOrId)`               | `BySpaceWorkspaceHandle`        | 创建一个本地句柄。                                                                                          |
+| `archive(workspaceOrId, options?)` | `BySpaceWorkspaceArchiveResult` | 无需先创建句柄即可归档。见[工作区归档](#workspace-archive)。                                                |
+| `subscribe(handler)`               | 取消订阅函数                    | 此 API 实例的本地监听器。需要一个由你持有的 `list({ subscribe: {} })` 观察。                                |
+| `listArchived(options?)`           | `{ workspaces, hasMore }`       | 列出已归档的工作区，最新归档在前。见[已归档的工作区](#archived-workspaces)。                                |
+| `labels`                           | `BySpaceWorkspaceLabelActions`  | 主机的标签目录。见[工作区标签](#workspace-labels)。                                                         |
 
 `create({ source, agent, background })` 会同时创建一个工作区及其初始 Agent。`agent` 接受除 `worktree`、`git`、`onEvent`、`idempotencyKey` 和 `requestId` 之外的 Agent 创建选项。请在工作区选项上设置 `background`；`agent.background` 会被拒绝。见[一次性创建的示例](/docs/sdk/agents-and-workspaces#run-work-in-a-background-workspace)。
 
 工作区句柄提供：
 
-| 成员                                     | 结果                                    | 行为                                                                   |
-| ---------------------------------------- | --------------------------------------- | ---------------------------------------------------------------------- |
-| `id`                                     | `string`                                | 稳定的 daemon 工作区 ID。                                              |
-| `projectId`                              | `string \| null`                        | 拥有该工作区的项目 ID。                                                |
-| `directory`                              | `string \| null`                        | 文件系统工作目录。                                                     |
-| `name`                                   | `string \| null`                        | 显示标题或推导出的工作区名称。                                         |
-| `status`                                 | 工作区状态或 `null`                     | 当前聚合工作区状态。                                                   |
-| `metadata`                               | `Record<string, JsonValue> \| null`     | 插件保存在该工作区上的数据。Paseo 从不读取其中的键。                   |
-| `agents.create(options)`                 | `Promise<PaseoAgentHandle>`             | 在该工作区内创建 Agent，无需重复提供工作区 ID 或目录。                 |
-| `terminals`                              | `PaseoWorkspaceTerminalActions`         | 绑定到该工作区 ID 的 `create(options?)` 和 `list(options?)`。          |
-| `current()`                              | `PaseoWorkspace \| null`                | 最近观察到的工作区快照；从不发起请求。                                 |
-| `refresh(options?)`                      | `Promise<PaseoWorkspace \| null>`       | 获取最新的工作区快照。选项：`requestId`。                              |
-| `setTitle(title, requestId?)`            | `Promise<{ title: string \| null }>`    | 设置自定义标题；传入 `null` 恢复推导出的工作区名称。                   |
-| `setMetadata(patch)`                     | `Promise<void>`                         | 替换顶层插件元数据键；`null` 移除该键。需要主机支持 `entityMetadata`。 |
-| `setPinned(pinned)`                      | `Promise<{ pinnedAt: string \| null }>` | 在侧边栏中置顶或取消置顶该工作区。                                     |
-| `setLabel(name, { assigned, color? })`   | `Promise<{ labels: string[] }>`         | 分配或移除标签。`color` 只对目录中的新名称生效。                       |
-| `setBaseBranch({ baseRef, requestId? })` | `Promise<{ baseRef: string \| null }>`  | 更新用于 diff 和变更请求的基础分支引用。                               |
-| `archive(options?)`                      | `Promise<PaseoWorkspaceArchiveResult>`  | 归档该工作区。见[工作区归档](#workspace-archive)。                     |
-| `subscribe(handler)`                     | 取消订阅函数                            | 将工作区目录更新过滤到此 ID 的本地监听器。                             |
-| `clearAttention(options?)`               | `Promise<void>`                         | 清除该工作区中 Agent 的待关注状态。                                    |
-| `markUnread(options?)`                   | `Promise<void>`                         | 把最近更新的已读 Agent 标为未读。没有可标记的 Agent 时拒绝。           |
-| `scripts`                                | `PaseoWorkspaceScriptsHandle`           | `paseo.json` 中的脚本和服务。见[工作区脚本](#workspace-scripts)。      |
-| `inspectRecovery(options?)`              | `Promise<PaseoWorkspaceRecoveryState>`  | 说明已归档的工作区能否恢复。                                           |
-| `restore(options?)`                      | `Promise<void>`                         | 恢复已归档的工作区。未设置 `timeoutMs` 时一直等待。                    |
+| 成员                                     | 结果                                     | 行为                                                                   |
+| ---------------------------------------- | ---------------------------------------- | ---------------------------------------------------------------------- |
+| `id`                                     | `string`                                 | 稳定的 daemon 工作区 ID。                                              |
+| `projectId`                              | `string \| null`                         | 拥有该工作区的项目 ID。                                                |
+| `directory`                              | `string \| null`                         | 文件系统工作目录。                                                     |
+| `name`                                   | `string \| null`                         | 显示标题或推导出的工作区名称。                                         |
+| `status`                                 | 工作区状态或 `null`                      | 当前聚合工作区状态。                                                   |
+| `metadata`                               | `Record<string, JsonValue> \| null`      | 插件保存在该工作区上的数据。BySpace 从不读取其中的键。                 |
+| `agents.create(options)`                 | `Promise<BySpaceAgentHandle>`            | 在该工作区内创建 Agent，无需重复提供工作区 ID 或目录。                 |
+| `terminals`                              | `BySpaceWorkspaceTerminalActions`        | 绑定到该工作区 ID 的 `create(options?)` 和 `list(options?)`。          |
+| `current()`                              | `BySpaceWorkspace \| null`               | 最近观察到的工作区快照；从不发起请求。                                 |
+| `refresh(options?)`                      | `Promise<BySpaceWorkspace \| null>`      | 获取最新的工作区快照。选项：`requestId`。                              |
+| `setTitle(title, requestId?)`            | `Promise<{ title: string \| null }>`     | 设置自定义标题；传入 `null` 恢复推导出的工作区名称。                   |
+| `setMetadata(patch)`                     | `Promise<void>`                          | 替换顶层插件元数据键；`null` 移除该键。需要主机支持 `entityMetadata`。 |
+| `setPinned(pinned)`                      | `Promise<{ pinnedAt: string \| null }>`  | 在侧边栏中置顶或取消置顶该工作区。                                     |
+| `setLabel(name, { assigned, color? })`   | `Promise<{ labels: string[] }>`          | 分配或移除标签。`color` 只对目录中的新名称生效。                       |
+| `setBaseBranch({ baseRef, requestId? })` | `Promise<{ baseRef: string \| null }>`   | 更新用于 diff 和变更请求的基础分支引用。                               |
+| `archive(options?)`                      | `Promise<BySpaceWorkspaceArchiveResult>` | 归档该工作区。见[工作区归档](#workspace-archive)。                     |
+| `subscribe(handler)`                     | 取消订阅函数                             | 将工作区目录更新过滤到此 ID 的本地监听器。                             |
+| `clearAttention(options?)`               | `Promise<void>`                          | 清除该工作区中 Agent 的待关注状态。                                    |
+| `markUnread(options?)`                   | `Promise<void>`                          | 把最近更新的已读 Agent 标为未读。没有可标记的 Agent 时拒绝。           |
+| `scripts`                                | `BySpaceWorkspaceScriptsHandle`          | `byspace.json` 中的脚本和服务。见[工作区脚本](#workspace-scripts)。    |
+| `inspectRecovery(options?)`              | `Promise<BySpaceWorkspaceRecoveryState>` | 说明已归档的工作区能否恢复。                                           |
+| `restore(options?)`                      | `Promise<void>`                          | 恢复已归档的工作区。未设置 `timeoutMs` 时一直等待。                    |
 
 ### 工作区归档 {#workspace-archive}
 
-`archive` 接受 `{ force?, requestId? }`。不传 `force` 时，任何警告都会阻止归档：结果为 `archivedAt: null`，`error` 为一行摘要（第一条警告；如果由插件报告，前面加上插件名称；并注明其余警告的数量），`warnings: PaseoArchiveWarning[]`。不做任何更改。传入 `force: true` 时，Paseo 会跳过这些检查（包括插件检查）并归档。见[刷新和归档句柄](/docs/sdk/agents-and-workspaces#refresh-and-archive-a-handle)。
+`archive` 接受 `{ force?, requestId? }`。不传 `force` 时，任何警告都会阻止归档：结果为 `archivedAt: null`，`error` 为一行摘要（第一条警告；如果由插件报告，前面加上插件名称；并注明其余警告的数量），`warnings: BySpaceArchiveWarning[]`。不做任何更改。传入 `force: true` 时，BySpace 会跳过这些检查（包括插件检查）并归档。见[刷新和归档句柄](/docs/sdk/agents-and-workspaces#refresh-and-archive-a-handle)。
 
-`PaseoArchiveWarning` 为 `{ message, code?, params?, plugin? }`。警告由插件报告时，`plugin` 为 `{ id, name }`。
+`BySpaceArchiveWarning` 为 `{ message, code?, params?, plugin? }`。警告由插件报告时，`plugin` 为 `{ id, name }`。
 
 位置参数形式 `archive(workspaceOrId, requestId)` 和 `handle.archive(requestId)` 已弃用，请改为传入 `{ requestId }`。
 
@@ -411,9 +412,9 @@ if (result.status === "blocked") {
 | `update({ name, newName?, color? })` | `Promise<{ label, affectedWorkspaceCount }>` | 在所有地方重命名标签或更改其颜色。也接受 `requestId` 和 `timeoutMs`。 |
 | `inspectDelete(name, options?)`      | `Promise<{ affectedWorkspaceCount }>`        | 统计删除操作会改动的工作区数量。                                      |
 | `delete(name, options?)`             | `Promise<{ affectedWorkspaceCount }>`        | 从目录和所有工作区中移除该标签。                                      |
-| `subscribe(listener)`                | `PaseoWorkspaceLabelsSubscription`           | 推送目录变更。调用返回值或 `release()` 即可停止。                     |
+| `subscribe(listener)`                | `BySpaceWorkspaceLabelsSubscription`         | 推送目录变更。调用返回值或 `release()` 即可停止。                     |
 
-订阅不会发送当前目录。请先等待 `ready`，再调用 `list()`。`paseo.dispose()` 也会结束订阅。
+订阅不会发送当前目录。请先等待 `ready`，再调用 `list()`。`client.dispose()` 也会结束订阅。
 
 | 事件                                        | 含义                                          |
 | ------------------------------------------- | --------------------------------------------- |
@@ -424,17 +425,17 @@ if (result.status === "blocked") {
 
 ### 工作区脚本 {#workspace-scripts}
 
-`scripts.list(options?)` 返回所有脚本。`scripts.start(name, options?)` 和 `scripts.stop(name, options?)` 返回发生变化的 `PaseoWorkspaceScript`。三者都以主机返回的错误拒绝。
+`scripts.list(options?)` 返回所有脚本。`scripts.start(name, options?)` 和 `scripts.stop(name, options?)` 返回发生变化的 `BySpaceWorkspaceScript`。三者都以主机返回的错误拒绝。
 
 ## `client.terminals` {#clientterminals}
 
 终端操作需要一个支持工作区终端的主机。较旧的主机不会收到任何终端请求；SDK 会抛出一个要求更新主机的错误。
 
-| 方法                | 结果                               | 行为                                                                  |
-| ------------------- | ---------------------------------- | --------------------------------------------------------------------- |
-| `create(options)`   | `Promise<PaseoTerminalHandle>`     | 创建一个归必填的 `workspaceId` 所有的终端。                           |
-| `list(options?)`    | `Promise<PaseoTerminalListResult>` | 返回 `{ entries, requestId }`。省略过滤条件时列出此主机上的所有终端。 |
-| `ref(terminalOrId)` | `PaseoTerminalHandle`              | 创建一个本地句柄，不发起请求，也不附加终端流。                        |
+| 方法                | 结果                                 | 行为                                                                  |
+| ------------------- | ------------------------------------ | --------------------------------------------------------------------- |
+| `create(options)`   | `Promise<BySpaceTerminalHandle>`     | 创建一个归必填的 `workspaceId` 所有的终端。                           |
+| `list(options?)`    | `Promise<BySpaceTerminalListResult>` | 返回 `{ entries, requestId }`。省略过滤条件时列出此主机上的所有终端。 |
+| `ref(terminalOrId)` | `BySpaceTerminalHandle`              | 创建一个本地句柄，不发起请求，也不附加终端流。                        |
 
 创建选项：
 
@@ -451,22 +452,22 @@ if (result.status === "blocked") {
 
 终端句柄提供：
 
-| 方法                            | 结果                                  | 行为                                                                         |
-| ------------------------------- | ------------------------------------- | ---------------------------------------------------------------------------- |
-| `current()`                     | `PaseoTerminal \| null`               | 来自创建、`ref(snapshot)` 或刷新的最近快照。由 ID 创建的句柄起初为空。       |
-| `refresh(options?)`             | `Promise<PaseoTerminal \| null>`      | 获取终端快照；终端已不存在时返回 `null`。接受 `requestId`。                  |
-| `write(data)`                   | `number`                              | 发送字面文本，不解释按键名称。返回输入的 UTF-16 长度。                       |
-| `sendKeys(keys)`                | `number`                              | 展开按键标记并发送组合后的输入。返回其 UTF-16 长度。                         |
-| `capture(options?)`             | `Promise<PaseoTerminalCaptureResult>` | 返回 `{ terminalId, lines, totalLines, requestId }`。                        |
-| `kill(requestId?)`              | `Promise<void>`                       | 等待终端销毁完成。结束一个已被移除的终端也会成功。                           |
-| `rename(title, options?)`       | `Promise<void>`                       | 设置标题（去除首尾空白，最多 200 个字符）。接受 `requestId` 和 `timeoutMs`。 |
-| `subscribe(listener, options?)` | `PaseoTerminalSubscription`           | 先推送屏幕内容，再推送实时输出。参见[终端流](#terminal-streaming)。          |
+| 方法                            | 结果                                    | 行为                                                                         |
+| ------------------------------- | --------------------------------------- | ---------------------------------------------------------------------------- |
+| `current()`                     | `BySpaceTerminal \| null`               | 来自创建、`ref(snapshot)` 或刷新的最近快照。由 ID 创建的句柄起初为空。       |
+| `refresh(options?)`             | `Promise<BySpaceTerminal \| null>`      | 获取终端快照；终端已不存在时返回 `null`。接受 `requestId`。                  |
+| `write(data)`                   | `number`                                | 发送字面文本，不解释按键名称。返回输入的 UTF-16 长度。                       |
+| `sendKeys(keys)`                | `number`                                | 展开按键标记并发送组合后的输入。返回其 UTF-16 长度。                         |
+| `capture(options?)`             | `Promise<BySpaceTerminalCaptureResult>` | 返回 `{ terminalId, lines, totalLines, requestId }`。                        |
+| `kill(requestId?)`              | `Promise<void>`                         | 等待终端销毁完成。结束一个已被移除的终端也会成功。                           |
+| `rename(title, options?)`       | `Promise<void>`                         | 设置标题（去除首尾空白，最多 200 个字符）。接受 `requestId` 和 `timeoutMs`。 |
+| `subscribe(listener, options?)` | `BySpaceTerminalSubscription`           | 先推送屏幕内容，再推送实时输出。参见[终端流](#terminal-streaming)。          |
 
 `sendKeys()` 识别 `Enter`、`Tab`、`Escape`、`Space`、`BSpace`、`C-c`、`C-d`、`C-z`、`C-l`、`C-a` 和 `C-e`。其他字符串按字面传递。输入方法发送后不会等待命令执行，也不会确认终端已消费输入。
 
 capture 接受可选的 `start`、`end`、`stripAnsi` 和 `requestId`。行范围从零开始、包含两端，跨越回滚缓冲区和视口。负数范围从末尾开始计数；省略范围时捕获所有行。`stripAnsi` 默认为 `true`。终端不存在时返回空行。
 
-使用 `workspace.terminals.create(options?)` 和 `workspace.terminals.list(options?)` 可以从句柄提供工作区 ID。创建接受除 `workspaceId` 之外的相同选项；列表只接受 `requestId`。插件通过 `usePaseo()` 和处理函数的 `paseo` context 获得这些方法。
+使用 `workspace.terminals.create(options?)` 和 `workspace.terminals.list(options?)` 可以从句柄提供工作区 ID。创建接受除 `workspaceId` 之外的相同选项；列表只接受 `requestId`。
 
 ### 终端流 {#terminal-streaming}
 
@@ -508,23 +509,23 @@ await stream.release();
 | `signal`    | 中止它会释放订阅。传入已中止的 signal 会抛出错误。                                                                              |
 | `requestId` | 请求关联 ID。                                                                                                                   |
 
-客户端未连接或主机不支持工作区终端时，`subscribe` 会抛出错误。`paseo.dispose()` 和关闭客户端都会结束所有订阅。
+客户端未连接或主机不支持工作区终端时，`subscribe` 会抛出错误。`client.dispose()` 和关闭客户端都会结束所有订阅。
 
 ## `client.schedules` {#clientschedules}
 
 按 cron 节奏运行提示词。运行方式见[定时任务](/docs/schedules)。每个方法都需要 `automation.manage` 权限，并以主机返回的错误 reject，未知 ID 也是如此。权限仅限主机部分范围的调用方，只能查看和更改该范围内的定时任务。
 
-| 方法                            | 结果                              | 行为                                                               |
-| ------------------------------- | --------------------------------- | ------------------------------------------------------------------ |
-| `list(options?)`                | `Promise<PaseoScheduleSummary[]>` | 不含运行历史的定时任务列表。                                       |
-| `inspect(scheduleId, options?)` | `Promise<PaseoSchedule \| null>`  | 单个定时任务及其运行记录。                                         |
-| `logs(scheduleId, options?)`    | `Promise<PaseoScheduleRun[]>`     | 仅运行记录。                                                       |
-| `create(options)`               | `Promise<PaseoScheduleSummary>`   | 创建定时任务。                                                     |
-| `update(scheduleId, patch)`     | `Promise<PaseoSchedule>`          | 只更改传入的字段。                                                 |
-| `pause(scheduleId, options?)`   | `Promise<PaseoScheduleSummary>`   | 停止之后的运行。                                                   |
-| `resume(scheduleId, options?)`  | `Promise<PaseoScheduleSummary>`   | 恢复按节奏运行。                                                   |
-| `delete(scheduleId, options?)`  | `Promise<void>`                   | 删除定时任务。                                                     |
-| `runOnce(scheduleId, options?)` | `Promise<PaseoSchedule>`          | 立即运行，运行结束后 resolve。除非设置 `timeoutMs`，否则没有时限。 |
+| 方法                            | 结果                                | 行为                                                               |
+| ------------------------------- | ----------------------------------- | ------------------------------------------------------------------ |
+| `list(options?)`                | `Promise<BySpaceScheduleSummary[]>` | 不含运行历史的定时任务列表。                                       |
+| `inspect(scheduleId, options?)` | `Promise<BySpaceSchedule \| null>`  | 单个定时任务及其运行记录。                                         |
+| `logs(scheduleId, options?)`    | `Promise<BySpaceScheduleRun[]>`     | 仅运行记录。                                                       |
+| `create(options)`               | `Promise<BySpaceScheduleSummary>`   | 创建定时任务。                                                     |
+| `update(scheduleId, patch)`     | `Promise<BySpaceSchedule>`          | 只更改传入的字段。                                                 |
+| `pause(scheduleId, options?)`   | `Promise<BySpaceScheduleSummary>`   | 停止之后的运行。                                                   |
+| `resume(scheduleId, options?)`  | `Promise<BySpaceScheduleSummary>`   | 恢复按节奏运行。                                                   |
+| `delete(scheduleId, options?)`  | `Promise<void>`                     | 删除定时任务。                                                     |
+| `runOnce(scheduleId, options?)` | `Promise<BySpaceSchedule>`          | 立即运行，运行结束后 resolve。除非设置 `timeoutMs`，否则没有时限。 |
 
 ```ts
 const schedule = await client.schedules.create({
@@ -566,19 +567,19 @@ console.log(latest?.status, latest?.error);
 
 ## `client.providers` {#clientproviders}
 
-| 方法                                  | 结果                          | 行为                                                                                                                      |
-| ------------------------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `waitForReady(options?)`              | `PaseoProviderSnapshotResult` | 等待直到没有 Provider 处于加载中。默认超时：60 秒。当 daemon 无法关联工作区快照时，以要求更新主机的错误 reject。          |
-| `snapshot(options?)`                  | `PaseoProviderSnapshotResult` | 立即返回当前目录。                                                                                                        |
-| `refresh(options?)`                   | 确认                          | 强制刷新所有或所选 Provider 的目录。                                                                                      |
-| `listAvailable()`                     | 可用性结果                    | 报告已安装 Provider 的可用性。                                                                                            |
-| `listModels(provider, options?)`      | 模型结果                      | 为某个 Provider 和目录发现模型。                                                                                          |
-| `listModes(provider, options?)`       | 模式结果                      | 发现权限模式或运行模式。                                                                                                  |
-| `listControls(draftConfig, options?)` | `PaseoProviderControlsResult` | 返回草稿 Agent 将显示的控件以及将使用的选项，由 daemon 根据 `config.json` 默认值和草稿自身的 `providerOptions` 解析得出。 |
-| `listFeatures(draftConfig, options?)` | `PaseoProviderFeaturesResult` | 已弃用；请改用 `listControls`。                                                                                           |
-| `diagnostic(provider)`                | 诊断结果                      | 返回人类可读的设置诊断信息。                                                                                              |
-| `listUsage(options?)`                 | `PaseoProviderUsageResult`    | 已弃用；请改用 [`client.usage.list()`](#clientusage)。                                                                    |
-| `subscribe(handler)`                  | 取消订阅函数                  | 请求之后的目录更新；取消订阅会释放这项需求。                                                                              |
+| 方法                                  | 结果                            | 行为                                                                                                                      |
+| ------------------------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `waitForReady(options?)`              | `BySpaceProviderSnapshotResult` | 等待直到没有 Provider 处于加载中。默认超时：60 秒。当 daemon 无法关联工作区快照时，以要求更新主机的错误 reject。          |
+| `snapshot(options?)`                  | `BySpaceProviderSnapshotResult` | 立即返回当前目录。                                                                                                        |
+| `refresh(options?)`                   | 确认                            | 强制刷新所有或所选 Provider 的目录。                                                                                      |
+| `listAvailable()`                     | 可用性结果                      | 报告已安装 Provider 的可用性。                                                                                            |
+| `listModels(provider, options?)`      | 模型结果                        | 为某个 Provider 和目录发现模型。                                                                                          |
+| `listModes(provider, options?)`       | 模式结果                        | 发现权限模式或运行模式。                                                                                                  |
+| `listControls(draftConfig, options?)` | `BySpaceProviderControlsResult` | 返回草稿 Agent 将显示的控件以及将使用的选项，由 daemon 根据 `config.json` 默认值和草稿自身的 `providerOptions` 解析得出。 |
+| `listFeatures(draftConfig, options?)` | `BySpaceProviderFeaturesResult` | 已弃用；请改用 `listControls`。                                                                                           |
+| `diagnostic(provider)`                | 诊断结果                        | 返回人类可读的设置诊断信息。                                                                                              |
+| `listUsage(options?)`                 | `BySpaceProviderUsageResult`    | 已弃用；请改用 [`client.usage.list()`](#clientusage)。                                                                    |
+| `subscribe(handler)`                  | 取消订阅函数                    | 请求之后的目录更新；取消订阅会释放这项需求。                                                                              |
 
 ## `client.usage` {#clientusage}
 
@@ -595,7 +596,7 @@ for (const entry of reports) {
 }
 ```
 
-`list(options?)` 返回 `Promise<{ reports: PaseoUsageReportEntry[] }>`。全部报告到齐后 resolve；失败时以主机的错误 reject，包括主机[关闭了用量功能](/docs/reference/configuration)的情况。
+`list(options?)` 返回 `Promise<{ reports: BySpaceUsageReportEntry[] }>`。全部报告到齐后 resolve；失败时以主机的错误 reject，包括主机[关闭了用量功能](/docs/reference/configuration)的情况。
 
 | 选项                     | 含义                                                                  |
 | ------------------------ | --------------------------------------------------------------------- |
@@ -655,7 +656,7 @@ try {
 }
 ```
 
-`client(serverId)` 返回一个由调用方持有的 `PaseoApi`，通过所选 daemon 绑定到该目标。普通 API 的签名不变。路径和 ID 属于目标主机。选择本地服务器 ID 会返回本地作用域。路由支持一跳。
+`client(serverId)` 返回一个由调用方持有的 `BySpaceApi`，通过所选 daemon 绑定到该目标。普通 API 的签名不变。路径和 ID 属于目标主机。选择本地服务器 ID 会返回本地作用域。路由支持一跳。
 
 释放一个作用域会释放它的观察，不会关闭同级作用域或删除已保存的主机。释放源作用域会同时释放派生作用域。观察通过普通客户端生命周期恢复。连接过程中，新请求使用现有的有界发送队列；断开连接时请求会失败。连接丢失会清除旧的等待项和排队发送项。普通的不可恢复请求不会重放；现有的已确认或幂等创建恢复会保留其请求身份。已提交但响应丢失的请求会以 `DaemonConnectionError` 拒绝（`code: "DAEMON_CONNECTION_LOST"`），并附带可选的 `outcome: "unknown"` 和已知的 `serverId`。重试修改操作前，请先检查目标状态。
 
@@ -663,11 +664,15 @@ try {
 
 ## 错误与清理 {#errors-and-cleanup}
 
-连接、校验、拒绝和超时失败都会让对应的 promise reject。轮次的结果通过 `PaseoAgentRunResult.status` 返回，因为权限和 Provider 错误是 Agent 预期内的状态。
+连接、校验、拒绝和超时失败都会让对应的 promise reject。轮次的结果通过 `BySpaceAgentRunResult.status` 返回，因为权限和 Provider 错误是 Agent 预期内的状态。
 
 请始终在 `finally` 中关闭客户端。关闭客户端会移除它的本地监听器和网络连接；它不会停止 Agent，也不会归档工作区。
 
 ## Provider 选项 {#provider-options}
+
+> 以下示例描述 SDK 的可选字段。当前 BySpace Go 服务拒绝非空的 `providerOptions`，Codex 仅支持 `auto` 和 `read-only`。使用当前版本时，请省略 `options`，按[快速入门](/docs/sdk)连接并选择可用模式。
+
+### 兼容支持 Provider 选项的主机
 
 Provider 选项是传给 Provider 的一个不透明的 `Record<string, unknown>`。如何校验和应用它由 Provider 决定。Claude、Codex 和 OpenCode 使用严格的 schema：未知或拼错的键会使 Agent 创建失败，并在错误信息中指出该键。不处理选项的 Provider 会忽略这个记录。Pi、OMP、ACP 和插件 Provider 会解释它们自己的键。
 
@@ -705,11 +710,6 @@ Provider 选项不是主机边界。它们约束的是 Agent CLI，而 Agent CLI
 把写入限制在一个目录内，切断网络访问，并停止审批提示，让运行可以无人值守：
 
 ```ts
-import { createPaseoClient } from "@getpaseo/client";
-
-const client = createPaseoClient({ url: "ws://127.0.0.1:6767/ws" });
-await client.connect();
-
 const agent = await client.agents.create({
   config: {
     provider: "codex/gpt-5.5",
@@ -749,11 +749,6 @@ await client.close();
 开启 Claude 自己的沙箱，把写入限制在项目内，禁止读取凭据目录，并只允许两个域名：
 
 ```ts
-import { createPaseoClient } from "@getpaseo/client";
-
-const client = createPaseoClient({ url: "ws://127.0.0.1:6767/ws" });
-await client.connect();
-
 const agent = await client.agents.create({
   config: {
     provider: "claude/claude-sonnet-5",
@@ -801,11 +796,6 @@ await client.close();
 允许读取和编辑，禁止任何超出项目范围的访问，并按模式控制 shell 命令：
 
 ```ts
-import { createPaseoClient } from "@getpaseo/client";
-
-const client = createPaseoClient({ url: "ws://127.0.0.1:6767/ws" });
-await client.connect();
-
 const agent = await client.agents.create({
   config: {
     provider: "opencode/opencode/gpt-5.5",
@@ -838,11 +828,11 @@ await client.close();
 
 把 `permission: "deny"` 写成单个字符串，会一次性应用到所有工具。
 
-`ask` 会在 Paseo 中变成一个权限请求，请求待处理期间 `waitForFinish()` 返回 `permission`。无人值守的运行请使用 `allow` 和 `deny`。如何响应待处理的请求，请参见 [Provider 与事件](/docs/sdk/providers-and-events)。
+`ask` 会在 BySpace 中变成一个权限请求，请求待处理期间 `waitForFinish()` 返回 `permission`。无人值守的运行请使用 `allow` 和 `deny`。如何响应待处理的请求，请参见 [Provider 与事件](/docs/sdk/providers-and-events)。
 
 ### 模式与选项 {#modes-and-options}
 
-`modeId` 从 Provider 公布的列表中选择一个 Paseo 模式，daemon 会在应用中显示这个列表，并通过 [Provider 与事件](/docs/sdk/providers-and-events)报告它。`options` 是 Provider 自己的配置。两者是独立的控制项，可以同时设置：
+`modeId` 从 Provider 公布的列表中选择一个 BySpace 模式，daemon 会在应用中显示这个列表，并通过 [Provider 与事件](/docs/sdk/providers-and-events)报告它。`options` 是 Provider 自己的配置。两者是独立的控制项，可以同时设置：
 
 ```ts
 config: {

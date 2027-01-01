@@ -1,10 +1,5 @@
-import { createBySpaceClient, type BySpaceClient } from "@byspace/client";
-
-export function createClient(url: string): BySpaceClient {
-  return createBySpaceClient({
-    url,
-  });
-}
+import { createClient } from "./client.js";
+export { createClient };
 
 export async function subscribeToEvents(
   url: string,

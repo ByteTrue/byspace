@@ -1,10 +1,5 @@
-import { createBySpaceClient, type BySpaceClient } from "@byspace/client";
-
-export function createClient(url: string): BySpaceClient {
-  return createBySpaceClient({
-    url,
-  });
-}
+import { createClient } from "./client.js";
+export { createClient };
 
 export async function createOpenAndArchiveWorkspace(url: string, cwd: string): Promise<void> {
   const client = createClient(url);

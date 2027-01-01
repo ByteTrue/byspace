@@ -1,16 +1,16 @@
-import { createBySpaceClient } from "@byspace/client";
+import { createClient } from "./client.js";
 
-const client = createBySpaceClient({ url: "ws://127.0.0.1:6767/ws" });
-
-await client.connect();
+const client = createClient(process.env.BYSPACE_SDK_URL ?? "ws://127.0.0.1:6867/ws");
 
 try {
+  await client.connect();
   const agent = await client.agents.create({
     config: {
-      provider: "codex/gpt-5.5",
+      provider: process.env.BYSPACE_SDK_PROVIDER ?? "codex/gpt-5.5",
     },
     cwd: process.cwd(),
-    prompt: "Inspect this repository and name the next useful task.",
+    prompt:
+      process.env.BYSPACE_SDK_PROMPT ?? "Inspect this repository and name the next useful task.",
   });
 
   const result = await agent.waitForFinish();
@@ -18,7 +18,7 @@ try {
     throw new Error(result.error ?? `Agent stopped with status: ${result.status}`);
   }
 
-  console.log(result.lastMessage);
+  console.log(result.lastMessage ?? "Turn finished without a text reply.");
 } finally {
   await client.close();
 }

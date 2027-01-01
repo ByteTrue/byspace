@@ -8,7 +8,7 @@ category: Automate
 
 # Agents & workspaces
 
-A workspace gives agents, terminals, browsers, and files a durable home in the Paseo app for one task. An agent handle holds a stable agent ID and manages turns without exposing daemon RPCs.
+A workspace gives agents, terminals, browsers, and files a durable home in the BySpace app for one task. An agent handle holds a stable agent ID and manages turns without exposing daemon RPCs.
 
 ## Open a directory
 
@@ -35,7 +35,7 @@ const workspace = await client.workspaces.create({
 });
 ```
 
-Create a Paseo-owned worktree when concurrent work needs an isolated checkout:
+Create a BySpace-owned worktree when concurrent work needs an isolated checkout:
 
 ```ts
 const workspace = await client.workspaces.create({
@@ -325,9 +325,9 @@ if (snapshot) {
 }
 ```
 
-Before archiving a workspace, Paseo checks for work the archive would lose: running agents, uncommitted changes in a worktree it would remove, files in a folder Paseo created, and warnings from plugins. Any warning blocks the archive and nothing changes. `archivedAt` is then `null` and `warnings` lists what was found. Each warning has a `message` to show as written, an optional `code`, and `plugin: { id, name }` when a plugin reported it.
+Before archiving a workspace, BySpace checks for work the archive would lose: running agents, uncommitted changes in a worktree it would remove, files in a folder BySpace created, and warnings from plugins. Any warning blocks the archive and nothing changes. `archivedAt` is then `null` and `warnings` lists what was found. Each warning has a `message` to show as written, an optional `code`, and `plugin: { id, name }` when a plugin reported it.
 
-To archive anyway, pass `{ force: true }`. Paseo skips the checks, including plugin checks, and deletes what they warned about. Force only when the user agreed or your integration created the work:
+To archive anyway, pass `{ force: true }`. BySpace skips the checks, including plugin checks, and deletes what they warned about. Force only when the user agreed or your integration created the work:
 
 ```ts
 await workspace.archive({ force: true });

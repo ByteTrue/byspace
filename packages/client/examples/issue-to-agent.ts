@@ -1,4 +1,6 @@
-import { createBySpaceClient, type BySpaceClient } from "@byspace/client";
+import type { BySpaceClient } from "@byspace/client";
+import { createClient } from "./client.js";
+export { createClient };
 
 interface Issue {
   id: string;
@@ -28,8 +30,4 @@ export async function startIssue(client: BySpaceClient, issue: Issue) {
   });
 
   return { workspaceId: workspace.id, agentId: agent.id };
-}
-
-export function createClient(url: string): BySpaceClient {
-  return createBySpaceClient({ url });
 }

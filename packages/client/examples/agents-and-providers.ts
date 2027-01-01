@@ -1,10 +1,5 @@
-import { createBySpaceClient, type BySpaceClient } from "@byspace/client";
-
-export function createClient(url: string): BySpaceClient {
-  return createBySpaceClient({
-    url,
-  });
-}
+import { createClient } from "./client.js";
+export { createClient };
 
 export async function createCodexAgent(url: string, cwd: string): Promise<string> {
   const client = createClient(url);
@@ -15,7 +10,7 @@ export async function createCodexAgent(url: string, cwd: string): Promise<string
     const agent = await client.agents.create({
       config: {
         provider: "codex/gpt-5.5",
-        modeId: "full-access",
+        modeId: "read-only",
       },
       cwd,
       prompt: "Inspect this repository and summarize the next useful task.",

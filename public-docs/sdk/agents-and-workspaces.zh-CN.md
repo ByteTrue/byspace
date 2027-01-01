@@ -6,7 +6,7 @@ nav: Agent 与工作区
 
 # Agent 与工作区 {#agents-and-workspaces}
 
-工作区在 Paseo 应用中为同一任务相关的 Agent、终端、浏览器和文件提供一个持久的位置。Agent 句柄持有稳定的 Agent ID，并在不暴露 daemon RPC 的情况下管理每一轮对话。
+工作区在 BySpace 应用中为同一任务相关的 Agent、终端、浏览器和文件提供一个持久的位置。Agent 句柄持有稳定的 Agent ID，并在不暴露 daemon RPC 的情况下管理每一轮对话。
 
 ## 打开目录 {#open-a-directory}
 
@@ -33,7 +33,7 @@ const workspace = await client.workspaces.create({
 });
 ```
 
-当并行工作需要隔离的检出时，创建一个由 Paseo 管理的 worktree：
+当并行工作需要隔离的检出时，创建一个由 BySpace 管理的 worktree：
 
 ```ts
 const workspace = await client.workspaces.create({
@@ -323,9 +323,9 @@ if (snapshot) {
 }
 ```
 
-归档工作区前，Paseo 会检查归档将丢失的工作：运行中的 Agent、将被移除的 worktree 中未提交的更改、Paseo 创建的文件夹中的文件，以及插件报告的警告。任何警告都会阻止归档，且不做任何更改。此时 `archivedAt` 为 `null`，`warnings` 列出发现的问题。每条警告包含应原样显示的 `message`、可选的 `code`，以及由插件报告时的 `plugin: { id, name }`。
+归档工作区前，BySpace 会检查归档将丢失的工作：运行中的 Agent、将被移除的 worktree 中未提交的更改、BySpace 创建的文件夹中的文件，以及插件报告的警告。任何警告都会阻止归档，且不做任何更改。此时 `archivedAt` 为 `null`，`warnings` 列出发现的问题。每条警告包含应原样显示的 `message`、可选的 `code`，以及由插件报告时的 `plugin: { id, name }`。
 
-如需仍然归档，请传入 `{ force: true }`。Paseo 会跳过这些检查（包括插件检查），并删除它们警告的内容。仅在用户同意或工作由你的集成创建时才强制归档：
+如需仍然归档，请传入 `{ force: true }`。BySpace 会跳过这些检查（包括插件检查），并删除它们警告的内容。仅在用户同意或工作由你的集成创建时才强制归档：
 
 ```ts
 await workspace.archive({ force: true });

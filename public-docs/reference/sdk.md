@@ -1,6 +1,6 @@
 ---
 title: TypeScript SDK API
-description: Public configuration, methods, handles, provider options, defaults, and lifecycle behavior for @getpaseo/client.
+description: Public configuration, methods, handles, provider options, defaults, and lifecycle behavior for @byspace/client.
 nav: TypeScript SDK API
 order: 73
 category: References
@@ -8,9 +8,9 @@ category: References
 
 # TypeScript SDK API
 
-Import every supported runtime value and TypeScript type from `@getpaseo/client`. For walkthroughs and patterns, see [SDK overview](/docs/sdk), [Agents and workspaces](/docs/sdk/agents-and-workspaces), [Providers and events](/docs/sdk/providers-and-events), and [Recipes](/docs/sdk/recipes).
+Import the main API from `@byspace/client` and Node utilities from `@byspace/client/node`. For walkthroughs and patterns, see [SDK overview](/docs/sdk), [Agents and workspaces](/docs/sdk/agents-and-workspaces), [Providers and events](/docs/sdk/providers-and-events), and [Recipes](/docs/sdk/recipes).
 
-## `createPaseoClient(config)` {#createpaseoclient}
+## `createBySpaceClient(config)` {#createbyspaceclient}
 
 Creates a client without opening the connection.
 
@@ -22,18 +22,19 @@ Required configuration:
 
 Common optional configuration:
 
-| Field                   | Type          | Default        | Meaning                                          |
-| ----------------------- | ------------- | -------------- | ------------------------------------------------ |
-| `clientId`              | `string`      | Generated      | Stable identifier for logs and subscriptions.    |
-| `password`              | `string`      | Unset          | Daemon password.                                 |
-| `authHeader`            | `string`      | Unset          | Complete authorization-header value for a proxy. |
-| `connectTimeoutMs`      | `number`      | Client default | Connection deadline.                             |
-| `reconnect.enabled`     | `boolean`     | Client default | Reconnect after an unexpected disconnect.        |
-| `reconnect.baseDelayMs` | `number`      | Client default | Initial reconnect delay.                         |
-| `reconnect.maxDelayMs`  | `number`      | Client default | Maximum reconnect delay.                         |
-| `logger`                | `PaseoLogger` | Unset          | Debug, info, warning, and error sink.            |
+| Field                   | Type             | Default        | Meaning                                                                                                          |
+| ----------------------- | ---------------- | -------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `clientId`              | `string`         | Generated      | Stable identifier for logs and subscriptions.                                                                    |
+| `deviceKeyStore`        | `DeviceKeyStore` | Unset          | Stores the paired device identity. Node users can import `createFileDeviceKeyStore` from `@byspace/client/node`. |
+| `invite`                | `string`         | Unset          | Single-use token for the first connection.                                                                       |
+| `authHeader`            | `string`         | Unset          | Complete authorization-header value for a proxy.                                                                 |
+| `connectTimeoutMs`      | `number`         | Client default | Connection deadline.                                                                                             |
+| `reconnect.enabled`     | `boolean`        | Client default | Reconnect after an unexpected disconnect.                                                                        |
+| `reconnect.baseDelayMs` | `number`         | Client default | Initial reconnect delay.                                                                                         |
+| `reconnect.maxDelayMs`  | `number`         | Client default | Maximum reconnect delay.                                                                                         |
+| `logger`                | `BySpaceLogger`  | Unset          | Debug, info, warning, and error sink.                                                                            |
 
-Relay E2EE clients can also pass `e2ee.enabled` and `e2ee.daemonPublicKeyB64`. `appVersion`, `runtimeGeneration`, and runtime-metrics options exist for Paseo client surfaces; ordinary integrations can omit them.
+Relay E2EE clients can also pass `e2ee.enabled` and `e2ee.daemonPublicKeyB64`. `appVersion`, `runtimeGeneration`, and runtime-metrics options exist for BySpace client surfaces; ordinary integrations can omit them.
 
 ## Client lifecycle {#client-lifecycle}
 
@@ -48,15 +49,15 @@ Create a new client after `close()`.
 
 ## `client.agents` {#clientagents}
 
-| Method                                 | Result                              | Behavior                                                                                                     |
-| -------------------------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `list(options?)`                       | `PaseoAgentListResult`              | Lists a page of agents. `scope`, `filter`, `sort`, `page`, and `subscribe` match the daemon directory query. |
-| `create(options)`                      | `PaseoAgentHandle`                  | Creates an agent and a fresh workspace for `cwd`. Requires `config`.                                         |
-| `ref(agentOrId)`                       | `PaseoAgentHandle`                  | Creates a local handle without fetching.                                                                     |
-| `subscribe(handler)`                   | Unsubscribe function                | Local listener for this API instance. Requires an owned `list({ subscribe: {} })` observation.               |
-| `subscribeAttention(listener)`         | Subscription                        | Reports when an agent needs a person. See [agent attention](#agent-attention).                               |
-| `listRecentProviderSessions(options?)` | `PaseoRecentProviderSessionsResult` | Lists provider sessions you can import. See [provider sessions](#provider-sessions).                         |
-| `import(options)`                      | `PaseoAgentHandle`                  | Imports a provider session as an agent.                                                                      |
+| Method                                 | Result                                | Behavior                                                                                                     |
+| -------------------------------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `list(options?)`                       | `BySpaceAgentListResult`              | Lists a page of agents. `scope`, `filter`, `sort`, `page`, and `subscribe` match the daemon directory query. |
+| `create(options)`                      | `BySpaceAgentHandle`                  | Creates an agent and a fresh workspace for `cwd`. Requires `config`.                                         |
+| `ref(agentOrId)`                       | `BySpaceAgentHandle`                  | Creates a local handle without fetching.                                                                     |
+| `subscribe(handler)`                   | Unsubscribe function                  | Local listener for this API instance. Requires an owned `list({ subscribe: {} })` observation.               |
+| `subscribeAttention(listener)`         | Subscription                          | Reports when an agent needs a person. See [agent attention](#agent-attention).                               |
+| `listRecentProviderSessions(options?)` | `BySpaceRecentProviderSessionsResult` | Lists provider sessions you can import. See [provider sessions](#provider-sessions).                         |
+| `import(options)`                      | `BySpaceAgentHandle`                  | Imports a provider session as an agent.                                                                      |
 
 `list({ subscribe: {} })` also returns a `subscriptionId` and an owned `subscription`. Its `subscribe({ snapshot, update, error? })` callbacks receive the snapshot before scoped wire updates; `release()` ends that observation. Capable daemons assign the ID and keep observations independent. Older daemons use local IDs and their established shared delivery behavior. Plain lists create no observation. The same contract applies to workspace lists. See [Providers and events](/docs/sdk/providers-and-events).
 
@@ -106,7 +107,7 @@ A `tool` name differs between providers (`Bash` in Claude Code, `shell` in OpenC
 `subscribeAttention(listener)` delivers the host's live attention alerts, raised when an agent finishes, fails, or waits on a permission. It is not one event per turn: a turn that ends while the agent still waits on agents it started raises no `finished` alert, and a permission request that arrives while another is pending raises no new one. You do not need to list or follow agents first. Call the result, or `release()`, to stop.
 
 ```ts
-const attention = paseo.agents.subscribeAttention((event) => {
+const attention = client.agents.subscribeAttention((event) => {
   if (event.type === "error") {
     console.error(event.error);
     return;
@@ -130,17 +131,17 @@ Events are live only. Alerts raised while you are disconnected are not replayed;
 
 Delivery needs the `workspace.read` or `hub.execute` permission. A caller that has `daemon.read` and neither of those gets a subscription whose `ready` resolves and that receives no events.
 
-`subscribeAttention` throws when the client is disconnected or the host does not support `features.explicitEventSubscriptions`. `paseo.dispose()` and closing the client end the subscription.
+`subscribeAttention` throws when the client is disconnected or the host does not support `features.explicitEventSubscriptions`. `client.dispose()` and closing the client end the subscription.
 
 ### Provider sessions {#provider-sessions}
 
-A provider saves its own sessions, including ones started outside Paseo. `listRecentProviderSessions` returns the ones no agent holds, latest activity first, and `import` turns one into an agent.
+A provider saves its own sessions, including ones started outside BySpace. `listRecentProviderSessions` returns the ones no agent holds, latest activity first, and `import` turns one into an agent.
 
 ```ts
-const { entries } = await paseo.agents.listRecentProviderSessions({ cwd: "/repo/app" });
+const { entries } = await client.agents.listRecentProviderSessions({ cwd: "/repo/app" });
 const session = entries[0];
 if (session) {
-  const agent = await paseo.agents.import({
+  const agent = await client.agents.import({
     providerId: session.providerId,
     providerHandleId: session.providerHandleId,
     cwd: session.cwd,
@@ -166,81 +167,81 @@ The result has `entries`, each with `providerId`, `providerLabel`, `providerHand
 | `newWorkspace`                   | `true` imports into a new workspace for `cwd`. An older host ignores it and uses the workspace already open there. |
 | `labels`                         | Labels for the agent.                                                                                              |
 
-Pass `workspaceId` or `newWorkspace`, not both. With neither, the agent joins the workspace open on `cwd`, or Paseo creates one.
+Pass `workspaceId` or `newWorkspace`, not both. With neither, the agent joins the workspace open on `cwd`, or BySpace creates one.
 
 Listing needs the `workspace.read` permission. Importing needs `workspace.write`. Both take `requestId` and `timeoutMs`.
 
 ### Agent handle {#agent-handle}
 
-| Member                                                   | Result                                     | Behavior                                                                                                                                                                                                                       |
-| -------------------------------------------------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `id`                                                     | `string`                                   | Stable daemon agent ID.                                                                                                                                                                                                        |
-| `address`                                                | `AgentAddress`                             | Complete `{ serverId, agentId }` identity; requires a connected host to establish it.                                                                                                                                          |
-| `workspaceId`                                            | `string \| null`                           | Current workspace placement.                                                                                                                                                                                                   |
-| `cwd`                                                    | `string \| null`                           | Current working directory.                                                                                                                                                                                                     |
-| `status`                                                 | Agent status or `null`                     | Current lifecycle status.                                                                                                                                                                                                      |
-| `capabilities`                                           | Capability flags or `null`                 | What the provider session supports.                                                                                                                                                                                            |
-| `availableModes`                                         | Agent modes or `null`                      | Modes the session can switch to.                                                                                                                                                                                               |
-| `pendingPermissions`                                     | Permission requests or `null`              | Requests waiting on an answer.                                                                                                                                                                                                 |
-| `activeTurn`                                             | Active turn or `null`                      | The turn in flight, with `turnId` and `startedAt`.                                                                                                                                                                             |
-| `lastUsage`                                              | Usage or `null`                            | Token counts, cost, and context-window use from the last turn.                                                                                                                                                                 |
-| `lastError`                                              | `string \| null`                           | Last error the daemon recorded for the agent.                                                                                                                                                                                  |
-| `options`                                                | `Record<string, unknown> \| null`          | Effective provider options (`config.json` defaults merged with this agent's own options).                                                                                                                                      |
-| `controls`                                               | Provider controls or `null`                | How the provider wants its options drawn. Controls hold no values; read values from `options`.                                                                                                                                 |
-| `metadata`                                               | `Record<string, JsonValue> \| null`        | Data plugins stored on the agent. Paseo never reads a key.                                                                                                                                                                     |
-| `features`                                               | Agent features or `null`                   | Deprecated; use `controls` and `options`.                                                                                                                                                                                      |
-| `runtimeInfo`                                            | Runtime info or `null`                     | Live provider, session ID, model, thinking option, and mode.                                                                                                                                                                   |
-| `archivedAt`                                             | `string \| null`                           | Archive timestamp; `null` while the agent is active.                                                                                                                                                                           |
-| `provider`                                               | Provider ID or `null`                      | Provider the agent runs on.                                                                                                                                                                                                    |
-| `title`                                                  | `string \| null`                           | Agent title.                                                                                                                                                                                                                   |
-| `labels`                                                 | Labels or `null`                           | Labels on the agent.                                                                                                                                                                                                           |
-| `model`                                                  | `string \| null`                           | Selected model.                                                                                                                                                                                                                |
-| `currentModeId`                                          | `string \| null`                           | Mode in use.                                                                                                                                                                                                                   |
-| `thinkingOptionId`                                       | `string \| null`                           | Configured thinking option; `null` also means the provider default.                                                                                                                                                            |
-| `effectiveThinkingOptionId`                              | `string \| null`                           | Thinking option in use, including a provider default.                                                                                                                                                                          |
-| `requiresAttention`                                      | `boolean \| null`                          | Whether the agent is waiting to be looked at.                                                                                                                                                                                  |
-| `attentionReason`                                        | Reason or `null`                           | Why it needs attention.                                                                                                                                                                                                        |
-| `attentionTimestamp`                                     | `string \| null`                           | When it started needing attention.                                                                                                                                                                                             |
-| `sessionMetrics`                                         | Metrics or `null`                          | Session metrics the provider reports.                                                                                                                                                                                          |
-| `createdAt`                                              | `string \| null`                           | Creation timestamp.                                                                                                                                                                                                            |
-| `updatedAt`                                              | `string \| null`                           | Last update timestamp.                                                                                                                                                                                                         |
-| `lastUserMessageAt`                                      | `string \| null`                           | Timestamp of the last user message.                                                                                                                                                                                            |
-| `background`                                             | `boolean \| null`                          | Hidden from default lists, tabs, and notifications.                                                                                                                                                                            |
-| `current()`                                              | `PaseoAgent \| null`                       | Current detailed value observed by this handle; never fetches.                                                                                                                                                                 |
-| `refresh(requestId?)`                                    | `PaseoAgentRefetchResult \| null`          | Fetches the current agent and project placement.                                                                                                                                                                               |
-| `reload(options?)`                                       | `Promise<PaseoAgentRefetchResult \| null>` | Reopens the provider session with current configuration, rerunning session-open hooks. Interrupts any running turn and returns the refreshed snapshot. Options: `requestId`.                                                   |
-| `send(text, options?)`                                   | `Promise<void>`                            | Resolves when the daemon accepts the prompt.                                                                                                                                                                                   |
-| `cancel(options?)`                                       | `Promise<void>`                            | Stops the running turn.                                                                                                                                                                                                        |
-| `delete(options?)`                                       | `Promise<void>`                            | Permanently deletes the agent and its history. Use `archive()` to keep them.                                                                                                                                                   |
-| `unarchive(options?)`                                    | `Promise<void>`                            | Unarchives the agent without reloading it. Requires `features.unarchiveAgent`.                                                                                                                                                 |
-| `clearAttention(options?)`                               | `Promise<void>`                            | Clears the agent's attention state.                                                                                                                                                                                            |
-| `update(patch, options?)`                                | `Promise<void>`                            | Sets `title` and merges `labels`. A blank title is ignored; labels you leave out are kept.                                                                                                                                     |
-| `applyConfig(patch, options?)`                           | `Promise<{ notice }>`                      | Changes model, mode, thinking, and provider options together. See [Change a running agent](#change-a-running-agent).                                                                                                           |
-| `rewind(options)`                                        | `Promise<void>`                            | Returns the conversation, files, or both to an earlier user message.                                                                                                                                                           |
-| `buildForkContext(options?)`                             | `Promise<PaseoAgentForkContextResult>`     | Packages the agent's history as an attachment for a new agent.                                                                                                                                                                 |
-| `switchProvider(options)`                                | `Promise<PaseoAgentSwitchProviderResult>`  | Moves the chat to another provider without sending a prompt.                                                                                                                                                                   |
-| `respondToPermission(options)`                           | `Promise<void>`                            | Answers a pending permission by `requestId` with an allow or deny `response`.                                                                                                                                                  |
-| `setOptions(patch)`                                      | `Promise<void>`                            | Updates the agent's own provider options. Top-level keys replace; `null` removes a key so `config.json` or provider defaults apply again. Rejects if the provider cannot apply a key live.                                     |
-| `setMetadata(patch)`                                     | `Promise<void>`                            | Sets top-level plugin metadata keys on the agent; `null` removes a key. Requires host feature `entityMetadata`.                                                                                                                |
-| `run(text, options?)`                                    | `PaseoAgentRunResult`                      | Sends a prompt and waits for that turn. `timeoutMs` controls the wait; it defaults to 10 minutes.                                                                                                                              |
-| `waitForFinish(timeoutMs?)`                              | `PaseoAgentRunResult`                      | Waits for the active turn, including an initial prompt. Default timeout: 10 minutes.                                                                                                                                           |
-| `commands(options?)`                                     | `PaseoAgentCommandsResult`                 | Asks the live session for its slash commands and skills, including built-in ones. Options: `requestId`.                                                                                                                        |
-| `subscribe(handler)`                                     | Unsubscribe function                       | Filters agent-directory updates to this ID and refreshes the handle properties.                                                                                                                                                |
-| `archive()`                                              | `{ archivedAt }`                           | Soft-deletes the agent and closes its runtime.                                                                                                                                                                                 |
-| `detach()`                                               | `Promise<void>`                            | Removes the parent relationship without stopping the agent.                                                                                                                                                                    |
-| `backgroundWork.list(options?)`                          | `Promise<PaseoAgentBackgroundWorkItem[]>`  | Reads the agent's current background work once. Requires `features.agentBackgroundWork`. Options: `requestId`, `timeout`.                                                                                                      |
-| `backgroundWork.stop(item, options?)`                    | `Promise<void>`                            | Stops a stoppable item and waits for provider confirmation. Pass the item returned by `list` or `subscribe`. Requires `features.agentBackgroundWorkStop`.                                                                      |
-| `backgroundWork.subscribe(listener, options?)`           | `() => void`                               | Calls `listener` with the current list, again after each reconnect, then with the full list on every change. `onError` receives a failed list read. Requires `features.agentBackgroundWork`. Returns the unsubscribe function. |
-| `queue.list(options?)`                                   | `Promise<PaseoAgentQueueState>`            | Reads the agent's queued follow-up messages. Options: `requestId`, `timeout`.                                                                                                                                                  |
-| `queue.withdraw(messageId, options?)`                    | `Promise<PaseoAgentQueueWithdrawResult>`   | Removes a queued message before it runs. Options: `requestId`, `timeout`.                                                                                                                                                      |
-| `queue.promote(messageId, activeTurnBehavior, options?)` | `Promise<PaseoAgentQueuePromoteResult>`    | Promotes a queued message immediately using the given `activeTurnBehavior`. Options: `requestId`, `timeout`.                                                                                                                   |
-| `queue.subscribe(listener, options?)`                    | `() => void`                               | Calls `listener` with the current queue state and on every change. `onError` receives failed reads. Returns the unsubscribe function.                                                                                          |
+| Member                                                   | Result                                       | Behavior                                                                                                                                                                                                                       |
+| -------------------------------------------------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `id`                                                     | `string`                                     | Stable daemon agent ID.                                                                                                                                                                                                        |
+| `address`                                                | `AgentAddress`                               | Complete `{ serverId, agentId }` identity; requires a connected host to establish it.                                                                                                                                          |
+| `workspaceId`                                            | `string \| null`                             | Current workspace placement.                                                                                                                                                                                                   |
+| `cwd`                                                    | `string \| null`                             | Current working directory.                                                                                                                                                                                                     |
+| `status`                                                 | Agent status or `null`                       | Current lifecycle status.                                                                                                                                                                                                      |
+| `capabilities`                                           | Capability flags or `null`                   | What the provider session supports.                                                                                                                                                                                            |
+| `availableModes`                                         | Agent modes or `null`                        | Modes the session can switch to.                                                                                                                                                                                               |
+| `pendingPermissions`                                     | Permission requests or `null`                | Requests waiting on an answer.                                                                                                                                                                                                 |
+| `activeTurn`                                             | Active turn or `null`                        | The turn in flight, with `turnId` and `startedAt`.                                                                                                                                                                             |
+| `lastUsage`                                              | Usage or `null`                              | Token counts, cost, and context-window use from the last turn.                                                                                                                                                                 |
+| `lastError`                                              | `string \| null`                             | Last error the daemon recorded for the agent.                                                                                                                                                                                  |
+| `options`                                                | `Record<string, unknown> \| null`            | Effective provider options (`config.json` defaults merged with this agent's own options).                                                                                                                                      |
+| `controls`                                               | Provider controls or `null`                  | How the provider wants its options drawn. Controls hold no values; read values from `options`.                                                                                                                                 |
+| `metadata`                                               | `Record<string, JsonValue> \| null`          | Data plugins stored on the agent. BySpace never reads a key.                                                                                                                                                                   |
+| `features`                                               | Agent features or `null`                     | Deprecated; use `controls` and `options`.                                                                                                                                                                                      |
+| `runtimeInfo`                                            | Runtime info or `null`                       | Live provider, session ID, model, thinking option, and mode.                                                                                                                                                                   |
+| `archivedAt`                                             | `string \| null`                             | Archive timestamp; `null` while the agent is active.                                                                                                                                                                           |
+| `provider`                                               | Provider ID or `null`                        | Provider the agent runs on.                                                                                                                                                                                                    |
+| `title`                                                  | `string \| null`                             | Agent title.                                                                                                                                                                                                                   |
+| `labels`                                                 | Labels or `null`                             | Labels on the agent.                                                                                                                                                                                                           |
+| `model`                                                  | `string \| null`                             | Selected model.                                                                                                                                                                                                                |
+| `currentModeId`                                          | `string \| null`                             | Mode in use.                                                                                                                                                                                                                   |
+| `thinkingOptionId`                                       | `string \| null`                             | Configured thinking option; `null` also means the provider default.                                                                                                                                                            |
+| `effectiveThinkingOptionId`                              | `string \| null`                             | Thinking option in use, including a provider default.                                                                                                                                                                          |
+| `requiresAttention`                                      | `boolean \| null`                            | Whether the agent is waiting to be looked at.                                                                                                                                                                                  |
+| `attentionReason`                                        | Reason or `null`                             | Why it needs attention.                                                                                                                                                                                                        |
+| `attentionTimestamp`                                     | `string \| null`                             | When it started needing attention.                                                                                                                                                                                             |
+| `sessionMetrics`                                         | Metrics or `null`                            | Session metrics the provider reports.                                                                                                                                                                                          |
+| `createdAt`                                              | `string \| null`                             | Creation timestamp.                                                                                                                                                                                                            |
+| `updatedAt`                                              | `string \| null`                             | Last update timestamp.                                                                                                                                                                                                         |
+| `lastUserMessageAt`                                      | `string \| null`                             | Timestamp of the last user message.                                                                                                                                                                                            |
+| `background`                                             | `boolean \| null`                            | Hidden from default lists, tabs, and notifications.                                                                                                                                                                            |
+| `current()`                                              | `BySpaceAgent \| null`                       | Current detailed value observed by this handle; never fetches.                                                                                                                                                                 |
+| `refresh(requestId?)`                                    | `BySpaceAgentRefetchResult \| null`          | Fetches the current agent and project placement.                                                                                                                                                                               |
+| `reload(options?)`                                       | `Promise<BySpaceAgentRefetchResult \| null>` | Reopens the provider session with current configuration, rerunning session-open hooks. Interrupts any running turn and returns the refreshed snapshot. Options: `requestId`.                                                   |
+| `send(text, options?)`                                   | `Promise<void>`                              | Resolves when the daemon accepts the prompt.                                                                                                                                                                                   |
+| `cancel(options?)`                                       | `Promise<void>`                              | Stops the running turn.                                                                                                                                                                                                        |
+| `delete(options?)`                                       | `Promise<void>`                              | Permanently deletes the agent and its history. Use `archive()` to keep them.                                                                                                                                                   |
+| `unarchive(options?)`                                    | `Promise<void>`                              | Unarchives the agent without reloading it. Requires `features.unarchiveAgent`.                                                                                                                                                 |
+| `clearAttention(options?)`                               | `Promise<void>`                              | Clears the agent's attention state.                                                                                                                                                                                            |
+| `update(patch, options?)`                                | `Promise<void>`                              | Sets `title` and merges `labels`. A blank title is ignored; labels you leave out are kept.                                                                                                                                     |
+| `applyConfig(patch, options?)`                           | `Promise<{ notice }>`                        | Changes model, mode, thinking, and provider options together. See [Change a running agent](#change-a-running-agent).                                                                                                           |
+| `rewind(options)`                                        | `Promise<void>`                              | Returns the conversation, files, or both to an earlier user message.                                                                                                                                                           |
+| `buildForkContext(options?)`                             | `Promise<BySpaceAgentForkContextResult>`     | Packages the agent's history as an attachment for a new agent.                                                                                                                                                                 |
+| `switchProvider(options)`                                | `Promise<BySpaceAgentSwitchProviderResult>`  | Moves the chat to another provider without sending a prompt.                                                                                                                                                                   |
+| `respondToPermission(options)`                           | `Promise<void>`                              | Answers a pending permission by `requestId` with an allow or deny `response`.                                                                                                                                                  |
+| `setOptions(patch)`                                      | `Promise<void>`                              | Updates the agent's own provider options. Top-level keys replace; `null` removes a key so `config.json` or provider defaults apply again. Rejects if the provider cannot apply a key live.                                     |
+| `setMetadata(patch)`                                     | `Promise<void>`                              | Sets top-level plugin metadata keys on the agent; `null` removes a key. Requires host feature `entityMetadata`.                                                                                                                |
+| `run(text, options?)`                                    | `BySpaceAgentRunResult`                      | Sends a prompt and waits for that turn. `timeoutMs` controls the wait; it defaults to 10 minutes.                                                                                                                              |
+| `waitForFinish(timeoutMs?)`                              | `BySpaceAgentRunResult`                      | Waits for the active turn, including an initial prompt. Default timeout: 10 minutes.                                                                                                                                           |
+| `commands(options?)`                                     | `BySpaceAgentCommandsResult`                 | Asks the live session for its slash commands and skills, including built-in ones. Options: `requestId`.                                                                                                                        |
+| `subscribe(handler)`                                     | Unsubscribe function                         | Filters agent-directory updates to this ID and refreshes the handle properties.                                                                                                                                                |
+| `archive()`                                              | `{ archivedAt }`                             | Soft-deletes the agent and closes its runtime.                                                                                                                                                                                 |
+| `detach()`                                               | `Promise<void>`                              | Removes the parent relationship without stopping the agent.                                                                                                                                                                    |
+| `backgroundWork.list(options?)`                          | `Promise<BySpaceAgentBackgroundWorkItem[]>`  | Reads the agent's current background work once. Requires `features.agentBackgroundWork`. Options: `requestId`, `timeout`.                                                                                                      |
+| `backgroundWork.stop(item, options?)`                    | `Promise<void>`                              | Stops a stoppable item and waits for provider confirmation. Pass the item returned by `list` or `subscribe`. Requires `features.agentBackgroundWorkStop`.                                                                      |
+| `backgroundWork.subscribe(listener, options?)`           | `() => void`                                 | Calls `listener` with the current list, again after each reconnect, then with the full list on every change. `onError` receives a failed list read. Requires `features.agentBackgroundWork`. Returns the unsubscribe function. |
+| `queue.list(options?)`                                   | `Promise<BySpaceAgentQueueState>`            | Reads the agent's queued follow-up messages. Options: `requestId`, `timeout`.                                                                                                                                                  |
+| `queue.withdraw(messageId, options?)`                    | `Promise<BySpaceAgentQueueWithdrawResult>`   | Removes a queued message before it runs. Options: `requestId`, `timeout`.                                                                                                                                                      |
+| `queue.promote(messageId, activeTurnBehavior, options?)` | `Promise<BySpaceAgentQueuePromoteResult>`    | Promotes a queued message immediately using the given `activeTurnBehavior`. Options: `requestId`, `timeout`.                                                                                                                   |
+| `queue.subscribe(listener, options?)`                    | `() => void`                                 | Calls `listener` with the current queue state and on every change. `onError` receives failed reads. Returns the unsubscribe function.                                                                                          |
 
 `workspaceId` through `background` mirror the last snapshot the handle observed. A handle from `ref()` reads `null` for all of them until `refresh()`, `reload()`, `run()`, `waitForFinish()`, a timeline refetch, or `subscribe()` delivers a snapshot. Optional values in an observed snapshot also read as `null`. Call `current()` when you need the whole snapshot or need to distinguish those states.
 
-`PaseoAgentRunResult` contains `status`, `final`, `error`, and `lastMessage`. `final` refreshes the handle when present.
+`BySpaceAgentRunResult` contains `status`, `final`, `error`, and `lastMessage`. `final` refreshes the handle when present.
 
-`PaseoAgentCommandsResult` contains `agentId`, `commands`, and `error`. Each command has `name`, `description`, `argumentHint`, and an optional `kind` of `"command"` or `"skill"`. A provider that cannot answer reports it in `error` rather than rejecting; providers that expose no command list at all return an empty array.
+`BySpaceAgentCommandsResult` contains `agentId`, `commands`, and `error`. Each command has `name`, `description`, `argumentHint`, and an optional `kind` of `"command"` or `"skill"`. A provider that cannot answer reports it in `error` rather than rejecting; providers that expose no command list at all return an empty array.
 
 ### Timeline handle {#timeline-handle}
 
@@ -296,7 +297,7 @@ A method that needs a host feature the host lacks rejects with `HostFeatureUnsup
 
 ### Provider subagents {#provider-subagents}
 
-`agent.providerSubagents` reads the subagents a provider runs inside this agent's session. They are not Paseo child agents.
+`agent.providerSubagents` reads the subagents a provider runs inside this agent's session. They are not BySpace child agents.
 
 | Method                           | Result                     | Behavior                                                                                                                   |
 | -------------------------------- | -------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
@@ -317,21 +318,21 @@ Events do not include history. After `subscription_restored`, call `list()` agai
 
 ## `client.projects` {#clientprojects}
 
-| Method                                    | Result                     | Behavior                                                                                       |
-| ----------------------------------------- | -------------------------- | ---------------------------------------------------------------------------------------------- |
-| `list(options?)`                          | `PaseoProjectListResult`   | Lists every registered project, including projects with no active workspaces.                  |
-| `subscribe(handler)`                      | Unsubscribe function       | Requests future project updates; unsubscribe releases demand. `list()` supplies initial state. |
-| `add(cwd, options?)`                      | `PaseoProject`             | Registers a directory on the host as a project.                                                |
-| `rename(projectId, customName, options?)` | `{ customName }`           | Sets a custom name. `null` returns to the name Paseo derives.                                  |
-| `remove(projectId, options?)`             | `PaseoProjectRemoveResult` | Removes the project and archives its workspaces.                                               |
+| Method                                    | Result                       | Behavior                                                                                       |
+| ----------------------------------------- | ---------------------------- | ---------------------------------------------------------------------------------------------- |
+| `list(options?)`                          | `BySpaceProjectListResult`   | Lists every registered project, including projects with no active workspaces.                  |
+| `subscribe(handler)`                      | Unsubscribe function         | Requests future project updates; unsubscribe releases demand. `list()` supplies initial state. |
+| `add(cwd, options?)`                      | `BySpaceProject`             | Registers a directory on the host as a project.                                                |
+| `rename(projectId, customName, options?)` | `{ customName }`             | Sets a custom name. `null` returns to the name BySpace derives.                                |
+| `remove(projectId, options?)`             | `BySpaceProjectRemoveResult` | Removes the project and archives its workspaces.                                               |
 
 See [Providers and events](/docs/sdk/providers-and-events#follow-provider-catalog-changes) for explicit event observation and cleanup.
 
 ```ts
-const project = await paseo.projects.add("/Users/me/dev/storefront");
-await paseo.projects.rename(project.projectId, "Storefront");
+const project = await client.projects.add("/Users/me/dev/storefront");
+await client.projects.rename(project.projectId, "Storefront");
 
-const result = await paseo.projects.remove(project.projectId);
+const result = await client.projects.remove(project.projectId);
 if (result.status === "blocked") {
   for (const { workspaceId, warnings } of result.blocked) {
     console.warn(workspaceId, warnings.map((warning) => warning.message).join(" "));
@@ -343,59 +344,59 @@ if (result.status === "blocked") {
 `remove` takes `{ force?, requestId?, timeoutMs? }` and resolves to one of two results:
 
 - `{ status: "removed", removedWorkspaceIds }`.
-- `{ status: "blocked", blocked, removedWorkspaceIds }` when a workspace has warnings. The project is kept. `blocked` lists each workspace with its `PaseoArchiveWarning[]`, the same warnings as [workspace archive](#workspace-archive). `removedWorkspaceIds` is usually empty; a warning raised while the removal is under way leaves those workspaces archived.
+- `{ status: "blocked", blocked, removedWorkspaceIds }` when a workspace has warnings. The project is kept. `blocked` lists each workspace with its `BySpaceArchiveWarning[]`, the same warnings as [workspace archive](#workspace-archive). `removedWorkspaceIds` is usually empty; a warning raised while the removal is under way leaves those workspaces archived.
 
-With `force: true`, Paseo skips the checks, including plugin checks, and removes the project. `remove` has no deadline unless `timeoutMs` is set.
+With `force: true`, BySpace skips the checks, including plugin checks, and removes the project. `remove` has no deadline unless `timeoutMs` is set.
 
 `add`, `rename`, and `remove` need the `workspace.manage` permission and accept `requestId` and `timeoutMs`.
 
 ## `client.workspaces` {#clientworkspaces}
 
-| Method                             | Result                        | Behavior                                                                                                                 |
-| ---------------------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `list(options?)`                   | `PaseoWorkspaceListResult`    | Lists, filters, pages, or subscribes to the workspace directory.                                                         |
-| `open(cwd)`                        | `PaseoWorkspaceHandle`        | Reuses the active workspace for a directory or creates one.                                                              |
-| `create(options)`                  | `PaseoWorkspaceHandle`        | Always creates a fresh directory-backed or Paseo-worktree workspace. `background: true` hides it from default discovery. |
-| `ref(workspaceOrId)`               | `PaseoWorkspaceHandle`        | Creates a local handle.                                                                                                  |
-| `archive(workspaceOrId, options?)` | `PaseoWorkspaceArchiveResult` | Archives without first creating a handle. See [Workspace archive](#workspace-archive).                                   |
-| `subscribe(handler)`               | Unsubscribe function          | Local listener for this API instance. Requires an owned `list({ subscribe: {} })` observation.                           |
-| `listArchived(options?)`           | `{ workspaces, hasMore }`     | Lists archived workspaces, latest archive first. See [Archived workspaces](#archived-workspaces).                        |
-| `labels`                           | `PaseoWorkspaceLabelActions`  | The host's label catalog. See [Workspace labels](#workspace-labels).                                                     |
+| Method                             | Result                          | Behavior                                                                                                                   |
+| ---------------------------------- | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `list(options?)`                   | `BySpaceWorkspaceListResult`    | Lists, filters, pages, or subscribes to the workspace directory.                                                           |
+| `open(cwd)`                        | `BySpaceWorkspaceHandle`        | Reuses the active workspace for a directory or creates one.                                                                |
+| `create(options)`                  | `BySpaceWorkspaceHandle`        | Always creates a fresh directory-backed or BySpace-worktree workspace. `background: true` hides it from default discovery. |
+| `ref(workspaceOrId)`               | `BySpaceWorkspaceHandle`        | Creates a local handle.                                                                                                    |
+| `archive(workspaceOrId, options?)` | `BySpaceWorkspaceArchiveResult` | Archives without first creating a handle. See [Workspace archive](#workspace-archive).                                     |
+| `subscribe(handler)`               | Unsubscribe function            | Local listener for this API instance. Requires an owned `list({ subscribe: {} })` observation.                             |
+| `listArchived(options?)`           | `{ workspaces, hasMore }`       | Lists archived workspaces, latest archive first. See [Archived workspaces](#archived-workspaces).                          |
+| `labels`                           | `BySpaceWorkspaceLabelActions`  | The host's label catalog. See [Workspace labels](#workspace-labels).                                                       |
 
 `create({ source, agent, background })` creates a workspace and its initial agent together. `agent` accepts agent creation options except `worktree`, `git`, `onEvent`, `idempotencyKey`, and `requestId`. Set `background` on the workspace options; `agent.background` is rejected. See the [combined creation example](/docs/sdk/agents-and-workspaces#run-work-in-a-background-workspace).
 
 Workspace handles expose:
 
-| Member                                   | Result                                  | Behavior                                                                                               |
-| ---------------------------------------- | --------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `id`                                     | `string`                                | Stable daemon workspace ID.                                                                            |
-| `projectId`                              | `string \| null`                        | Project ID owning this workspace.                                                                      |
-| `directory`                              | `string \| null`                        | Filesystem working directory.                                                                          |
-| `name`                                   | `string \| null`                        | Display title or derived workspace name.                                                               |
-| `status`                                 | Workspace status or `null`              | Current aggregate workspace status.                                                                    |
-| `metadata`                               | `Record<string, JsonValue> \| null`     | Data plugins stored on the workspace. Paseo never reads a key.                                         |
-| `agents.create(options)`                 | `Promise<PaseoAgentHandle>`             | Creates an agent in this workspace without repeating the workspace ID or directory.                    |
-| `terminals`                              | `PaseoWorkspaceTerminalActions`         | Scoped `create(options?)` and `list(options?)` bound to this workspace ID.                             |
-| `current()`                              | `PaseoWorkspace \| null`                | Last observed workspace snapshot; never fetches.                                                       |
-| `refresh(options?)`                      | `Promise<PaseoWorkspace \| null>`       | Fetches the latest workspace snapshot. Options: `requestId`.                                           |
-| `setTitle(title, requestId?)`            | `Promise<{ title: string \| null }>`    | Sets a custom title; pass `null` to restore the derived workspace name.                                |
-| `setMetadata(patch)`                     | `Promise<void>`                         | Replaces top-level plugin metadata keys; `null` removes a key. Requires host feature `entityMetadata`. |
-| `setPinned(pinned)`                      | `Promise<{ pinnedAt: string \| null }>` | Pins or unpins the workspace in the sidebar.                                                           |
-| `setLabel(name, { assigned, color? })`   | `Promise<{ labels: string[] }>`         | Assigns or removes a label. `color` applies only to a name new to the catalog.                         |
-| `setBaseBranch({ baseRef, requestId? })` | `Promise<{ baseRef: string \| null }>`  | Updates the base branch reference used for diffs and change requests.                                  |
-| `archive(options?)`                      | `Promise<PaseoWorkspaceArchiveResult>`  | Archives this workspace. See [Workspace archive](#workspace-archive).                                  |
-| `subscribe(handler)`                     | Unsubscribe function                    | Local listener filtering workspace-directory updates to this ID.                                       |
-| `clearAttention(options?)`               | `Promise<void>`                         | Clears the attention state of the workspace's agents.                                                  |
-| `markUnread(options?)`                   | `Promise<void>`                         | Marks the most recently updated read agent unread. Rejects when there is none.                         |
-| `scripts`                                | `PaseoWorkspaceScriptsHandle`           | Scripts and services from `paseo.json`. See [Workspace scripts](#workspace-scripts).                   |
-| `inspectRecovery(options?)`              | `Promise<PaseoWorkspaceRecoveryState>`  | Says whether an archived workspace can be restored.                                                    |
-| `restore(options?)`                      | `Promise<void>`                         | Restores an archived workspace. Waits without a deadline unless `timeoutMs` is set.                    |
+| Member                                   | Result                                   | Behavior                                                                                               |
+| ---------------------------------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `id`                                     | `string`                                 | Stable daemon workspace ID.                                                                            |
+| `projectId`                              | `string \| null`                         | Project ID owning this workspace.                                                                      |
+| `directory`                              | `string \| null`                         | Filesystem working directory.                                                                          |
+| `name`                                   | `string \| null`                         | Display title or derived workspace name.                                                               |
+| `status`                                 | Workspace status or `null`               | Current aggregate workspace status.                                                                    |
+| `metadata`                               | `Record<string, JsonValue> \| null`      | Data plugins stored on the workspace. BySpace never reads a key.                                       |
+| `agents.create(options)`                 | `Promise<BySpaceAgentHandle>`            | Creates an agent in this workspace without repeating the workspace ID or directory.                    |
+| `terminals`                              | `BySpaceWorkspaceTerminalActions`        | Scoped `create(options?)` and `list(options?)` bound to this workspace ID.                             |
+| `current()`                              | `BySpaceWorkspace \| null`               | Last observed workspace snapshot; never fetches.                                                       |
+| `refresh(options?)`                      | `Promise<BySpaceWorkspace \| null>`      | Fetches the latest workspace snapshot. Options: `requestId`.                                           |
+| `setTitle(title, requestId?)`            | `Promise<{ title: string \| null }>`     | Sets a custom title; pass `null` to restore the derived workspace name.                                |
+| `setMetadata(patch)`                     | `Promise<void>`                          | Replaces top-level plugin metadata keys; `null` removes a key. Requires host feature `entityMetadata`. |
+| `setPinned(pinned)`                      | `Promise<{ pinnedAt: string \| null }>`  | Pins or unpins the workspace in the sidebar.                                                           |
+| `setLabel(name, { assigned, color? })`   | `Promise<{ labels: string[] }>`          | Assigns or removes a label. `color` applies only to a name new to the catalog.                         |
+| `setBaseBranch({ baseRef, requestId? })` | `Promise<{ baseRef: string \| null }>`   | Updates the base branch reference used for diffs and change requests.                                  |
+| `archive(options?)`                      | `Promise<BySpaceWorkspaceArchiveResult>` | Archives this workspace. See [Workspace archive](#workspace-archive).                                  |
+| `subscribe(handler)`                     | Unsubscribe function                     | Local listener filtering workspace-directory updates to this ID.                                       |
+| `clearAttention(options?)`               | `Promise<void>`                          | Clears the attention state of the workspace's agents.                                                  |
+| `markUnread(options?)`                   | `Promise<void>`                          | Marks the most recently updated read agent unread. Rejects when there is none.                         |
+| `scripts`                                | `BySpaceWorkspaceScriptsHandle`          | Scripts and services from `byspace.json`. See [Workspace scripts](#workspace-scripts).                 |
+| `inspectRecovery(options?)`              | `Promise<BySpaceWorkspaceRecoveryState>` | Says whether an archived workspace can be restored.                                                    |
+| `restore(options?)`                      | `Promise<void>`                          | Restores an archived workspace. Waits without a deadline unless `timeoutMs` is set.                    |
 
 ### Workspace archive {#workspace-archive}
 
-`archive` takes `{ force?, requestId? }`. Without `force`, a warning blocks the archive: the result has `archivedAt: null`, `error` set to a one-line summary (the first warning, prefixed with the plugin name when a plugin reported it, and a count of the rest), and `warnings: PaseoArchiveWarning[]`. Nothing changes. With `force: true`, Paseo skips the checks, including plugin checks, and archives. See [Refresh and archive a handle](/docs/sdk/agents-and-workspaces#refresh-and-archive-a-handle).
+`archive` takes `{ force?, requestId? }`. Without `force`, a warning blocks the archive: the result has `archivedAt: null`, `error` set to a one-line summary (the first warning, prefixed with the plugin name when a plugin reported it, and a count of the rest), and `warnings: BySpaceArchiveWarning[]`. Nothing changes. With `force: true`, BySpace skips the checks, including plugin checks, and archives. See [Refresh and archive a handle](/docs/sdk/agents-and-workspaces#refresh-and-archive-a-handle).
 
-`PaseoArchiveWarning` is `{ message, code?, params?, plugin? }`. `plugin` is `{ id, name }` when a plugin reported the warning.
+`BySpaceArchiveWarning` is `{ message, code?, params?, plugin? }`. `plugin` is `{ id, name }` when a plugin reported the warning.
 
 The positional `archive(workspaceOrId, requestId)` and `handle.archive(requestId)` forms are deprecated. Pass `{ requestId }` instead.
 
@@ -413,9 +414,9 @@ The positional `archive(workspaceOrId, requestId)` and `handle.archive(requestId
 | `update({ name, newName?, color? })` | `Promise<{ label, affectedWorkspaceCount }>` | Renames or recolors a label everywhere. Also takes `requestId` and `timeoutMs`. |
 | `inspectDelete(name, options?)`      | `Promise<{ affectedWorkspaceCount }>`        | Counts the workspaces a delete would change.                                    |
 | `delete(name, options?)`             | `Promise<{ affectedWorkspaceCount }>`        | Removes the label from the catalog and every workspace.                         |
-| `subscribe(listener)`                | `PaseoWorkspaceLabelsSubscription`           | Delivers catalog changes. Call it, or `release()`, to stop.                     |
+| `subscribe(listener)`                | `BySpaceWorkspaceLabelsSubscription`         | Delivers catalog changes. Call it, or `release()`, to stop.                     |
 
-A subscription does not send the current catalog. Await `ready`, then call `list()`. `paseo.dispose()` also ends it.
+A subscription does not send the current catalog. Await `ready`, then call `list()`. `client.dispose()` also ends it.
 
 | Event                                       | Meaning                                                            |
 | ------------------------------------------- | ------------------------------------------------------------------ |
@@ -426,17 +427,17 @@ A subscription does not send the current catalog. Await `ready`, then call `list
 
 ### Workspace scripts {#workspace-scripts}
 
-`scripts.list(options?)` returns every script. `scripts.start(name, options?)` and `scripts.stop(name, options?)` return the changed `PaseoWorkspaceScript`. All three reject with the host's error.
+`scripts.list(options?)` returns every script. `scripts.start(name, options?)` and `scripts.stop(name, options?)` return the changed `BySpaceWorkspaceScript`. All three reject with the host's error.
 
 ## `client.terminals` {#clientterminals}
 
 Terminal operations require a host that supports workspace terminals. An older host receives no terminal request; the SDK throws an update-host error.
 
-| Method              | Result                             | Behavior                                                                           |
-| ------------------- | ---------------------------------- | ---------------------------------------------------------------------------------- |
-| `create(options)`   | `Promise<PaseoTerminalHandle>`     | Creates a terminal owned by the required `workspaceId`.                            |
-| `list(options?)`    | `Promise<PaseoTerminalListResult>` | Returns `{ entries, requestId }`. Omit filters to list all terminals on this host. |
-| `ref(terminalOrId)` | `PaseoTerminalHandle`              | Creates a local handle without fetching or attaching a terminal stream.            |
+| Method              | Result                               | Behavior                                                                           |
+| ------------------- | ------------------------------------ | ---------------------------------------------------------------------------------- |
+| `create(options)`   | `Promise<BySpaceTerminalHandle>`     | Creates a terminal owned by the required `workspaceId`.                            |
+| `list(options?)`    | `Promise<BySpaceTerminalListResult>` | Returns `{ entries, requestId }`. Omit filters to list all terminals on this host. |
+| `ref(terminalOrId)` | `BySpaceTerminalHandle`              | Creates a local handle without fetching or attaching a terminal stream.            |
 
 Creation options:
 
@@ -453,22 +454,22 @@ List options are `workspaceId`, `cwd`, and `requestId`. `workspaceId` selects ow
 
 Terminal handles expose:
 
-| Method                          | Result                                | Behavior                                                                                         |
-| ------------------------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `current()`                     | `PaseoTerminal \| null`               | Last snapshot from creation, `ref(snapshot)`, or refresh. A handle made from an ID starts empty. |
-| `refresh(options?)`             | `Promise<PaseoTerminal \| null>`      | Fetches the terminal snapshot, or `null` when it no longer exists. Accepts `requestId`.          |
-| `write(data)`                   | `number`                              | Sends literal text without interpreting key names. Returns the input's UTF-16 length.            |
-| `sendKeys(keys)`                | `number`                              | Expands key tokens and sends the combined input. Returns its UTF-16 length.                      |
-| `capture(options?)`             | `Promise<PaseoTerminalCaptureResult>` | Returns `{ terminalId, lines, totalLines, requestId }`.                                          |
-| `kill(requestId?)`              | `Promise<void>`                       | Waits for terminal teardown. Killing an already-removed terminal succeeds.                       |
-| `rename(title, options?)`       | `Promise<void>`                       | Sets the title, trimmed, up to 200 characters. Accepts `requestId` and `timeoutMs`.              |
-| `subscribe(listener, options?)` | `PaseoTerminalSubscription`           | Streams the screen and then live output. See [terminal streaming](#terminal-streaming).          |
+| Method                          | Result                                  | Behavior                                                                                         |
+| ------------------------------- | --------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `current()`                     | `BySpaceTerminal \| null`               | Last snapshot from creation, `ref(snapshot)`, or refresh. A handle made from an ID starts empty. |
+| `refresh(options?)`             | `Promise<BySpaceTerminal \| null>`      | Fetches the terminal snapshot, or `null` when it no longer exists. Accepts `requestId`.          |
+| `write(data)`                   | `number`                                | Sends literal text without interpreting key names. Returns the input's UTF-16 length.            |
+| `sendKeys(keys)`                | `number`                                | Expands key tokens and sends the combined input. Returns its UTF-16 length.                      |
+| `capture(options?)`             | `Promise<BySpaceTerminalCaptureResult>` | Returns `{ terminalId, lines, totalLines, requestId }`.                                          |
+| `kill(requestId?)`              | `Promise<void>`                         | Waits for terminal teardown. Killing an already-removed terminal succeeds.                       |
+| `rename(title, options?)`       | `Promise<void>`                         | Sets the title, trimmed, up to 200 characters. Accepts `requestId` and `timeoutMs`.              |
+| `subscribe(listener, options?)` | `BySpaceTerminalSubscription`           | Streams the screen and then live output. See [terminal streaming](#terminal-streaming).          |
 
 `sendKeys()` recognizes `Enter`, `Tab`, `Escape`, `Space`, `BSpace`, `C-c`, `C-d`, `C-z`, `C-l`, `C-a`, and `C-e`. Other strings pass through literally. Input methods send without waiting for command execution or acknowledging that the terminal consumed the input.
 
 Capture accepts optional `start`, `end`, `stripAnsi`, and `requestId`. Line bounds are zero-based and inclusive across scrollback and the viewport. Negative bounds count from the end; omitted bounds capture all lines. `stripAnsi` defaults to `true`. A missing terminal returns empty lines.
 
-Use `workspace.terminals.create(options?)` and `workspace.terminals.list(options?)` to supply the workspace ID from a handle. Creation accepts the same options except `workspaceId`; listing accepts only `requestId`. Plugins get these methods through `usePaseo()` and the handler's `paseo` context.
+Use `workspace.terminals.create(options?)` and `workspace.terminals.list(options?)` to supply the workspace ID from a handle. Creation accepts the same options except `workspaceId`; listing accepts only `requestId`.
 
 ### Terminal streaming {#terminal-streaming}
 
@@ -510,23 +511,23 @@ await stream.release();
 | `signal`    | Aborting it releases the subscription. An already-aborted signal throws.                                                                                   |
 | `requestId` | Request correlation ID.                                                                                                                                    |
 
-`subscribe` throws when the client is disconnected or the host does not support workspace terminals. `paseo.dispose()` and closing the client end every subscription.
+`subscribe` throws when the client is disconnected or the host does not support workspace terminals. `client.dispose()` and closing the client end every subscription.
 
 ## `client.schedules` {#clientschedules}
 
 Runs a prompt on a cron cadence. See [Schedules](/docs/schedules) for how runs behave. Every method requires the `automation.manage` permission and rejects with the host's error, including for an unknown ID. A caller limited to part of a host sees and changes only the schedules inside that part.
 
-| Method                          | Result                            | Behavior                                                                        |
-| ------------------------------- | --------------------------------- | ------------------------------------------------------------------------------- |
-| `list(options?)`                | `Promise<PaseoScheduleSummary[]>` | Schedules without their run history.                                            |
-| `inspect(scheduleId, options?)` | `Promise<PaseoSchedule \| null>`  | One schedule with its runs.                                                     |
-| `logs(scheduleId, options?)`    | `Promise<PaseoScheduleRun[]>`     | The runs alone.                                                                 |
-| `create(options)`               | `Promise<PaseoScheduleSummary>`   | Creates a schedule.                                                             |
-| `update(scheduleId, patch)`     | `Promise<PaseoSchedule>`          | Changes only the fields you pass.                                               |
-| `pause(scheduleId, options?)`   | `Promise<PaseoScheduleSummary>`   | Stops future runs.                                                              |
-| `resume(scheduleId, options?)`  | `Promise<PaseoScheduleSummary>`   | Schedules runs again.                                                           |
-| `delete(scheduleId, options?)`  | `Promise<void>`                   | Removes the schedule.                                                           |
-| `runOnce(scheduleId, options?)` | `Promise<PaseoSchedule>`          | Runs now and resolves when the run ends. No deadline unless `timeoutMs` is set. |
+| Method                          | Result                              | Behavior                                                                        |
+| ------------------------------- | ----------------------------------- | ------------------------------------------------------------------------------- |
+| `list(options?)`                | `Promise<BySpaceScheduleSummary[]>` | Schedules without their run history.                                            |
+| `inspect(scheduleId, options?)` | `Promise<BySpaceSchedule \| null>`  | One schedule with its runs.                                                     |
+| `logs(scheduleId, options?)`    | `Promise<BySpaceScheduleRun[]>`     | The runs alone.                                                                 |
+| `create(options)`               | `Promise<BySpaceScheduleSummary>`   | Creates a schedule.                                                             |
+| `update(scheduleId, patch)`     | `Promise<BySpaceSchedule>`          | Changes only the fields you pass.                                               |
+| `pause(scheduleId, options?)`   | `Promise<BySpaceScheduleSummary>`   | Stops future runs.                                                              |
+| `resume(scheduleId, options?)`  | `Promise<BySpaceScheduleSummary>`   | Schedules runs again.                                                           |
+| `delete(scheduleId, options?)`  | `Promise<void>`                     | Removes the schedule.                                                           |
+| `runOnce(scheduleId, options?)` | `Promise<BySpaceSchedule>`          | Runs now and resolves when the run ends. No deadline unless `timeoutMs` is set. |
 
 ```ts
 const schedule = await client.schedules.create({
@@ -568,19 +569,19 @@ Schedules stored by older clients can report a `{ type: "every", everyMs }` cade
 
 ## `client.providers` {#clientproviders}
 
-| Method                                | Result                        | Behavior                                                                                                                                                 |
-| ------------------------------------- | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `waitForReady(options?)`              | `PaseoProviderSnapshotResult` | Waits until no provider is loading. Default timeout: 60 seconds. Rejects with an update-host error when the daemon cannot correlate workspace snapshots. |
-| `snapshot(options?)`                  | `PaseoProviderSnapshotResult` | Returns the current catalog immediately.                                                                                                                 |
-| `refresh(options?)`                   | Acknowledgement               | Forces catalog refresh for all or selected providers.                                                                                                    |
-| `listAvailable()`                     | Availability result           | Reports installed provider availability.                                                                                                                 |
-| `listModels(provider, options?)`      | Models result                 | Discovers models for one provider and directory.                                                                                                         |
-| `listModes(provider, options?)`       | Modes result                  | Discovers permission or operating modes.                                                                                                                 |
-| `listControls(draftConfig, options?)` | `PaseoProviderControlsResult` | Returns the controls a draft agent would show and the options it would run with, resolved from `config.json` defaults and the draft's `providerOptions`. |
-| `listFeatures(draftConfig, options?)` | `PaseoProviderFeaturesResult` | Deprecated; use `listControls`.                                                                                                                          |
-| `diagnostic(provider)`                | Diagnostic result             | Returns human-readable setup diagnostics.                                                                                                                |
-| `listUsage(options?)`                 | `PaseoProviderUsageResult`    | Deprecated; use [`client.usage.list()`](#clientusage).                                                                                                   |
-| `subscribe(handler)`                  | Unsubscribe function          | Requests future catalog updates; unsubscribe releases demand.                                                                                            |
+| Method                                | Result                          | Behavior                                                                                                                                                 |
+| ------------------------------------- | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `waitForReady(options?)`              | `BySpaceProviderSnapshotResult` | Waits until no provider is loading. Default timeout: 60 seconds. Rejects with an update-host error when the daemon cannot correlate workspace snapshots. |
+| `snapshot(options?)`                  | `BySpaceProviderSnapshotResult` | Returns the current catalog immediately.                                                                                                                 |
+| `refresh(options?)`                   | Acknowledgement                 | Forces catalog refresh for all or selected providers.                                                                                                    |
+| `listAvailable()`                     | Availability result             | Reports installed provider availability.                                                                                                                 |
+| `listModels(provider, options?)`      | Models result                   | Discovers models for one provider and directory.                                                                                                         |
+| `listModes(provider, options?)`       | Modes result                    | Discovers permission or operating modes.                                                                                                                 |
+| `listControls(draftConfig, options?)` | `BySpaceProviderControlsResult` | Returns the controls a draft agent would show and the options it would run with, resolved from `config.json` defaults and the draft's `providerOptions`. |
+| `listFeatures(draftConfig, options?)` | `BySpaceProviderFeaturesResult` | Deprecated; use `listControls`.                                                                                                                          |
+| `diagnostic(provider)`                | Diagnostic result               | Returns human-readable setup diagnostics.                                                                                                                |
+| `listUsage(options?)`                 | `BySpaceProviderUsageResult`    | Deprecated; use [`client.usage.list()`](#clientusage).                                                                                                   |
+| `subscribe(handler)`                  | Unsubscribe function            | Requests future catalog updates; unsubscribe releases demand.                                                                                            |
 
 ## `client.usage` {#clientusage}
 
@@ -597,7 +598,7 @@ for (const entry of reports) {
 }
 ```
 
-`list(options?)` returns `Promise<{ reports: PaseoUsageReportEntry[] }>`. It resolves once every report is in, and rejects with the host's error, including when [usage is turned off](/docs/reference/configuration) on the host.
+`list(options?)` returns `Promise<{ reports: BySpaceUsageReportEntry[] }>`. It resolves once every report is in, and rejects with the host's error, including when [usage is turned off](/docs/reference/configuration) on the host.
 
 | Option                   | Meaning                                                                                            |
 | ------------------------ | -------------------------------------------------------------------------------------------------- |
@@ -657,7 +658,7 @@ try {
 }
 ```
 
-`client(serverId)` returns a caller-owned `PaseoApi` bound to that destination through the selected daemon. The ordinary APIs keep their signatures. Paths and IDs belong to the destination. Selecting the local server ID returns a local scope. Routing supports one hop.
+`client(serverId)` returns a caller-owned `BySpaceApi` bound to that destination through the selected daemon. The ordinary APIs keep their signatures. Paths and IDs belong to the destination. Selecting the local server ID returns a local scope. Routing supports one hop.
 
 Disposing one scope releases its observations without closing siblings or deleting the saved host. Origin disposal cascades. Observations recover through the ordinary client lifecycle. While connecting, new requests use the existing bounded send queue; disconnected requests fail. Connection loss clears old waiters and queued sends. Ordinary non-recoverable requests are not replayed; existing acknowledged/idempotent creation recovery retains its request identity. A submitted request whose response is lost rejects with `DaemonConnectionError` (`code: "DAEMON_CONNECTION_LOST"`), optional `outcome: "unknown"` and known `serverId`. Inspect before retrying a mutation.
 
@@ -665,11 +666,15 @@ Registration and host acquisition failures expose a stable `code`: `host_unknown
 
 ## Errors and cleanup {#errors-and-cleanup}
 
-Connection, validation, rejection, and timeout failures reject their promise. Turn outcomes are returned through `PaseoAgentRunResult.status` because permission and provider errors are expected agent states.
+Connection, validation, rejection, and timeout failures reject their promise. Turn outcomes are returned through `BySpaceAgentRunResult.status` because permission and provider errors are expected agent states.
 
 Always close the client in `finally`. Closing a client removes its local listeners and network connection; it does not stop agents or archive workspaces.
 
 ## Provider options {#provider-options}
+
+> These examples describe optional SDK fields. The current BySpace Go daemon rejects nonempty `providerOptions` and supports Codex modes `auto` and `read-only`. For this version, omit `options`, follow the [quickstart](/docs/sdk) to connect, and select an available mode.
+
+### Compatibility with hosts that accept provider options
 
 Provider options are an opaque `Record<string, unknown>` passed to the provider. The provider decides how to validate and apply it. Claude, Codex, and OpenCode use strict schemas: an unknown or misspelled key fails agent creation with a message naming the bad key. Providers without option handling ignore the record. Pi, OMP, ACP, and plugin providers interpret their own keys.
 
@@ -707,11 +712,6 @@ Provider options are not a host boundary. They constrain the agent CLI, which ru
 Confine writes to one directory, cut off network access, and stop approval prompts so the run is unattended:
 
 ```ts
-import { createPaseoClient } from "@getpaseo/client";
-
-const client = createPaseoClient({ url: "ws://127.0.0.1:6767/ws" });
-await client.connect();
-
 const agent = await client.agents.create({
   config: {
     provider: "codex/gpt-5.5",
@@ -751,11 +751,6 @@ await client.close();
 Turn on Claude's own sandbox, restrict writes to the project, deny reads of credential directories, and allow only two domains:
 
 ```ts
-import { createPaseoClient } from "@getpaseo/client";
-
-const client = createPaseoClient({ url: "ws://127.0.0.1:6767/ws" });
-await client.connect();
-
 const agent = await client.agents.create({
   config: {
     provider: "claude/claude-sonnet-5",
@@ -803,11 +798,6 @@ await client.close();
 Allow reads and edits, deny anything that reaches outside the project, and gate shell commands by pattern:
 
 ```ts
-import { createPaseoClient } from "@getpaseo/client";
-
-const client = createPaseoClient({ url: "ws://127.0.0.1:6767/ws" });
-await client.connect();
-
 const agent = await client.agents.create({
   config: {
     provider: "opencode/opencode/gpt-5.5",
@@ -840,11 +830,11 @@ Every permission is `ask`, `allow`, or `deny`. Tools that take a target (`read`,
 
 `permission: "deny"` as a bare string applies to everything at once.
 
-An `ask` resolves to a permission request in Paseo, and `waitForFinish()` returns `permission` while it is pending. Use `allow` and `deny` for unattended runs. See [Providers and events](/docs/sdk/providers-and-events) for reacting to a pending request.
+An `ask` resolves to a permission request in BySpace, and `waitForFinish()` returns `permission` while it is pending. Use `allow` and `deny` for unattended runs. See [Providers and events](/docs/sdk/providers-and-events) for reacting to a pending request.
 
 ### Modes and options {#modes-and-options}
 
-`modeId` picks a Paseo mode from the provider's published list, which the daemon shows in the app and reports through [Providers and events](/docs/sdk/providers-and-events). `options` is the provider's own configuration. They are separate controls and you can set both:
+`modeId` picks a BySpace mode from the provider's published list, which the daemon shows in the app and reports through [Providers and events](/docs/sdk/providers-and-events). `options` is the provider's own configuration. They are separate controls and you can set both:
 
 ```ts
 config: {

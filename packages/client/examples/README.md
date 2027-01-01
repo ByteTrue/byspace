@@ -1,16 +1,18 @@
 # BySpace Client SDK Examples
 
-These examples use only the public SDK root:
+The examples use `@byspace/client` and its Node device store. For the first connection, ask the host owner for a single-use device invitation. Put the private JSON response’s `token` value in `BYSPACE_SDK_INVITE` for this process only. Clear the variable after pairing. The Node client below saves a device key per daemon in `~/.byspace-sdk`. Keep this directory private. Set `BYSPACE_SDK_URL` to use a different host or port.
 
-```ts
-import { createBySpaceClient, type BySpaceClient } from "@byspace/client";
+The regular daemon defaults to `ws://127.0.0.1:6867/ws`. For the repository development daemon, use `ws://127.0.0.1:6868/ws`. Select an installed `provider/model` with `BYSPACE_SDK_PROVIDER` and a prompt with `BYSPACE_SDK_PROMPT`. The agent works in the directory where you run the example.
+
+Build from `packages/client` after installing workspace dependencies. The last command below runs the example in that directory. To inspect another project, change to it first and pass the absolute path of the compiled script to Node.
+
+```sh
+npm run build
+npx tsc -p tsconfig.examples.json --noEmit false --rootDir examples --outDir build/examples
+node build/examples/quickstart.js
 ```
 
-Each example takes the daemon WebSocket URL as an argument. In worktree dev, read it
-from the portless banner or `portless get daemon`; for the desktop-managed daemon,
-use the URL for that daemon.
-
-- `quickstart.ts` runs one agent and prints its reply. It is a standalone script with the URL at the top; the rest export functions.
+- `quickstart.ts` runs one agent and prints its reply. It uses the shared connection setup in `client.ts`. The other files export functions.
 - `workspaces.ts` covers creating a fresh workspace, opening by directory, refreshing, and archiving.
 - `agents-and-providers.ts` covers provider discovery, creating agents, and waiting for turns.
 - `events-and-timeline.ts` covers subscribing to workspace, agent, and timeline events, plus refetching a timeline page.

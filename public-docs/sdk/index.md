@@ -1,6 +1,6 @@
 ---
 title: TypeScript SDK
-description: Connect to a Paseo daemon from TypeScript, run coding agents, and read their replies.
+description: Connect to a BySpace daemon from TypeScript, run coding agents, and read their replies.
 nav: TypeScript SDK
 order: 34
 category: Automate
@@ -8,9 +8,9 @@ category: Automate
 
 # TypeScript SDK
 
-`@getpaseo/client` drives a Paseo daemon from your own TypeScript program. You pick a provider and model, give an agent a prompt and a directory, and wait for the reply.
+`@byspace/client` drives a BySpace daemon from your own TypeScript program. You pick a provider and model, give an agent a prompt and a directory, and wait for the reply.
 
-The daemon launches the provider CLI, keeps the session alive, and streams it to the Paseo app. Agents created through the SDK appear in Paseo beside sessions you started by hand and stay there after your program exits.
+The daemon launches the provider CLI, keeps the session alive, and streams it to the BySpace app. Agents created through the SDK appear in BySpace beside sessions you started by hand and stay there after your program exits.
 
 Use the SDK to:
 
@@ -22,36 +22,36 @@ Use the SDK to:
 ## Requirements
 
 - Node.js 22 or newer.
-- A running Paseo daemon. Start one locally with:
+- A running BySpace daemon. Start one locally with:
 
 ```bash
-npx @getpaseo/cli
+byspace start
 ```
 
-By default, the local daemon listens on `ws://127.0.0.1:6767/ws`.
+By default, the local daemon listens on `ws://127.0.0.1:6867/ws`.
 
 ## Install
 
 ```bash
-npm install @getpaseo/client
+npm install @byspace/client
 ```
 
 ## Connect
 
-```ts
-import { createPaseoClient } from "@getpaseo/client";
-
-const client = createPaseoClient({ url: "ws://127.0.0.1:6767/ws" });
-await client.connect();
-```
-
-`connect()` resolves once the daemon has identified itself. If the daemon requires a password, pass it in the client configuration:
+For the first connection, ask the host owner for a single-use device invitation. Put the private JSON response’s `token` value in `BYSPACE_SDK_INVITE` for this process only. Clear the variable after pairing. The Node client below saves a device key per daemon in `~/.byspace-sdk`. Keep this directory private. Set `BYSPACE_SDK_URL` to use a different host or port.
 
 ```ts
-const client = createPaseoClient({
-  url: "wss://devbox.example.com/ws",
-  password: "my-secret",
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { createBySpaceClient } from "@byspace/client";
+import { createFileDeviceKeyStore } from "@byspace/client/node";
+
+const client = createBySpaceClient({
+  url: process.env.BYSPACE_SDK_URL ?? "ws://127.0.0.1:6867/ws",
+  deviceKeyStore: createFileDeviceKeyStore({ byspaceHome: join(homedir(), ".byspace-sdk") }),
+  invite: process.env.BYSPACE_SDK_INVITE,
 });
+await client.connect();
 ```
 
 ## Create an agent
@@ -59,14 +59,14 @@ const client = createPaseoClient({
 ```ts
 const agent = await client.agents.create({
   config: { provider: "codex/gpt-5.5" },
-  cwd: "/Users/me/dev/storefront",
+  cwd: process.cwd(),
   prompt: "Review the current diff and name the riskiest change.",
 });
 ```
 
 `config.provider` uses the `provider/model` format. See [Providers and events](/docs/sdk/providers-and-events) to discover available providers, models, modes, and controls at runtime.
 
-`cwd` is the directory the agent works in. Paseo creates a workspace behind it. See [Agents and workspaces](/docs/sdk/agents-and-workspaces) to reuse an existing workspace or create a worktree instead.
+`cwd` is the directory the agent works in. BySpace creates a workspace behind it. See [Agents and workspaces](/docs/sdk/agents-and-workspaces) to reuse an existing workspace or create a worktree instead.
 
 `create()` resolves as soon as the session exists. The prompt is still running.
 
@@ -82,12 +82,12 @@ if (result.status === "idle") {
 
 `waitForFinish()` waits up to 10 minutes by default. Pass a timeout in milliseconds to change it. It returns one of four statuses:
 
-| Status       | Meaning                                                           |
-| ------------ | ----------------------------------------------------------------- |
-| `idle`       | The turn finished and the agent can accept another prompt.        |
-| `permission` | The agent needs a person to answer a permission request in Paseo. |
-| `error`      | The provider ended the turn with an error.                        |
-| `timeout`    | The deadline elapsed. The agent is still running.                 |
+| Status       | Meaning                                                             |
+| ------------ | ------------------------------------------------------------------- |
+| `idle`       | The turn finished and the agent can accept another prompt.          |
+| `permission` | The agent needs a person to answer a permission request in BySpace. |
+| `error`      | The provider ended the turn with an error.                          |
+| `timeout`    | The deadline elapsed. The agent is still running.                   |
 
 A timeout does not cancel the agent.
 
@@ -97,7 +97,7 @@ A timeout does not cancel the agent.
 await client.close();
 ```
 
-Closing the client leaves the agent running on the daemon and visible in Paseo. A later program can reach it again by ID:
+Closing the client leaves the agent running on the daemon and visible in BySpace. A later program can reach it again by ID:
 
 ```ts
 const agent = client.agents.ref("agent_01H8X...");

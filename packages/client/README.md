@@ -6,25 +6,35 @@ TypeScript SDK for building integrations on top of a BySpace daemon.
 npm install @byspace/client
 ```
 
+For the first connection, ask the host owner for a single-use device invitation. Put the private JSON response’s `token` value in `BYSPACE_SDK_INVITE` for this process only. Clear the variable after pairing. The Node client below saves a device key per daemon in `~/.byspace-sdk`. Keep this directory private. Set `BYSPACE_SDK_URL` to use a different host or port.
+
 ```ts
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { createBySpaceClient } from "@byspace/client";
+import { createFileDeviceKeyStore } from "@byspace/client/node";
 
-const client = createBySpaceClient({ url: "ws://127.0.0.1:6867/ws" });
-await client.connect();
-
-const agent = await client.agents.create({
-  config: { provider: "codex/gpt-5.5" },
-  cwd: "/Users/me/dev/storefront",
-  prompt: "Review the current diff and name the riskiest change.",
+const client = createBySpaceClient({
+  url: process.env.BYSPACE_SDK_URL ?? "ws://127.0.0.1:6867/ws",
+  deviceKeyStore: createFileDeviceKeyStore({ byspaceHome: join(homedir(), ".byspace-sdk") }),
+  invite: process.env.BYSPACE_SDK_INVITE,
 });
+try {
+  await client.connect();
+  const agent = await client.agents.create({
+    config: { provider: "codex/gpt-5.5" },
+    cwd: process.cwd(),
+    prompt: "Review the current diff and name the riskiest change.",
+  });
 
-const result = await agent.waitForFinish();
-console.log(result.lastMessage);
-
-await client.close();
+  const result = await agent.waitForFinish();
+  console.log(result.status, result.lastMessage);
+} finally {
+  await client.close();
+}
 ```
 
-The public API is the package root. Imports under `@byspace/client/internal/*` are unsupported implementation details used by BySpace's own packages.
+Use the package root for the client API and `@byspace/client/node` for Node utilities. Imports under `@byspace/client/internal/*` are unsupported implementation details used by BySpace's own packages.
 
 Read the [SDK documentation](../../public-docs/sdk/index.md) for agents, workspaces, terminals, provider discovery, events, recipes, and the API reference. Runnable TypeScript patterns also live in [`examples/`](./examples/README.md).
 
@@ -32,7 +42,7 @@ Read the [SDK documentation](../../public-docs/sdk/index.md) for agents, workspa
 
 The client needs a WebSocket implementation. Modern browsers and Node.js 22 provide one globally.
 
-Use a WebSocket URL ending in `/ws`, such as `ws://127.0.0.1:6867/ws`. Pass `password` when the daemon requires authentication.
+Use a WebSocket URL ending in `/ws`, such as `ws://127.0.0.1:6867/ws`.
 
 The client advertises its supported protocol capabilities by default. Optional `capabilities`
 overrides extend or override that declaration; browser hosting must be supplied by the caller.

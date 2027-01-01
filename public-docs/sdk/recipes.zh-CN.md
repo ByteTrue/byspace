@@ -6,7 +6,7 @@ nav: 示例
 
 # 示例 {#recipes}
 
-每个示例都假定已通过 `@getpaseo/client` 的 `createPaseoClient()` 建立了已连接的 `client`。连接方式见 [TypeScript SDK](/docs/sdk)，完整签名见 [TypeScript SDK API](/docs/reference/sdk)。
+每个示例都假定已通过 `@byspace/client` 的 `createBySpaceClient()` 建立了已连接的 `client`。连接方式见 [TypeScript SDK](/docs/sdk)，完整签名见 [TypeScript SDK API](/docs/reference/sdk)。
 
 ## 把 issue 变成可见的工作 {#turn-an-issue-into-visible-work}
 
