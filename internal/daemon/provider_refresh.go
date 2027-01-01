@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -17,6 +18,9 @@ func (a *access) refreshTools(p *peer, ids []string, cwd string, done func()) {
 		return
 	}
 	if cwd != "" {
+		// The app uses slash-normalized snapshot keys. Match the native
+		// workspace path before authorizing a provider launch.
+		cwd = filepath.FromSlash(cwd)
 		var n int
 		if a.db.QueryRow("SELECT count(*) FROM workspaces WHERE cwd=? AND archived IS NULL", cwd).Scan(&n) != nil || n == 0 {
 			done()

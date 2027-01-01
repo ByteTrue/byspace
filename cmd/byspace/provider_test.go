@@ -326,7 +326,8 @@ func TestProviderExplicitCatalogRefresh(t *testing.T) {
 	f, c := toolFixture(t, "muse", "goose", "hoplite")
 	rpc(t, c, record{"type": "set_daemon_config_request", "config": record{"providers": record{"goose": record{"enabled": true}, "hoplite": record{"enabled": true}}}}, "set_daemon_config_response")
 	w := rpc(t, c, record{"type": "workspace.create.request", "source": record{"kind": "managed_directory"}}, "workspace.create.response")["workspace"].(record)
-	cwd := w["workspaceDirectory"]
+	// The app normalizes provider snapshot keys to forward slashes on Windows.
+	cwd := filepath.ToSlash(w["workspaceDirectory"].(string))
 	refresh := func() map[string]record {
 		send(t, c, record{"type": "session", "message": record{"type": "refresh_providers_snapshot_request", "requestId": "refresh", "providers": []string{"muse", "goose", "hoplite"}, "cwd": cwd}})
 		entries := map[string]record{}

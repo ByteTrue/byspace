@@ -2,7 +2,7 @@ package daemon
 
 import (
 	"maps"
-
+	"path/filepath"
 	"slices"
 )
 
@@ -244,7 +244,7 @@ func acpCatalog(data result) toolCatalog {
 }
 func (a *access) catalogKey(id, cwd string) string {
 	if t, _, ok := a.resolveTool(id); ok && t.id == "hoplite" {
-		return id + "\x00" + cwd
+		return id + "\x00" + filepath.FromSlash(cwd)
 	}
 	return id
 }
