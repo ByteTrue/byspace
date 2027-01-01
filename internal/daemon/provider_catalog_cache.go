@@ -1,0 +1,117 @@
+package daemon
+
+import (
+	"bytes"
+	"cmp"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// One last successful snapshot per built-in tool. Never cache workspace
+// catalogs, custom commands, external endpoints, credentials or CLI output.
+const catalogSchema = `CREATE TABLE IF NOT EXISTS provider_catalogs(
+ provider TEXT PRIMARY KEY, fingerprint BLOB NOT NULL, fetched INTEGER NOT NULL, catalog BLOB NOT NULL);`
+
+type savedCatalog struct {
+	Models, Modes []result
+	DefaultMode   string
+}
+
+func (a *access) catalogFingerprint(id string) []byte {
+	tool, cfg, ok := a.resolveTool(id)
+	if !ok || tool.id != id || id == "hoplite" || cfg["enabled"] == false || cfg["command"] != nil || len(object(cfg["env"])) != 0 {
+		return nil
+	}
+	path, err := a.toolPath(id, tool, cfg)
+	if err != nil || strings.HasPrefix(path, "http://") {
+		return nil
+	}
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return nil
+	}
+	h := sha256.New()
+	fmt.Fprintf(h, "1\x00%s\x00%d\x00%d", path, info.Size(), info.ModTime().UnixNano())
+	for _, entry := range hostToolEnv(id) {
+		key, _, _ := strings.Cut(entry, "=")
+		switch key {
+		case "TEMP", "TMP", "TMPDIR", "PATH":
+			continue
+		}
+		fmt.Fprintf(h, "\x00%s", entry)
+	}
+	// Configuration can change in place between launches. Compare file
+	// metadata only. Do not open login stores or resolve credential commands.
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil
+	}
+	stamp := func(file string) {
+		if filepath.IsAbs(file) {
+			if s, err := os.Stat(file); err == nil && s.Mode().IsRegular() {
+				fmt.Fprintf(h, "\x00%s\x00%d\x00%d", file, s.Size(), s.ModTime().UnixNano())
+			}
+		}
+	}
+	switch id {
+	case "pi", "omp":
+		dir, err := piProfileDir(id, home)
+		if err != nil || !filepath.IsAbs(dir) {
+			return nil
+		}
+		stamp(filepath.Join(dir, "models.json"))
+		stamp(filepath.Join(dir, "settings.json"))
+	case "claude":
+		stamp(filepath.Join(cmp.Or(os.Getenv("CLAUDE_CONFIG_DIR"), filepath.Join(home, ".claude")), "settings.json"))
+	case "opencode":
+		root := cmp.Or(os.Getenv("XDG_CONFIG_HOME"), filepath.Join(home, ".config"))
+		dir := cmp.Or(os.Getenv("OPENCODE_CONFIG_DIR"), filepath.Join(root, "opencode"))
+		stamp(os.Getenv("OPENCODE_CONFIG"))
+		stamp(filepath.Join(dir, "opencode.json"))
+		stamp(filepath.Join(dir, "opencode.jsonc"))
+	}
+	return h.Sum(nil)
+}
+
+func (a *access) saveToolCatalog(id string, c toolCatalog) {
+	if a.db == nil || c.failure != "" || len(c.models) == 0 {
+		return
+	}
+	key := a.catalogFingerprint(id)
+	if key == nil {
+		return
+	}
+	raw, err := json.Marshal(savedCatalog{c.models, c.modes, c.mode})
+	if err != nil || len(raw) > 4<<20 {
+		return
+	}
+	_, _ = a.db.Exec("INSERT OR REPLACE INTO provider_catalogs VALUES(?,?,?,?)", id, key, time.Now().Unix(), raw)
+}
+
+func (a *access) restoreToolCatalogs() {
+	// A cache miss never launches a provider or prevents the daemon starting.
+	for _, tool := range providerTools {
+		id := tool.id
+		var raw []byte
+		var fingerprint []byte
+		if a.db.QueryRow("SELECT fingerprint,catalog FROM provider_catalogs WHERE provider=? AND fetched>=? AND length(catalog)<=?", id, time.Now().Add(-24*time.Hour).Unix(), 4<<20).Scan(&fingerprint, &raw) != nil {
+			continue
+		}
+		if len(fingerprint) != sha256.Size || !bytes.Equal(fingerprint, a.catalogFingerprint(id)) {
+			continue
+		}
+		var saved savedCatalog
+		if json.Unmarshal(raw, &saved) != nil || len(saved.Models) == 0 {
+			continue
+		}
+		if a.sessions.catalogs == nil {
+			a.sessions.catalogs = map[string]toolCatalog{}
+		}
+		a.sessions.catalogs[id] = toolCatalog{models: saved.Models, modes: saved.Modes, mode: saved.DefaultMode}
+	}
+}

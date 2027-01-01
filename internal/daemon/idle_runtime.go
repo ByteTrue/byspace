@@ -5,6 +5,7 @@ import (
 	"maps"
 	"reflect"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -54,6 +55,15 @@ func (a *access) replaceInstances(next result) {
 	for _, r := range a.sessions.running {
 		if changed(r.agent) {
 			r.staleRuntime = true
+		}
+	}
+	for key := range a.sessions.catalogs {
+		id, _, _ := strings.Cut(key, "\x00")
+		if changed(result{"provider": id}) {
+			delete(a.sessions.catalogs, key)
+			if a.db != nil {
+				_, _ = a.db.Exec("DELETE FROM provider_catalogs WHERE provider=?", id)
+			}
 		}
 	}
 	a.sessions.instances = next

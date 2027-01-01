@@ -1,6 +1,40 @@
 package main_test
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestNativeCatalogRestart(t *testing.T) {
+	f, _ := toolFixture(t, "pi")
+	f.ok("provider", "models", "pi")
+	snapshot := func() []any {
+		f.ok("stop")
+		f.ok("start")
+		for _, v := range f.ok("provider", "ls")["entries"].([]any) {
+			entry := v.(record)
+			if entry["provider"] == "pi" {
+				models, _ := entry["models"].([]any)
+				return models
+			}
+		}
+		t.Fatal("missing Pi")
+		return nil
+	}
+	if rows := snapshot(); len(rows) != 1 || rows[0].(record)["label"] != "Fast" {
+		t.Fatal("lost model label after restart", rows)
+	}
+	override:=filepath.Join(filepath.Dir(f.home),"another-profile")
+	f.env = append(f.env, "PI_CODING_AGENT_DIR="+override)
+	if rows := snapshot(); len(rows) != 0 {
+		t.Fatal("previous profile catalog visible", rows)
+	}
+	f.ok("provider","models","pi")
+	if err:=os.MkdirAll(override,0700);err!=nil{t.Fatal(err)}
+	if err:=os.WriteFile(filepath.Join(override,"models.json"),[]byte("{}"),0600);err!=nil{t.Fatal(err)}
+	if rows:=snapshot();len(rows)!=0{t.Fatal("changed model settings retained old catalog",rows)}
+}
 
 func TestNativeModelsColdStart(t *testing.T) {
 	f, _ := toolFixture(t, "opencode", "pi")

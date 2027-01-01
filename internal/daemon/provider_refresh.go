@@ -5,6 +5,7 @@ import (
 	"errors"
 	"maps"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -63,6 +64,9 @@ func (a *access) refreshTools(p *peer, ids []string, cwd string, done func()) {
 			if !a.peers[p] || !a.caller(p).can("workspace.write") {
 				break
 			}
+			if _, current, valid := a.resolveTool(id); !valid || !reflect.DeepEqual(cfg, current) {
+				continue
+			}
 			key := a.catalogKey(id, cwd)
 			if a.sessions.catalogs == nil {
 				a.sessions.catalogs = map[string]toolCatalog{}
@@ -73,6 +77,7 @@ func (a *access) refreshTools(p *peer, ids []string, cwd string, done func()) {
 				a.sessions.catalogs[key] = prev
 				continue
 			}
+			a.saveToolCatalog(id, catalog)
 			if len(catalog.models) == 0 && t.id != "opencode" {
 				catalog.models = prev.models
 			}

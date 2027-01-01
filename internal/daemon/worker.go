@@ -80,6 +80,7 @@ func ServeWorker(ctx context.Context, home string, in io.Reader, out io.Writer) 
 	defer stopRelay()
 	acl.relay.ctx = relayCtx
 	acl.relay.live = live
+	acl.restoreToolCatalogs()
 	acl.relay.listen = listener.Addr().String()
 	mux.HandleFunc("/ws", acl.connect)
 	mux.HandleFunc("GET /api/files/download", acl.downloadFile)

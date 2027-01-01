@@ -79,6 +79,34 @@ func (o *openCodeConnection) history(handle string) (result, []historyItem, erro
 
 var ompProfileName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 
+func piProfileDir(provider, home string) (string, error) {
+	agent := os.Getenv("PI_CODING_AGENT_DIR")
+	if provider == "omp" {
+		profile, ok := os.LookupEnv("OMP_PROFILE")
+		if !ok {
+			profile = os.Getenv("PI_PROFILE")
+		}
+		profile = strings.TrimSpace(profile)
+		root := filepath.Join(home, ".omp")
+		if cfg := os.Getenv("PI_CONFIG_DIR"); cfg != "" {
+			root = filepath.Join(home, cfg)
+		}
+		if profile != "" && profile != "default" {
+			if !ompProfileName.MatchString(profile) || strings.HasSuffix(profile, ".") || !filepath.IsLocal(profile) {
+				return "", errors.New("Invalid OMP profile")
+			}
+			agent = filepath.Join(root, "profiles", profile, "agent")
+		} else if agent == "" {
+			agent = filepath.Join(root, "agent")
+		}
+	}
+	if agent == "" {
+		agent = filepath.Join(home, "."+provider, "agent")
+	}
+
+	return agent, nil
+}
+
 // Keep transcript discovery and resume scoped to the same account as the CLI.
 // A workspace must not be able to redirect an import to an unrelated directory.
 func transcriptRoot(provider, instance, managed string) (string, error) {
@@ -111,28 +139,9 @@ func transcriptRoot(provider, instance, managed string) (string, error) {
 	if dir := os.Getenv("PI_CODING_AGENT_SESSION_DIR"); dir != "" {
 		return resolve(dir)
 	}
-	agent := os.Getenv("PI_CODING_AGENT_DIR")
-	if provider == "omp" {
-		profile, ok := os.LookupEnv("OMP_PROFILE")
-		if !ok {
-			profile = os.Getenv("PI_PROFILE")
-		}
-		profile = strings.TrimSpace(profile)
-		root := filepath.Join(home, ".omp")
-		if cfg := os.Getenv("PI_CONFIG_DIR"); cfg != "" {
-			root = filepath.Join(home, cfg)
-		}
-		if profile != "" && profile != "default" {
-			if !ompProfileName.MatchString(profile) || strings.HasSuffix(profile, ".") || !filepath.IsLocal(profile) {
-				return "", errors.New("Invalid OMP profile")
-			}
-			agent = filepath.Join(root, "profiles", profile, "agent")
-		} else if agent == "" {
-			agent = filepath.Join(root, "agent")
-		}
-	}
-	if agent == "" {
-		agent = filepath.Join(home, "."+provider, "agent")
+	agent, err := piProfileDir(provider, home)
+	if err != nil {
+		return "", err
 	}
 	agent, err = resolve(agent)
 	if err != nil {
