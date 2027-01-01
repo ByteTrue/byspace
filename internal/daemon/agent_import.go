@@ -145,7 +145,7 @@ func (a *access) providerHistory(p *peer, r agentRead, raw []byte) {
 			fail("Select an active workspace for provider history")
 			return
 		}
-	} else if req.NewWorkspace || a.db.QueryRow("SELECT id FROM workspaces WHERE cwd=? AND archived IS NULL AND (?='' OR id=?) ORDER BY seq DESC LIMIT 1", req.Cwd, req.WorkspaceID, req.WorkspaceID).Scan(&workspace) != nil {
+	} else if (req.NewWorkspace && (!importing || req.WorkspaceID != "")) || a.db.QueryRow("SELECT id FROM workspaces WHERE cwd=? AND archived IS NULL AND (?='' OR id=?) ORDER BY seq DESC LIMIT 1", req.Cwd, req.WorkspaceID, req.WorkspaceID).Scan(&workspace) != nil {
 		// Show all fans out by provider. A missing default CLI has no rows.
 		// Never start an installed provider without an explicit workspace.
 		if all && !configured {
@@ -317,7 +317,7 @@ func (a *access) providerHistory(p *peer, r agentRead, raw []byte) {
 		if nativeHandle != "" {
 			object(s["persistence"])["nativeHandle"] = nativeHandle
 		}
-		if e := a.persistAgent(s, nil, true, 0, items...); e != nil {
+		if e := a.saveAgentState(s, nil, true, 0, true, &historyImport{items: items, newWorkspace: req.NewWorkspace}); e != nil {
 			fail(e.Error())
 			return
 		}

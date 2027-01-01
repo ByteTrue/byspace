@@ -55,10 +55,16 @@ func (a *access) loadAgent(id string) (result, error) {
 func (a *access) commitAgent(s, item result, register bool) error {
 	return a.persistAgent(s, item, register, 0)
 }
-func (a *access) persistAgent(s, item result, register bool, retireFrom int, imported ...historyItem) error {
-	return a.saveAgentState(s, item, register, retireFrom, true, imported...)
+func (a *access) persistAgent(s, item result, register bool, retireFrom int) error {
+	return a.saveAgentState(s, item, register, retireFrom, true, nil)
 }
-func (a *access) saveAgentState(s, item result, register bool, retireFrom int, notify bool, imported ...historyItem) error {
+
+type historyImport struct {
+	items        []historyItem
+	newWorkspace bool
+}
+
+func (a *access) saveAgentState(s, item result, register bool, retireFrom int, notify bool, imported *historyImport) error {
 	tx, e := a.db.Begin()
 	if e != nil {
 		return e
@@ -71,6 +77,19 @@ func (a *access) saveAgentState(s, item result, register bool, retireFrom int, n
 	w, e := d.loadWorkspace(str(s["workspaceId"]))
 	if e != nil {
 		return e
+	}
+	if imported != nil && imported.newWorkspace {
+		var r directoryRequest
+		r.Source.Kind, r.Source.Path = "directory", str(w["workspaceDirectory"])
+		out, err := d.createWorkspace(r)
+		if err != nil {
+			return err
+		}
+		if out["error"] != nil {
+			return errors.New(str(out["error"]))
+		}
+		w = object(out["workspace"])
+		s["workspaceId"] = w["id"]
 	}
 	now := nowISO()
 	s["updatedAt"] = now
@@ -113,8 +132,8 @@ func (a *access) saveAgentState(s, item result, register bool, retireFrom int, n
 	if n, _ := res.RowsAffected(); n != 1 {
 		return sql.ErrNoRows
 	}
-	if len(imported) > 0 {
-		if e = importRows(tx, s, imported); e != nil {
+	if imported != nil {
+		if e = importRows(tx, s, imported.items); e != nil {
 			return e
 		}
 	}
@@ -217,7 +236,7 @@ func (a *access) saveAgentState(s, item result, register bool, retireFrom int, n
 	if alert {
 		a.agentAttention(s)
 	}
-	if changed {
+	if len(d.changes) > 0 {
 		a.publishWorkspaces(d.changes)
 	}
 	for p := range a.peers {

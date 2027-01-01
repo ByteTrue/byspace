@@ -134,7 +134,7 @@ func (a *access) changeAttentionScoped(wid string, mark, resolveLocalParents boo
 			target["requiresAttention"], target["attentionReason"], target["attentionTimestamp"] = mark, reason, stamp
 		}
 		apply(s)
-		if err = a.saveAgentState(s, nil, false, 0, false); err != nil {
+		if err = a.saveAgentState(s, nil, false, 0, false, nil); err != nil {
 			return updated, err
 		}
 		if run := a.sessions.running[id]; run != nil {

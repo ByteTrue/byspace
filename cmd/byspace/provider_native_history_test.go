@@ -82,8 +82,19 @@ func TestNativeHistory(t *testing.T) {
 				t.Fatal(out)
 			}
 			imp["providerHandleId"] = handle
-			if out := rpc(t, c, imp, "status"); out["status"] != "agent_resumed" || out["timelineSize"] != float64(2) {
+			imp["newWorkspace"] = true
+			if out := rpc(t, c, imp, "status"); out["status"] != "agent_create_failed" {
+				t.Fatal("conflicting workspace targets", out)
+			}
+			delete(imp, "workspaceId")
+			imp["cwd"] = filepath.ToSlash(cwd)
+			out := rpc(t, c, imp, "status")
+			if out["status"] != "agent_resumed" || out["timelineSize"] != float64(2) {
 				t.Fatal(out)
+			}
+			agent := out["agent"].(record)
+			if id, _ := agent["workspaceId"].(string); id == "" || id == w["id"] || agent["cwd"] != cwd {
+				t.Fatal("expected fresh workspace in original directory", agent)
 			}
 			if out := rpc(t, c, imp, "status"); out["status"] != "agent_create_failed" {
 				t.Fatal(out)
