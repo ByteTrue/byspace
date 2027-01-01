@@ -1669,7 +1669,8 @@ export const ptBR: TranslationResources = {
       toasts: {
         hostDisconnected: "Host não está conectado",
         removeFailed: "Falha ao remover alguns workspaces",
-        linkedWorktree: "Arquive a árvore de trabalho “{{name}}” separadamente antes de remover este projeto. Nenhum arquivo foi alterado.",
+        linkedWorktree:
+          "Arquive a árvore de trabalho “{{name}}” separadamente antes de remover este projeto. Nenhum arquivo foi alterado.",
         updateHostToRemove: "Atualize o host para remover projetos.",
       },
       empty: {
@@ -2152,6 +2153,10 @@ export const ptBR: TranslationResources = {
       npm: {
         install: "Instale o BySpace no seu computador",
         start: "Inicie",
+        localInvite:
+          "Se você for o proprietário deste host, execute este comando em um terminal privado",
+        pasteLocalInvite:
+          "Escolha “{{label}}” e cole o valor de {{linkField}}. Não compartilhe o link.",
         getPairingLink: "Ative o relay para obter um link de convite",
         getQrCode: "Ative o relay para obter um QR code",
       },
@@ -3131,7 +3136,8 @@ export const ptBR: TranslationResources = {
   },
   providerUsage: {
     checkUsage: "Consultar uso",
-    emptyExplicit: "Ativar a verificação de uso não adiciona fontes. Este host consulta apenas as fontes em daemon.usage.sources.",
+    emptyExplicit:
+      "Ativar a verificação de uso não adiciona fontes. Este host consulta apenas as fontes em daemon.usage.sources.",
     checkUsageHint: "Aplica-se a {{host}} em todos os dispositivos",
     off: "O uso está desativado em {{host}}.",
     turnOn: "Ativar",
@@ -4250,7 +4256,8 @@ export const ptBR: TranslationResources = {
       codexProfile: "Perfil do Codex",
       managedDefault: "Perfil padrão do BySpace",
       managedInstance: "Perfil separado da instância",
-      separateProfile: "O login e as configurações são independentes do perfil padrão da CLI do Codex.",
+      separateProfile:
+        "O login e as configurações são independentes do perfil padrão da CLI do Codex.",
       providerDetails: "Detalhes do provedor {{name}}",
       enableProvider: "Ativar {{name}}",
       reorderProvider: "Reordenar {{name}}",

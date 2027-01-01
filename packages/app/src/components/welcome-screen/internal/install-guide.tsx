@@ -9,7 +9,7 @@ import { DockerIcon } from "@/components/icons/docker-icon";
 import { Button } from "@/components/ui/button";
 import { ExternalLink } from "@/components/ui/external-link";
 import { SegmentedControl } from "@/components/ui/segmented-control";
-import { isNative } from "@/constants/platform";
+import { getIsElectron, isNative, isWeb } from "@/constants/platform";
 import { getAddHostCapabilities } from "@/hosts/add-host";
 import { openExternalUrl } from "@/utils/open-external-url";
 import { CommandBlock } from "./command-block";
@@ -80,6 +80,10 @@ function InstallPanel({
   active: boolean;
 }) {
   const steps = installSteps(method, {
+    hostname:
+      isWeb && !getIsElectron() && typeof window !== "undefined"
+        ? window.location.hostname
+        : undefined,
     canScan: getAddHostCapabilities().scan,
     onPhone: isNative,
   });
@@ -112,7 +116,9 @@ function Step({ step, number, testID }: { step: InstallStep; number: number; tes
       <Text style={styles.stepNumber}>{number}</Text>
       <View style={styles.stepBody}>
         <View style={styles.stepLine}>
-          <Text style={styles.stepText}>{t(step.textKey, { label })}</Text>
+          <Text style={styles.stepText}>
+            {t(step.textKey, { label, linkField: step.linkField })}
+          </Text>
           {detail?.kind === "guide" ? (
             <ExternalLink
               href={detail.href}

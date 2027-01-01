@@ -1716,7 +1716,8 @@ export const ar: TranslationResources = {
       toasts: {
         hostDisconnected: "Host غير متصل",
         removeFailed: "فشل في إزالة بعض مساحات العمل",
-        linkedWorktree: "أرشف شجرة العمل المرتبطة «{{name}}» بشكل منفصل قبل إزالة المشروع. لم تتغير أي ملفات.",
+        linkedWorktree:
+          "أرشف شجرة العمل المرتبطة «{{name}}» بشكل منفصل قبل إزالة المشروع. لم تتغير أي ملفات.",
         updateHostToRemove: "قم بتحديث Host لإزالة المشاريع.",
       },
       empty: {
@@ -2197,6 +2198,8 @@ export const ar: TranslationResources = {
       npm: {
         install: "ثبّت BySpace على جهاز الكمبيوتر",
         start: "شغّله",
+        localInvite: "إذا كنت مالك هذا المضيف، فنفّذ هذا الأمر في طرفية خاصة",
+        pasteLocalInvite: "اختر «{{label}}» والصق قيمة {{linkField}}. لا تشارك الرابط مع أحد.",
         getPairingLink: "فعّل الترحيل للحصول على رابط دعوة",
         getQrCode: "فعّل الترحيل للحصول على رمز QR",
       },
@@ -3166,7 +3169,8 @@ export const ar: TranslationResources = {
   },
   providerUsage: {
     checkUsage: "التحقق من الاستخدام",
-    emptyExplicit: "تفعيل التحقق من الاستخدام لا يضيف مصادر. يتحقق هذا المضيف فقط من المصادر المدرجة في daemon.usage.sources.",
+    emptyExplicit:
+      "تفعيل التحقق من الاستخدام لا يضيف مصادر. يتحقق هذا المضيف فقط من المصادر المدرجة في daemon.usage.sources.",
     checkUsageHint: "ينطبق على {{host}} على جميع الأجهزة",
     off: "التحقق من الاستخدام متوقف على {{host}}.",
     turnOn: "تشغيل",

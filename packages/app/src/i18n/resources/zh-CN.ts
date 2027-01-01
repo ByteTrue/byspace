@@ -2137,6 +2137,8 @@ export const zhCN: TranslationResources = {
       npm: {
         install: "在电脑上安装 BySpace",
         start: "启动",
+        localInvite: "如果你是主机所有者，请在本机的私密终端中运行此命令",
+        pasteLocalInvite: "选择“{{label}}”，粘贴 {{linkField}} 的值。请勿分享此链接。",
         getPairingLink: "启用中继以获取邀请链接",
         getQrCode: "启用中继以获取二维码",
       },

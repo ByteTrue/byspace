@@ -1679,7 +1679,8 @@ export const fr: TranslationResources = {
       toasts: {
         hostDisconnected: "L’hôte n’est pas connecté",
         removeFailed: "Impossible de retirer certains espaces de travail",
-        linkedWorktree: "Archivez séparément l’arbre de travail « {{name}} » avant de retirer ce projet. Aucun fichier n’a été modifié.",
+        linkedWorktree:
+          "Archivez séparément l’arbre de travail « {{name}} » avant de retirer ce projet. Aucun fichier n’a été modifié.",
         updateHostToRemove: "Mettez à jour l’hôte pour retirer des projets.",
       },
       empty: {
@@ -2188,6 +2189,10 @@ export const fr: TranslationResources = {
       npm: {
         install: "Installez BySpace sur votre ordinateur",
         start: "Lancez-le",
+        localInvite:
+          "Si vous êtes propriétaire de cet hôte, exécutez cette commande dans un terminal privé",
+        pasteLocalInvite:
+          "Sélectionnez « {{label}} » et collez la valeur de {{linkField}}. Gardez ce lien privé.",
         getPairingLink: "Activez le relais pour obtenir un lien d’invitation",
         getQrCode: "Activez le relais pour obtenir un code QR",
       },
@@ -3180,7 +3185,8 @@ export const fr: TranslationResources = {
   },
   providerUsage: {
     checkUsage: "Vérifier l’utilisation",
-    emptyExplicit: "Activer le suivi de la consommation n’ajoute aucune source. Cet hôte consulte uniquement les sources de daemon.usage.sources.",
+    emptyExplicit:
+      "Activer le suivi de la consommation n’ajoute aucune source. Cet hôte consulte uniquement les sources de daemon.usage.sources.",
     checkUsageHint: "S’applique à {{host}} sur tous les appareils",
     off: "L’utilisation est désactivée sur {{host}}.",
     turnOn: "Activer",
@@ -4354,7 +4360,8 @@ export const fr: TranslationResources = {
       codexProfile: "Profil Codex",
       managedDefault: "Profil par défaut de BySpace",
       managedInstance: "Profil distinct de cette instance",
-      separateProfile: "La connexion et les paramètres sont indépendants du profil par défaut de la CLI Codex.",
+      separateProfile:
+        "La connexion et les paramètres sont indépendants du profil par défaut de la CLI Codex.",
       providerDetails: "Détails du fournisseur {{name}}",
       enableProvider: "Activer {{name}}",
       reorderProvider: "Réorganiser {{name}}",

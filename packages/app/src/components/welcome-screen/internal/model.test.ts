@@ -65,6 +65,34 @@ describe("connect buttons", () => {
 });
 
 describe("install steps", () => {
+  it("shows a private same-origin invite command for a local browser", () => {
+    for (const [hostname, link] of [
+      ["localhost", "links.local"],
+      ["127.0.0.1", "links.localIPv4"],
+    ]) {
+      const steps = installSteps("npm", { canScan: false, onPhone: false, hostname });
+      expect(steps.map((step) => step.textKey)).toEqual([
+        "onboarding.install.npm.localInvite",
+        "onboarding.install.npm.pasteLocalInvite",
+      ]);
+      expect(steps[0].detail).toEqual({
+        kind: "copy",
+        text: "byspace access invite --add-device owner --expires 10m",
+      });
+      expect(steps[1].linkField).toBe(link);
+    }
+  });
+
+  it("keeps local owner instructions out of remote and phone setup", () => {
+    for (const context of [
+      { hostname: "localhost.example.org", onPhone: false },
+      { hostname: "localhost", onPhone: true },
+    ]) {
+      expect(
+        installSteps("npm", { ...context, canScan: false }).some((step) => step.linkField),
+      ).toBe(false);
+    }
+  });
   it("ends the CLI guide in the thing this app can pair with", () => {
     const last = (canScan: boolean, onPhone: boolean) =>
       installSteps("npm", { canScan, onPhone }).at(-1)?.textKey;

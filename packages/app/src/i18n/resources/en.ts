@@ -1662,7 +1662,8 @@ export const en = {
       toasts: {
         hostDisconnected: "Host is not connected",
         removeFailed: "Failed to remove some workspaces",
-        linkedWorktree: "Archive the linked worktree “{{name}}” separately before removing this project. No files were changed.",
+        linkedWorktree:
+          "Archive the linked worktree “{{name}}” separately before removing this project. No files were changed.",
         updateHostToRemove: "Update the host to remove projects.",
       },
       empty: {
@@ -2153,6 +2154,9 @@ export const en = {
       npm: {
         install: "Install BySpace on your computer",
         start: "Start it",
+        localInvite: "If you own this host, run this command in a private terminal",
+        pasteLocalInvite:
+          "Choose “{{label}}” and paste the value of {{linkField}}. Keep it private.",
         getPairingLink: "Enable the relay to get an invite link",
         getQrCode: "Enable the relay to get a QR code",
       },
@@ -3114,7 +3118,8 @@ export const en = {
   },
   providerUsage: {
     checkUsage: "Check usage",
-    emptyExplicit: "Turning on “Check usage” does not add sources. This host checks only those listed in daemon.usage.sources.",
+    emptyExplicit:
+      "Turning on “Check usage” does not add sources. This host checks only those listed in daemon.usage.sources.",
     checkUsageHint: "Applies to {{host}} on every device",
     off: "Usage is off on {{host}}.",
     turnOn: "Turn on",
@@ -4266,7 +4271,8 @@ export const en = {
       codexProfile: "Codex profile",
       managedDefault: "Default BySpace profile",
       managedInstance: "Separate instance profile",
-      separateProfile: "This profile uses its own login and settings. It does not inherit the default Codex CLI profile.",
+      separateProfile:
+        "This profile uses its own login and settings. It does not inherit the default Codex CLI profile.",
       providerDetails: "{{name}} provider details",
       enableProvider: "Enable {{name}}",
       reorderProvider: "Reorder {{name}}",

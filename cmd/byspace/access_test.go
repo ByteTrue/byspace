@@ -560,6 +560,9 @@ func TestAccessLocalInviteAndSessionEviction(t *testing.T) {
 	if local != "tcp://"+strings.Replace(addr, "127.0.0.1", "localhost", 1)+"?invite="+offer["token"].(string) {
 		t.Fatal("missing explicit local only connection URI")
 	}
+	if offer["links"].(record)["localIPv4"] != "tcp://"+addr+"?invite="+offer["token"].(string) {
+		t.Fatal("missing same-origin invite for a browser opened on 127.0.0.1")
+	}
 	owner, _ := invited(t, addr, offer["token"])
 	guest, login := invited(t, addr, f.ok("access", "invite", "--account", "Guest")["token"])
 	id := login["currentAccount"].(record)["id"]

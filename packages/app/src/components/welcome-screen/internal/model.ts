@@ -55,10 +55,13 @@ export interface InstallStep {
   textKey: string;
   /** The label of the control the step names, so the step always matches what the user will see. */
   mentionsKey?: string;
+  linkField?: "links.local" | "links.localIPv4";
   detail?: InstallStepDetail;
 }
 
 export interface InstallContext {
+  /** Browser hostname, omitted on native and desktop. */
+  hostname?: string;
   /** The app has a QR scanner, so pairing ends in a code to scan instead of a link to paste. */
   canScan: boolean;
   /** The app runs on a phone, where a download would land on the wrong device. */
@@ -67,10 +70,26 @@ export interface InstallContext {
 
 export function installSteps(
   method: InstallMethod,
-  { canScan, onPhone }: InstallContext,
+  { canScan, onPhone, hostname }: InstallContext,
 ): InstallStep[] {
   switch (method) {
     case "npm":
+      if (!onPhone && !canScan && (hostname === "localhost" || hostname === "127.0.0.1")) {
+        return [
+          {
+            textKey: "onboarding.install.npm.localInvite",
+            detail: {
+              kind: "copy",
+              text: "byspace access invite --add-device owner --expires 10m",
+            },
+          },
+          {
+            textKey: "onboarding.install.npm.pasteLocalInvite",
+            mentionsKey: "pairing.connectionMethods.pasteLink.title",
+            linkField: hostname === "localhost" ? "links.local" : "links.localIPv4",
+          },
+        ];
+      }
       return [
         {
           textKey: "onboarding.install.npm.install",

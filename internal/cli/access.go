@@ -135,8 +135,10 @@ func access(ctx context.Context, o options) (result, error) {
 				key := "direct"
 				if ip.IsLoopback() {
 					key = "local"
-					// The browser on localhost must keep the same Origin on connect.
+					// Both spellings share one invitation. A browser must connect
+					// using the same host spelling as its page's Origin.
 					if host == "127.0.0.1" {
+						links["localIPv4"] = "tcp://" + addr + "?invite=" + out["token"].(string)
 						addr = net.JoinHostPort("localhost", port)
 					}
 				}

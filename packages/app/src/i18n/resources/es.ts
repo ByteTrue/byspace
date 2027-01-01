@@ -1673,7 +1673,8 @@ export const es: TranslationResources = {
       toasts: {
         hostDisconnected: "Hostno está conectado",
         removeFailed: "No se pudieron eliminar algunos espacios de trabajo",
-        linkedWorktree: "Archiva por separado el árbol de trabajo «{{name}}» antes de quitar este proyecto. No se modificó ningún archivo.",
+        linkedWorktree:
+          "Archiva por separado el árbol de trabajo «{{name}}» antes de quitar este proyecto. No se modificó ningún archivo.",
         updateHostToRemove: "Actualiza el host para eliminar proyectos.",
       },
       empty: {
@@ -2164,6 +2165,10 @@ export const es: TranslationResources = {
       npm: {
         install: "Instala BySpace en tu ordenador",
         start: "Inícialo",
+        localInvite:
+          "Si eres el propietario de este host, ejecuta este comando en una terminal privada",
+        pasteLocalInvite:
+          "Elige «{{label}}» y pega el valor de {{linkField}}. No compartas el enlace.",
         getPairingLink: "Activa el relay para obtener un enlace de invitación",
         getQrCode: "Activa el relay para obtener un código QR",
       },
@@ -3150,7 +3155,8 @@ export const es: TranslationResources = {
   },
   providerUsage: {
     checkUsage: "Consultar uso",
-    emptyExplicit: "Activar la consulta de uso no añade fuentes. Este host solo consulta las que figuran en daemon.usage.sources.",
+    emptyExplicit:
+      "Activar la consulta de uso no añade fuentes. Este host solo consulta las que figuran en daemon.usage.sources.",
     checkUsageHint: "Se aplica a {{host}} en todos los dispositivos",
     off: "El uso está desactivado en {{host}}.",
     turnOn: "Activar",
@@ -4271,7 +4277,8 @@ export const es: TranslationResources = {
       codexProfile: "Perfil de Codex",
       managedDefault: "Perfil predeterminado de BySpace",
       managedInstance: "Perfil independiente de la instancia",
-      separateProfile: "El inicio de sesión y la configuración son independientes del perfil predeterminado de la CLI de Codex.",
+      separateProfile:
+        "El inicio de sesión y la configuración son independientes del perfil predeterminado de la CLI de Codex.",
       providerDetails: "Detalles del proveedor{{name}}",
       enableProvider: "Habilitar{{name}}",
       reorderProvider: "Reordenar {{name}}",

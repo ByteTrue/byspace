@@ -1668,7 +1668,8 @@ export const ja: TranslationResources = {
       toasts: {
         hostDisconnected: "ホストが接続されていません",
         removeFailed: "一部のワークスペースの削除に失敗しました",
-        linkedWorktree: "このプロジェクトを削除する前に、関連するワークツリー「{{name}}」を個別にアーカイブしてください。ファイルは変更されていません。",
+        linkedWorktree:
+          "このプロジェクトを削除する前に、関連するワークツリー「{{name}}」を個別にアーカイブしてください。ファイルは変更されていません。",
         updateHostToRemove: "プロジェクトを削除するにはホストを更新してください。",
       },
       empty: {
@@ -2155,6 +2156,9 @@ export const ja: TranslationResources = {
       npm: {
         install: "コンピューターに BySpace をインストール",
         start: "起動する",
+        localInvite: "このホストの所有者は、他の人に見られない端末でこのコマンドを実行してください",
+        pasteLocalInvite:
+          "「{{label}}」を選び、{{linkField}} の値を貼り付けます。リンクは共有しないでください。",
         getPairingLink: "リレーを有効にして招待リンクを取得",
         getQrCode: "リレーを有効にして QR コードを取得",
       },
@@ -3133,7 +3137,8 @@ export const ja: TranslationResources = {
   },
   providerUsage: {
     checkUsage: "使用状況を確認",
-    emptyExplicit: "使用量チェックを有効にしても、ソースは追加されません。このホストは daemon.usage.sources に登録されたソースだけを確認します。",
+    emptyExplicit:
+      "使用量チェックを有効にしても、ソースは追加されません。このホストは daemon.usage.sources に登録されたソースだけを確認します。",
     checkUsageHint: "すべてのデバイスで {{host}} に適用",
     off: "{{host}} の使用状況確認はオフです。",
     turnOn: "オンにする",
@@ -4248,7 +4253,8 @@ export const ja: TranslationResources = {
       codexProfile: "Codex プロファイル",
       managedDefault: "BySpace の既定プロファイル",
       managedInstance: "インスタンス専用プロファイル",
-      separateProfile: "ログインと設定は独立しており、Codex CLI の既定プロファイルを引き継ぎません。",
+      separateProfile:
+        "ログインと設定は独立しており、Codex CLI の既定プロファイルを引き継ぎません。",
       providerDetails: "{{name}}プロバイダーの詳細",
       enableProvider: "{{name}}を有効にする",
       reorderProvider: "{{name}} を並べ替え",

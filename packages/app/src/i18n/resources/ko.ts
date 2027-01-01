@@ -1665,7 +1665,8 @@ export const ko: TranslationResources = {
       toasts: {
         hostDisconnected: "호스트가 연결되어 있지 않습니다",
         removeFailed: "일부 워크스페이스를 제거하지 못했습니다",
-        linkedWorktree: "프로젝트를 제거하기 전에 연결된 작업 트리 “{{name}}”을 별도로 보관하세요. 변경된 파일이 없습니다.",
+        linkedWorktree:
+          "프로젝트를 제거하기 전에 연결된 작업 트리 “{{name}}”을 별도로 보관하세요. 변경된 파일이 없습니다.",
         updateHostToRemove: "프로젝트를 제거하려면 호스트를 업데이트하세요.",
       },
       empty: {
@@ -2159,6 +2160,9 @@ export const ko: TranslationResources = {
       npm: {
         install: "컴퓨터에 BySpace 설치",
         start: "시작하기",
+        localInvite: "이 호스트의 소유자라면 비공개 터미널에서 이 명령을 실행하세요",
+        pasteLocalInvite:
+          "‘{{label}}’을 선택하고 {{linkField}} 값을 붙여넣으세요. 링크를 공유하지 마세요.",
         getPairingLink: "릴레이를 켜고 초대 링크 받기",
         getQrCode: "릴레이를 켜고 QR 코드 받기",
       },
@@ -3124,7 +3128,8 @@ export const ko: TranslationResources = {
   },
   providerUsage: {
     checkUsage: "사용량 확인",
-    emptyExplicit: "사용량 확인을 켜도 출처가 추가되지 않습니다. 이 호스트는 daemon.usage.sources에 등록된 출처만 확인합니다.",
+    emptyExplicit:
+      "사용량 확인을 켜도 출처가 추가되지 않습니다. 이 호스트는 daemon.usage.sources에 등록된 출처만 확인합니다.",
     checkUsageHint: "모든 기기에서 {{host}}에 적용",
     off: "{{host}}의 사용량 확인이 꺼져 있습니다.",
     turnOn: "켜기",
@@ -4274,7 +4279,8 @@ export const ko: TranslationResources = {
       codexProfile: "Codex 프로필",
       managedDefault: "BySpace 기본 프로필",
       managedInstance: "인스턴스 전용 프로필",
-      separateProfile: "로그인과 설정은 별도로 관리되며 Codex CLI의 기본 프로필을 상속하지 않습니다.",
+      separateProfile:
+        "로그인과 설정은 별도로 관리되며 Codex CLI의 기본 프로필을 상속하지 않습니다.",
       providerDetails: "{{name}} 프로바이더 세부 정보",
       enableProvider: "{{name}} 활성화",
       reorderProvider: "{{name}} 순서 변경",
