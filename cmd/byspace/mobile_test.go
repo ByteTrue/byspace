@@ -68,8 +68,9 @@ func TestMobilePushRevocationAfterRestart(t *testing.T) {
 }
 
 func TestMobileTerminalNeedsInput(t *testing.T) {
+	command, args := "/bin/sh", []string{"-c", `printf '\033]7501;state=blocked:kind=permission\007'; read dummy`}
 	if runtime.GOOS == "windows" {
-		t.Skip("POSIX printf fixture")
+		command, args = windowsTerminalProbe(t), []string{"attention"}
 	}
 	f, addr := startPrivate(t)
 	owner, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
@@ -79,7 +80,7 @@ func TestMobileTerminalNeedsInput(t *testing.T) {
 	send(t, phone, record{"type": "session", "message": record{"type": "client_heartbeat", "deviceType": "mobile", "appVisible": true, "lastActivityAt": time.Now().UTC().Format(time.RFC3339Nano)}})
 	sub := rpc(t, phone, record{"type": "session.events.set_subscription.request", "events": []string{"terminal_attention_required"}, "notifications": true}, "session.events.set_subscription.response")
 	owner.SetReadDeadline(time.Now().Add(25 * time.Second))
-	created := rpc(t, owner, record{"type": "create_terminal_request", "workspaceId": w["id"], "command": "/bin/sh", "args": []string{"-c", `printf '\033]7501;state=blocked:kind=permission\007'; read dummy`}}, "create_terminal_response")
+	created := rpc(t, owner, record{"type": "create_terminal_request", "workspaceId": w["id"], "command": command, "args": args}, "create_terminal_response")
 	if created["error"] != nil {
 		t.Fatal(created)
 	}
