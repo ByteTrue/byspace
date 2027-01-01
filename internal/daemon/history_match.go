@@ -1,6 +1,11 @@
 package daemon
 
-import "strings"
+import (
+	"strings"
+
+	"golang.org/x/text/cases"
+	"golang.org/x/text/language"
+)
 
 // Match classes follow packages/protocol/src/search/text-match.ts, best first.
 const (
@@ -88,11 +93,15 @@ func historyToken(token, text string) int {
 }
 
 func historyClass(tokens []string, fields ...string) int {
+	return historyClassWithLower(tokens, fields, strings.ToLower)
+}
+
+func historyClassWithLower(tokens, fields []string, lower func(string) string) int {
 	worst := historyWord
 	for _, token := range tokens {
 		best := historyMiss
 		for _, field := range fields {
-			best = min(best, historyToken(token, strings.ToLower(field)))
+			best = min(best, historyToken(token, lower(field)))
 			if best == historyWord {
 				break
 			}
@@ -103,4 +112,14 @@ func historyClass(tokens []string, fields ...string) int {
 		worst = max(worst, best)
 	}
 	return worst
+}
+
+func prepareHistoryNameQuery(query string) func(...string) bool {
+	// Only passive history names use full Unicode lowercase on both sides.
+	// Keep the caser local to this list read and leave timeline folding alone.
+	lower := cases.Lower(language.Und).String
+	tokens := strings.Fields(lower(query))
+	return func(fields ...string) bool {
+		return historyClassWithLower(tokens, fields, lower) != historyMiss
+	}
 }

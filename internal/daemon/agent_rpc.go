@@ -27,7 +27,10 @@ func (a *access) agentList(r agentRead) (result, error) {
 	// Snapshot reads use sorted cursors. Never cap a sync delta at the snapshot
 	// page size, since doing so would acknowledge unseen changes.
 	snapshot := r.Type == "fetch_agents_request" && r.Sync == nil && !r.Filter.IncludeBackground
-	tokens := strings.Fields(strings.ToLower(r.Search))
+	var matchesHistoryName func(...string) bool
+	if r.Type == "fetch_agent_history_request" {
+		matchesHistoryName = prepareHistoryNameQuery(r.Search)
+	}
 	entries := []result{}
 	removals := []result{}
 	for rows.Next() {
@@ -67,8 +70,8 @@ func (a *access) agentList(r agentRead) (result, error) {
 		if !strings.Contains(text, normalizeSearch(r.Filter.Query)) {
 			continue
 		}
-		if r.Type == "fetch_agent_history_request" {
-			if agent["internal"] == true || historyClass(tokens, fields...) == historyMiss {
+		if matchesHistoryName != nil {
+			if agent["internal"] == true || !matchesHistoryName(fields...) {
 				continue
 			}
 		} else if !strings.Contains(text, normalizeSearch(r.Search)) {
