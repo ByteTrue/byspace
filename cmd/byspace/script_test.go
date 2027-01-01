@@ -172,11 +172,12 @@ func TestScriptTerminalClosePublishesStop(t *testing.T) {
 }
 
 func TestScriptWorktreeLifecycle(t *testing.T) {
+	config := `{"worktree":{"setup":["echo first; echo ready > prepared","read value < prepared && echo $value-$BYSPACE_WORKTREE_PORT"],"teardown":"echo clean; exit 9"}}`
 	if runtime.GOOS == "windows" {
-		t.Skip("POSIX fixture")
+		config = `{"worktree":{"setup":["echo first& echo ready>prepared","@echo off& for /f %i in (prepared) do echo %i-%BYSPACE_WORKTREE_PORT%"],"teardown":"echo clean& exit /b 9"}}`
 	}
 	f := newWorktreeFixture(t)
-	f.write("byspace.json", `{"worktree":{"setup":["echo first; echo ready > prepared","read value < prepared && echo $value-$BYSPACE_WORKTREE_PORT"],"teardown":"echo clean; exit 9"}}`)
+	f.write("byspace.json", config)
 	f.git("add", "byspace.json")
 	f.git("commit", "-m", "fixture")
 	w := f.create(record{"kind": "worktree", "cwd": f.root, "worktreeSlug": "setup"})
@@ -197,7 +198,10 @@ func TestScriptWorktreeLifecycle(t *testing.T) {
 		v := status()
 		if v["status"] == "completed" {
 			t.Log(v)
-			if !strings.Contains(v["detail"].(record)["commands"].([]any)[1].(record)["log"].(string), "ready-") || len(v["detail"].(record)["commands"].([]any)) != 2 {
+			detail := v["detail"].(record)
+			commands := detail["commands"].([]any)
+			port, _ := detail["port"].(float64)
+			if len(commands) != 2 || port <= 0 || strings.TrimSpace(commands[1].(record)["log"].(string)) != fmt.Sprintf("ready-%.0f", port) {
 				t.Fatal(v)
 			}
 			break
@@ -220,17 +224,18 @@ func TestScriptWorktreeLifecycle(t *testing.T) {
 	if got["directoryLeftBehind"] == nil || got["removedDirectory"] == true {
 		t.Fatal(got)
 	}
-	if b, e := os.ReadFile(filepath.Join(w["workspaceDirectory"].(string), "prepared")); e != nil || string(b) != "ready\n" {
+	if b, e := os.ReadFile(filepath.Join(w["workspaceDirectory"].(string), "prepared")); e != nil || strings.ReplaceAll(string(b), "\r\n", "\n") != "ready\n" {
 		t.Fatal(e)
 	}
 }
 
 func TestScriptSetupApprovedAtCreation(t *testing.T) {
+	config := `{"worktree":{"setup":["echo boot","exit 4","echo skipped"],"teardown":"echo cleaned"}}`
 	if runtime.GOOS == "windows" {
-		t.Skip("POSIX fixture")
+		config = `{"worktree":{"setup":["echo boot","exit /b 4","echo skipped"],"teardown":"echo cleaned"}}`
 	}
 	f := newWorktreeFixture(t)
-	f.write("byspace.json", `{"worktree":{"setup":["echo boot","exit 4","echo skipped"],"teardown":"echo cleaned"}}`)
+	f.write("byspace.json", config)
 	f.git("add", "byspace.json")
 	f.git("commit", "-m", "fixture")
 	f.approve("@setup")
@@ -255,7 +260,7 @@ func TestScriptSetupApprovedAtCreation(t *testing.T) {
 		t.Fatal(v)
 	}
 	clean := f.ok("script", "status", "@teardown", "--workspace", id)["snapshot"].(record)
-	if clean["status"] != "completed" || clean["detail"].(record)["commands"].([]any)[0].(record)["log"] != "cleaned\n" {
+	if clean["status"] != "completed" || strings.ReplaceAll(clean["detail"].(record)["commands"].([]any)[0].(record)["log"].(string), "\r\n", "\n") != "cleaned\n" {
 		t.Fatal(clean)
 	}
 	t.Log(clean)
@@ -368,11 +373,12 @@ func TestScriptServiceArchive(t *testing.T) {
 }
 
 func TestScriptApprovedWorktreeTerminal(t *testing.T) {
+	config := `{"worktree":{"setup":"echo ready > prepared","terminals":[{"name":"Fixture","command":"read value < prepared && echo $value-$BYSPACE_BRANCH_NAME; read x"}]}}`
 	if runtime.GOOS == "windows" {
-		t.Skip("POSIX fixture")
+		config = `{"worktree":{"setup":"echo ready>prepared","terminals":[{"name":"Fixture","command":"@echo off& for /f %i in (prepared) do echo %i-%BYSPACE_BRANCH_NAME%& pause"}]}}`
 	}
 	f := newWorktreeFixture(t)
-	f.write("byspace.json", `{"worktree":{"setup":"echo ready > prepared","terminals":[{"name":"Fixture","command":"read value < prepared && echo $value-$BYSPACE_BRANCH_NAME; read x"}]}}`)
+	f.write("byspace.json", config)
 	f.git("add", "byspace.json")
 	f.git("commit", "-m", "fixture")
 	f.approve("@setup")
