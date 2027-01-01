@@ -83,7 +83,11 @@ func fetchUsage(ctx context.Context, home, id, instance, profile string, account
 		return []result{usageRow(id, "", "Muse Code", museQuota(data))}
 	}
 	stdout, err := cmd.StdoutPipe()
-	if err != nil || cmd.Start() != nil {
+	if err != nil {
+		return failed("Unable to start usage command")
+	}
+	wait, err := startProviderProcess(ctx, cmd)
+	if err != nil {
 		return failed("Unable to start usage command")
 	}
 	const limit = 4 << 20
@@ -93,7 +97,7 @@ func fetchUsage(ctx context.Context, home, id, instance, profile string, account
 	if err != nil || len(raw) > limit {
 		cmd.Process.Kill()
 	}
-	if cmd.Wait() != nil || err != nil || len(raw) > limit {
+	if wait() != nil || err != nil || len(raw) > limit {
 		return failed("Usage command failed")
 	}
 	var data result
@@ -116,10 +120,11 @@ func museUsage(ctx context.Context, cmd *exec.Cmd) (result, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := cmd.Start(); err != nil {
+	wait, err := startProviderProcess(ctx, cmd)
+	if err != nil {
 		return nil, err
 	}
-	defer func() { cmd.Process.Kill(); cmd.Wait() }()
+	defer func() { cmd.Process.Kill(); wait() }()
 	stop := context.AfterFunc(ctx, func() { out.Close() })
 	defer stop()
 	dec := json.NewDecoder(io.LimitReader(out, 4<<20))

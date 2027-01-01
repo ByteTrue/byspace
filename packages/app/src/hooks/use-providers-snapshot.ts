@@ -29,6 +29,23 @@ export type ProvidersSnapshotClient = Pick<
 
 export type SelectorOpenRefetchDecision = "refetch-stale" | "refetch-always";
 
+// A passive snapshot can report an installed tool before it has been asked
+// for models. An explicitly empty catalog is already a completed answer.
+export function missingSelectorCatalogs(
+  entries: ProviderSnapshotEntry[] | undefined,
+  fixedProvider?: AgentProvider | null,
+): AgentProvider[] {
+  return (entries ?? [])
+    .filter(
+      (entry) =>
+        entry.enabled &&
+        entry.status === "ready" &&
+        entry.models == null &&
+        (!fixedProvider || entry.provider === fixedProvider),
+    )
+    .map((entry) => entry.provider);
+}
+
 export function selectorOpenRefetchDecision(input: {
   entries: ProviderSnapshotEntry[] | undefined;
   selectedProvider: AgentProvider | null | undefined;
@@ -123,7 +140,11 @@ export function useProvidersSnapshot(
       });
     },
   });
-  const { mutateAsync: refreshSnapshot, isPending: isRefreshing } = refreshMutation;
+  const {
+    mutate: requestCatalogs,
+    mutateAsync: refreshSnapshot,
+    isPending: isRefreshing,
+  } = refreshMutation;
 
   const refresh = useCallback(
     async (providers?: AgentProvider[]) => {
@@ -134,6 +155,14 @@ export function useProvidersSnapshot(
 
   const refetchIfStale = useCallback(
     (selectedProvider?: AgentProvider | null, refetchOptions?: { fixedProvider?: boolean }) => {
+      const missing = missingSelectorCatalogs(
+        snapshotQuery.data?.entries,
+        refetchOptions?.fixedProvider ? selectedProvider : null,
+      );
+      if (missing.length > 0) {
+        if (!isRefreshing) requestCatalogs(missing);
+        return;
+      }
       const decision = selectorOpenRefetchDecision({
         entries: snapshotQuery.data?.entries,
         selectedProvider,
@@ -146,7 +175,14 @@ export function useProvidersSnapshot(
       }
       void queryClient.refetchQueries({ queryKey, type: "active", stale: true });
     },
-    [queryClient, queryKey, snapshotQuery.data?.entries, supportsBundledGoose],
+    [
+      queryClient,
+      queryKey,
+      snapshotQuery.data?.entries,
+      supportsBundledGoose,
+      isRefreshing,
+      requestCatalogs,
+    ],
   );
 
   return {

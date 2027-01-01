@@ -211,7 +211,8 @@ func startStdio(ctx context.Context, cancel context.CancelFunc, cmd *exec.Cmd, p
 		in.Close()
 		return nil, err
 	}
-	if err = cmd.Start(); err != nil {
+	wait, err := startProviderProcess(ctx, cmd)
+	if err != nil {
 		cancel()
 		in.Close()
 		out.Close()
@@ -238,7 +239,7 @@ func startStdio(ctx context.Context, cancel context.CancelFunc, cmd *exec.Cmd, p
 	go func() {
 		defer close(c.done)
 		defer close(c.messages)
-		defer cmd.Wait()
+		defer wait()
 		defer cancel()
 		scan := bufio.NewScanner(out)
 		scan.Buffer(make([]byte, 65536), 16<<20)

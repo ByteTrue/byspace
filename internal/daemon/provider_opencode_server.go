@@ -86,7 +86,8 @@ func startOpenCode(ctx, parent context.Context, path, home, instance string) (*o
 		cancel()
 		return nil, e
 	}
-	if e = cmd.Start(); e != nil {
+	wait, e := startProviderProcess(run, cmd)
+	if e != nil {
 		cancel()
 		stdout.Close()
 		return nil, e
@@ -94,7 +95,7 @@ func startOpenCode(ctx, parent context.Context, path, home, instance string) (*o
 	ready := make(chan struct{})
 	go func() {
 		defer close(s.done)
-		defer cmd.Wait()
+		defer wait()
 		defer cancel()
 		scan := bufio.NewScanner(stdout)
 		for scan.Scan() {

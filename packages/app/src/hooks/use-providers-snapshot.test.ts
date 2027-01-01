@@ -17,6 +17,7 @@ import {
   providersSnapshotQueryKey,
   refreshAndApplyProvidersSnapshot,
   selectorOpenRefetchDecision,
+  missingSelectorCatalogs,
   type ProvidersSnapshotClient,
 } from "./use-providers-snapshot";
 
@@ -675,6 +676,20 @@ describe("applyProvidersSnapshotUpdate", () => {
 });
 
 describe("selectorOpenRefetchDecision", () => {
+  it("requests missing catalogs only for ready providers visible in this picker", () => {
+    const entries: ProviderSnapshotEntry[] = [
+      codexEntry("ready", [readyCodexModel]),
+      { provider: "opencode", status: "ready", enabled: true },
+      { provider: "pi", status: "ready", enabled: true },
+      { provider: "omp", status: "ready", enabled: false },
+      { provider: "claude", status: "unavailable", enabled: true },
+      { provider: "copilot", status: "ready", enabled: true, models: [] },
+    ];
+    expect(missingSelectorCatalogs(entries)).toEqual(["opencode", "pi"]);
+    expect(missingSelectorCatalogs(entries, "pi")).toEqual(["pi"]);
+    expect(missingSelectorCatalogs(entries, "codex")).toEqual([]);
+  });
+
   it("rechecks external Goose configuration when the combined picker can show Goose", () => {
     const goose: ProviderSnapshotEntry = { provider: "goose", enabled: true, status: "ready" };
     const entries = [codexEntry("ready", [readyCodexModel]), goose];
