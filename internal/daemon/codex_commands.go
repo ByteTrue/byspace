@@ -93,11 +93,24 @@ func promptCommands(home string) []result {
 	return commands
 }
 
-// The draft cannot choose an arbitrary path to query. Only an established
-// managed session can ask its own provider to enumerate workspace skills.
-func (a *access) sessionCommands(p *peer, agent, out result) {
-	provider := str(agent["provider"])
-	cwd := str(agent["cwd"])
+// A new chat can list commands before it has a session. Never launch a
+// provider for a peer-supplied path outside the registered project roots.
+func (a *access) commandDraftAllowed(p *peer, path string) bool {
+	cwd := filepath.FromSlash(path)
+	if !filepath.IsAbs(cwd) || p.account != a.data.Accounts[0].ID || !a.caller(p).can("workspace.write") {
+		return false
+	}
+	var exists bool
+	return a.db.QueryRow("SELECT EXISTS(SELECT 1 FROM workspaces WHERE cwd=? AND archived IS NULL UNION ALL SELECT 1 FROM projects WHERE root=?)", cwd, cwd).Scan(&exists) == nil && exists
+}
+
+func (a *access) sessionCommands(p *peer, agent, draft, out result) {
+	config := agent
+	if config == nil {
+		config = draft
+	}
+	provider := str(config["provider"])
+	cwd := filepath.FromSlash(str(config["cwd"]))
 	home, e := a.codexDir(provider)
 	if e != nil {
 		out["error"] = e.Error()
@@ -129,9 +142,13 @@ func (a *access) sessionCommands(p *peer, agent, out result) {
 		out["commands"] = commands
 		a.mu.Lock()
 		defer a.mu.Unlock()
-		if a.peers[p] && a.caller(p).can("daemon.read") && a.caller(p).can("workspace.read") && a.activeWorkspace(agent) {
-			p.emit("list_commands_response", out)
+		if !a.peers[p] {
+			return
 		}
+		if !a.caller(p).can("daemon.read") || !a.caller(p).can("workspace.read") || agent != nil && !a.activeWorkspace(agent) || agent == nil && !a.commandDraftAllowed(p, cwd) {
+			out["commands"], out["error"] = []result{}, "Workspace unavailable"
+		}
+		p.emit("list_commands_response", out)
 	}()
 }
 

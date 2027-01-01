@@ -130,9 +130,11 @@ func (a *access) skillFrame(p *peer, raw []byte) bool {
 			}
 		}
 		out = result{"requestId": req.RequestID, "agentId": req.AgentID, "commands": commands, "error": nil}
-		if session != nil && a.codexInstance(provider) {
-			a.sessionCommands(p, session, out)
-			return true
+		if a.codexInstance(provider) {
+			if session != nil || a.commandDraftAllowed(p, str(req.DraftConfig["cwd"])) {
+				a.sessionCommands(p, session, req.DraftConfig, out)
+				return true
+			}
 		}
 	case "import_legacy_selection":
 		if _, ok := skillNames(req.Selection); !ok {

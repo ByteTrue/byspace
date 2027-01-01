@@ -301,6 +301,18 @@ func TestAgentScopedCommands(t *testing.T) {
 	if !names["compact"] || !names["goal"] || !names["local-review"] || names["disabled"] || !names["prompts:review-qa"] {
 		t.Fatal(names)
 	}
+	cwd := f.ok("agent", "ls")["entries"].([]any)[0].(record)["agent"].(record)["cwd"].(string)
+	draft := func(dir string) []any {
+		return rpc(t, a, record{"type": "list_commands_request", "agentId": "draft", "draftConfig": record{"provider": "codex", "cwd": filepath.ToSlash(dir)}}, "list_commands_response")["commands"].([]any)
+	}
+	if got := draft(cwd); !reflect.DeepEqual(got, result["commands"]) {
+		t.Fatalf("draft commands: %v", got)
+	}
+	for _, raw := range draft(t.TempDir()) {
+		if raw.(record)["name"] == "local-review" {
+			t.Fatal("unregistered directory queried")
+		}
+	}
 	if r := message(t, a, id, "review", `/prompts:review-qa TASK="observation" child`, "queue"); r["accepted"] != true {
 		t.Fatal(r)
 	}
