@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { queryClient } from "@/data/query-client";
 import type { DaemonClient } from "@byspace/client/internal/daemon-client";
 import type { WorkspaceDescriptorPayload } from "@getpaseo/protocol/messages";
 import {
@@ -34,6 +35,33 @@ function workspace(id: string, projectId = "project"): WorkspaceDescriptorPayloa
     scripts: [],
   };
 }
+
+it("refreshes the affected checkout list on archive and restore, not title edits", () => {
+  const serverId = "worktree-picker";
+  const store = useSessionStore.getState();
+  store.initializeSession(serverId, null as unknown as DaemonClient);
+  const replica = new WorkspaceDirectoryReplica(serverId);
+  const tree = workspace("restored");
+  const key = ["checkout-worktrees", serverId, tree.projectRootPath];
+  const other = ["checkout-worktrees", serverId, "/repo/unrelated"];
+  const remote = ["checkout-worktrees", "other-host", tree.projectRootPath];
+  try {
+    replica.applyDelta({ kind: "upsert", workspace: tree });
+    for (const queryKey of [key, other, remote]) queryClient.setQueryData(queryKey, [tree]);
+    replica.applyDelta({ kind: "upsert", workspace: { ...tree, title: "new title" } });
+    expect(queryClient.getQueryState(key)?.isInvalidated).toBe(false);
+    replica.applyDelta({ kind: "remove", id: tree.id });
+    expect(queryClient.getQueryState(key)?.isInvalidated).toBe(true);
+    queryClient.setQueryData(key, []);
+    replica.applyDelta({ kind: "upsert", workspace: tree });
+    expect(queryClient.getQueryState(key)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(other)?.isInvalidated).toBe(false);
+    expect(queryClient.getQueryState(remote)?.isInvalidated).toBe(false);
+  } finally {
+    for (const queryKey of [key, other, remote]) queryClient.removeQueries({ queryKey });
+    store.clearSession(serverId);
+  }
+});
 
 it("commits workspace and project-parent state with filtered removals", () => {
   const serverId = "workspace-replica";

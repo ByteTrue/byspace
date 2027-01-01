@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import type { CheckoutWorktree } from "@getpaseo/protocol/messages";
 import { useHostQuery } from "@/data/host-query";
+import { checkoutWorktreesQueryKey } from "@/git/query-keys";
 
 /** An existing worktree, as the Worktree picker lists it. */
 export interface ExistingWorktree {
@@ -22,7 +23,7 @@ export function useProjectWorktrees(input: {
   const query = useHostQuery({
     serverId,
     dataShape: "list",
-    queryKey: ["checkout-worktrees", serverId, cwd],
+    queryKey: checkoutWorktreesQueryKey(serverId, cwd),
     read: async (hostClient) => {
       if (!cwd) throw new Error("Choose a project");
       return hostClient.listCheckoutWorktrees(cwd);

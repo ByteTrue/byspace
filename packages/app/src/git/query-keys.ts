@@ -22,6 +22,10 @@ type CheckoutQueryKey = readonly unknown[];
 // can share the same long-lived cache policy.
 export const COMMIT_FILE_DIFF_STALE_TIME = 5 * 60_000;
 
+export function checkoutWorktreesQueryKey(serverId: string, cwd: string | null) {
+  return ["checkout-worktrees", serverId, cwd ? canonicalCheckoutCwd(cwd) : null] as const;
+}
+
 export function checkoutStatusQueryKey(serverId: string, cwd: string) {
   return ["checkoutStatus", serverId, canonicalCheckoutCwd(cwd)] as const;
 }
@@ -94,6 +98,7 @@ export async function invalidateCheckoutGitQueriesForServer(
   serverId: string,
 ) {
   const kinds = [
+    "checkout-worktrees",
     "checkoutStatus",
     "checkoutPrStatus",
     "checkoutCommits",

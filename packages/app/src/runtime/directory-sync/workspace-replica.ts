@@ -1,4 +1,6 @@
 import equal from "fast-deep-equal";
+import { queryClient } from "@/data/query-client";
+import { checkoutWorktreesQueryKey } from "@/git/query-keys";
 import type {
   ScriptStatusUpdateMessage,
   SessionOutboundMessage,
@@ -35,11 +37,30 @@ export interface WorkspaceDirectorySnapshot {
 }
 
 interface WorkspaceDeltaBatchState {
+  changedRoots: Set<string>;
   upsertedWorkspaces: Map<string, WorkspaceDescriptor>;
   removedWorkspaceIds: Set<string>;
   upsertedProjects: Map<string, ProjectDescriptor>;
   removedProjectIds: Set<string>;
   mutationsByKey: Map<string, DirectoryReplicaMutation>;
+}
+
+function collectWorktreeChanges(
+  roots: Set<string>,
+  before: WorkspaceDescriptor | undefined,
+  after: WorkspaceDescriptor | undefined,
+): void {
+  if (
+    before?.workspaceKind === after?.workspaceKind &&
+    before?.projectRootPath === after?.projectRootPath &&
+    before?.workspaceDirectory === after?.workspaceDirectory &&
+    before?.branch === after?.branch
+  )
+    return;
+  for (const entry of [before, after]) {
+    if (entry?.workspaceKind === "worktree" && entry.projectRootPath)
+      roots.add(entry.projectRootPath);
+  }
 }
 
 export class WorkspaceDirectoryReplica {
@@ -49,6 +70,15 @@ export class WorkspaceDirectoryReplica {
 
   constructor(private readonly serverId: string) {}
 
+  private refreshWorktrees(roots: Set<string>): void {
+    for (const cwd of roots) {
+      const queryKey = checkoutWorktreesQueryKey(this.serverId, cwd);
+      if (queryClient.getQueryState(queryKey)) {
+        void queryClient.invalidateQueries({ queryKey, exact: true });
+      }
+    }
+  }
+
   applyDelta(delta: WorkspaceDirectoryDelta): DirectoryReplicaMutation[] {
     return this.applyDeltas([delta]);
   }
@@ -56,6 +86,7 @@ export class WorkspaceDirectoryReplica {
   applyDeltas(deltas: readonly WorkspaceDirectoryDelta[]): DirectoryReplicaMutation[] {
     if (deltas.length === 0) return [];
     const batch: WorkspaceDeltaBatchState = {
+      changedRoots: new Set(),
       upsertedWorkspaces: new Map(),
       removedWorkspaceIds: new Set(),
       upsertedProjects: new Map(),
@@ -76,6 +107,7 @@ export class WorkspaceDirectoryReplica {
     if (batch.upsertedWorkspaces.size > 0) {
       store.mergeWorkspaces(this.serverId, batch.upsertedWorkspaces.values());
     }
+    this.refreshWorktrees(batch.changedRoots);
     return Array.from(batch.mutationsByKey.values());
   }
 
@@ -181,6 +213,7 @@ export class WorkspaceDirectoryReplica {
     batch: WorkspaceDeltaBatchState,
   ): void {
     this.applySetupStatus(workspace);
+    collectWorktreeChanges(batch.changedRoots, this.workspaces.get(workspace.id), workspace);
     this.reindexWorkspace(this.workspaces.get(workspace.id), workspace);
     this.workspaces.set(workspace.id, workspace);
     batch.removedWorkspaceIds.delete(workspace.id);
@@ -195,6 +228,7 @@ export class WorkspaceDirectoryReplica {
 
   private recordBatchWorkspaceDelete(workspaceId: string, batch: WorkspaceDeltaBatchState): void {
     const workspace = this.workspaces.get(workspaceId);
+    collectWorktreeChanges(batch.changedRoots, workspace, undefined);
     if (workspace) {
       this.unindexWorkspace(workspace);
     }
@@ -303,13 +337,21 @@ export class WorkspaceDirectoryReplica {
         workspaces.set(workspaceId, workspace);
       }
     }
-    for (const workspace of workspaces.values()) this.applySetupStatus(workspace);
+    const roots = new Set<string>();
+    for (const workspace of workspaces.values()) {
+      this.applySetupStatus(workspace);
+      collectWorktreeChanges(roots, this.workspaces.get(workspace.id), workspace);
+    }
+    for (const [id, workspace] of this.workspaces) {
+      if (!workspaces.has(id)) collectWorktreeChanges(roots, workspace, undefined);
+    }
     this.workspaces = workspaces;
     this.projects = new Map(snapshot.projects);
     this.rebuildProjectIndex();
     const store = useSessionStore.getState();
     store.setWorkspaces(this.serverId, this.workspaces);
     store.setProjects(this.serverId, this.projects.values());
+    this.refreshWorktrees(roots);
   }
 
   private upsertWorkspace(workspace: WorkspaceDescriptor): DirectoryReplicaMutation[] {
@@ -331,19 +373,25 @@ export class WorkspaceDirectoryReplica {
   }
 
   private setWorkspace(workspace: WorkspaceDescriptor): void {
+    const roots = new Set<string>();
+    collectWorktreeChanges(roots, this.workspaces.get(workspace.id), workspace);
     this.applySetupStatus(workspace);
     this.reindexWorkspace(this.workspaces.get(workspace.id), workspace);
     this.workspaces.set(workspace.id, workspace);
     useSessionStore.getState().mergeWorkspaces(this.serverId, [workspace]);
+    this.refreshWorktrees(roots);
   }
 
   private deleteWorkspace(workspaceId: string): void {
     const workspace = this.workspaces.get(workspaceId);
+    const roots = new Set<string>();
+    collectWorktreeChanges(roots, workspace, undefined);
     if (workspace) {
       this.unindexWorkspace(workspace);
     }
     this.workspaces.delete(workspaceId);
     useSessionStore.getState().removeWorkspace(this.serverId, workspaceId);
+    this.refreshWorktrees(roots);
   }
 
   private setProject(project: ProjectDescriptor): void {
