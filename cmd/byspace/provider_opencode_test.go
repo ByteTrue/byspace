@@ -103,6 +103,7 @@ func TestOpenCodeV2History(t *testing.T) {
 func TestOpenCodeV2Conversation(t *testing.T) {
 	events := make(chan string, 8)
 	var changedAgent, changedModel, updatedCommands atomic.Bool
+	var steers atomic.Int32
 	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		dir := r.URL.Query().Get("location[directory]")
 		switch r.Method + " " + r.URL.Path {
@@ -203,11 +204,25 @@ func TestOpenCodeV2Conversation(t *testing.T) {
 			fmt.Fprint(w, `{"data":{}}`)
 		case "POST /api/session/ses_local/prompt":
 			var body struct {
-				Text   string
-				Skills []record
+				Text     string
+				Skills   []record
+				Delivery string
+				Metadata record
 			}
 			if json.NewDecoder(r.Body).Decode(&body) != nil || body.Text == "" {
 				http.Error(w, "prompt", 400)
+				return
+			}
+			if body.Delivery == "steer" {
+				if body.Text == "reject" {
+					http.Error(w, "busy", 409)
+					return
+				}
+				if body.Text != "use @review" || len(body.Skills) != 1 || body.Metadata["paseoClientMessageId"] != "steer-ok" {
+					t.Errorf("bad steer %v", body)
+				}
+				steers.Add(1)
+				fmt.Fprint(w, `{"data":{}}`)
 				return
 			}
 			if body.Text == "again" && (!changedAgent.Load() || !changedModel.Load()) {
@@ -317,6 +332,22 @@ func TestOpenCodeV2Conversation(t *testing.T) {
 		t.Fatal("incorrect dismissal status", last)
 	}
 	message(t, c, id, "third", "hold", "queue")
+	if r := message(t, c, id, "steer-bad", "reject", "steer"); r["accepted"] != false {
+		t.Fatal(r)
+	}
+	for range 2 {
+		if r := message(t, c, id, "steer-ok", "use /review", "steer"); r["disposition"] != "steered" {
+			t.Fatal(r)
+		}
+	}
+	if steers.Load() != 1 {
+		t.Fatal("duplicate steer", steers.Load())
+	}
+	if r := message(t, c, id, "steer-command", "/check two words", "steer"); r["disposition"] != "turn_started" {
+		t.Fatal(r)
+	}
+	awaitProvider(t, c, id, "idle")
+	message(t, c, id, "fourth", "hold", "queue")
 	if out := rpc(t, c, record{"type": "cancel_agent_request", "agentId": id}, "cancel_agent_response"); out["error"] != nil || out["agent"].(record)["status"] != "idle" {
 		t.Fatal(out)
 	}

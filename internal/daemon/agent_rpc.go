@@ -387,7 +387,7 @@ func (a *access) sendAgent(p *peer, r agentRead, raw []byte) {
 			return
 		}
 	case "steer":
-		if a.sessions.running[r.AgentID] != nil {
+		if active := a.sessions.running[r.AgentID]; active != nil && !active.replaceOpenCodeSteer(m) {
 			disposition = "steered"
 		}
 	case "", "interrupt":

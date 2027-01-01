@@ -1,7 +1,9 @@
 package daemon
 
 import (
+	"context"
 	"fmt"
+	"net/http"
 	"time"
 )
 
@@ -87,10 +89,62 @@ func (r *agentRun) controlTurn(text string, done func(string)) {
 }
 func (r *agentRun) finishControl(reason string) {
 	if c := r.control; c != nil {
-		c.timer.Stop()
+		if c.timer != nil {
+			c.timer.Stop()
+		}
 		r.control = nil
 		c.done(reason)
 	}
+}
+
+// OpenCode cannot steer a command. A question dismissal also ends the
+// current execution, so start a replacement only after interruption settles.
+func (r *agentRun) replaceOpenCodeSteer(m prompt) bool {
+	if r.client == nil || r.client.openCode == nil || !r.client.openCode.v2 || len(m.Attachments) > 0 {
+		return false
+	}
+	_, _, cmd := r.client.openCode.commandInput(m.Text)
+	return cmd || len(r.pending) > 0
+}
+
+// Unlike interrupt, a v2 steer is acknowledged by the HTTP response. It
+// must not terminate the SSE reader, even when the provider rejects it.
+func (r *agentRun) steerOpenCode(m prompt, done func(string)) {
+	if r.control != nil || str(object(r.agent["activeTurn"])["turnId"]) == "" {
+		done("Agent busy")
+		return
+	}
+	o := r.client.openCode
+	text, skills := o.skillContent(m.Text, 0, true)
+	body := result{"text": text, "delivery": "steer", "metadata": result{"paseoClientMessageId": m.MessageID}}
+	if len(skills) > 0 {
+		body["skills"] = skills
+	}
+	ctrl := &turnControl{steer: true, done: done}
+	r.control = ctrl
+	r.a.sessions.group.Add(1)
+	go func() {
+		defer r.a.sessions.group.Done()
+		ctx, cancel := context.WithTimeout(o.ctx, 4500*time.Millisecond)
+		defer cancel()
+		response, err := o.requestMethod(ctx, http.MethodPost, "/api/session/"+o.id+"/prompt", body)
+		if response != nil {
+			response.Body.Close()
+		}
+		r.a.mu.Lock()
+		defer r.a.mu.Unlock()
+		if r.control != ctrl {
+			return
+		}
+		switch {
+		case r.disposed:
+			r.finishControl("Agent unavailable")
+		case err != nil:
+			r.finishControl(err.Error())
+		default:
+			r.finishControl("")
+		}
+	}()
 }
 func (a *access) hold(id string, hold bool) error {
 	q, e := a.queueFor(id)
@@ -146,12 +200,12 @@ func (a *access) dispatchPrompt(id, owner string, m prompt, done func(string)) {
 	}
 	run := &agentRun{delegated: m.SourceAgentID != "", a: a, agent: s, text: m.Text, receipt: m.Receipt, attachments: m.Attachments, messageID: m.MessageID, owner: *acct}
 	if active := a.sessions.running[id]; active != nil {
-		if m.ActiveTurnBehavior == "steer" {
+		if m.ActiveTurnBehavior == "steer" && !active.replaceOpenCodeSteer(m) {
 			if len(m.Attachments) > 0 || m.ProviderSwitch != nil {
 				done("Steer cannot change provider context")
 				return
 			}
-			active.controlTurn(m.Text, func(reason string) {
+			ack := func(reason string) {
 				if reason == "" {
 					item := run.userMessage()
 					if a.commitAgent(active.agent, item, false) != nil {
@@ -160,7 +214,12 @@ func (a *access) dispatchPrompt(id, owner string, m prompt, done func(string)) {
 					}
 				}
 				done(reason)
-			})
+			}
+			if active.client != nil && active.client.openCode != nil && active.client.openCode.v2 {
+				active.steerOpenCode(m, ack)
+			} else {
+				active.controlTurn(m.Text, ack)
+			}
 		} else {
 			active.controlTurn("", func(reason string) {
 				if reason != "" {
