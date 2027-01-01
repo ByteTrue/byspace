@@ -2356,11 +2356,11 @@ export const fr: TranslationResources = {
         saveError: "Impossible d’enregistrer le serveur relais",
         needsNewInvite: {
           onlyThisDevice:
-            "Cet appareil sera déconnecté et aura besoin d’un nouveau lien d’invitation pour se reconnecter.",
+            "Cet appareil sera déconnecté et pourrait avoir besoin d’un nouveau lien d’invitation pour se reconnecter.",
           thisDevice:
-            "Cet appareil et ceux ci-dessous seront déconnectés et auront besoin d’un nouveau lien d’invitation pour se reconnecter.",
+            "Cet appareil et ceux ci-dessous seront déconnectés et pourraient avoir besoin d’un nouveau lien d’invitation pour se reconnecter.",
           devices:
-            "Ces appareils seront déconnectés et auront besoin d’un nouveau lien d’invitation pour se reconnecter.",
+            "Ces appareils seront déconnectés et pourraient avoir besoin d’un nouveau lien d’invitation pour se reconnecter.",
         },
         reconnects: {
           onlyThisDevice:

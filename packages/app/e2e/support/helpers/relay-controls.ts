@@ -89,7 +89,7 @@ export async function enterCustomRelay(page: Page, endpoint: string): Promise<vo
 
 export async function expectRelayServerDisconnects(page: Page, devices: string[]): Promise<void> {
   await expect(page.getByTestId("relay-server-warning")).toHaveText(
-    "These devices will disconnect and need a new invite link to reconnect.",
+    "These devices will disconnect and may need a new invite link to reconnect.",
   );
   const rows = page.getByTestId("relay-server-disconnects").getByTestId(/^connected-session-/);
   await expect(rows).toHaveText(devices.map((device) => new RegExp(device)));

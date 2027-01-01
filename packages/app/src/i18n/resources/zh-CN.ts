@@ -2298,9 +2298,9 @@ export const zhCN: TranslationResources = {
         saving: "正在保存...",
         saveError: "无法保存中继服务器",
         needsNewInvite: {
-          onlyThisDevice: "此设备会断开连接，需要新的邀请链接才能重新连接。",
-          thisDevice: "此设备和下列设备会断开连接，需要新的邀请链接才能重新连接。",
-          devices: "这些设备会断开连接，需要新的邀请链接才能重新连接。",
+          onlyThisDevice: "此设备会断开连接，重新连接时可能需要新的邀请链接。",
+          thisDevice: "此设备和下列设备会断开连接，重新连接时可能需要新的邀请链接。",
+          devices: "这些设备会断开连接，重新连接时可能需要新的邀请链接。",
         },
         reconnects: {
           onlyThisDevice: "主机重新连接期间，此设备会短暂断开连接。",

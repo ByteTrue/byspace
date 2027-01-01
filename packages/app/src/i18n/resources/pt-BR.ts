@@ -2320,11 +2320,11 @@ export const ptBR: TranslationResources = {
         saveError: "Não foi possível salvar o servidor de relay",
         needsNewInvite: {
           onlyThisDevice:
-            "Este dispositivo será desconectado e precisará de um novo link de convite para se reconectar.",
+            "Este dispositivo será desconectado e poderá precisar de um novo link de convite para se reconectar.",
           thisDevice:
-            "Este dispositivo e os listados abaixo serão desconectados e precisarão de um novo link de convite para se reconectar.",
+            "Este dispositivo e os listados abaixo serão desconectados e poderão precisar de um novo link de convite para se reconectar.",
           devices:
-            "Estes dispositivos serão desconectados e precisarão de um novo link de convite para se reconectar.",
+            "Estes dispositivos serão desconectados e poderão precisar de um novo link de convite para se reconectar.",
         },
         reconnects: {
           onlyThisDevice:

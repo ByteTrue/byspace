@@ -2317,10 +2317,11 @@ export const en = {
         saving: "Saving...",
         saveError: "Couldn't save relay server",
         needsNewInvite: {
-          onlyThisDevice: "This device will disconnect and need a new invite link to reconnect.",
+          onlyThisDevice:
+            "This device will disconnect and may need a new invite link to reconnect.",
           thisDevice:
-            "This device and the devices below will disconnect and need a new invite link to reconnect.",
-          devices: "These devices will disconnect and need a new invite link to reconnect.",
+            "This device and the devices below will disconnect and may need a new invite link to reconnect.",
+          devices: "These devices will disconnect and may need a new invite link to reconnect.",
         },
         reconnects: {
           onlyThisDevice: "This device will disconnect briefly while the host reconnects.",

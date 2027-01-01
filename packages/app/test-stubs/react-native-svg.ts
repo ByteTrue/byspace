@@ -107,4 +107,6 @@ export const SvgUri = Stub;
 // Draws an empty graphic of the icon's size, so a test can tell an icon from the space kept for it.
 export const SvgXml = ({ width, height }: { width?: number; height?: number }) =>
   createElement("svg", { width, height });
+export const Text = ({ children }: { children?: ReactNode }) =>
+  createElement("text", null, children);
 export const Use = Stub;

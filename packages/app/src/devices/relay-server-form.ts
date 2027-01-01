@@ -7,6 +7,7 @@ import {
   type RelayEndpointResult,
 } from "@getpaseo/protocol/relay-endpoints";
 import type { RelayChange } from "./use-relay-status";
+import { getHostedRelay } from "./hosted-relay";
 
 export type RelayServerChoice = "default" | "custom";
 
@@ -31,7 +32,7 @@ export type RelayServerImpact =
   | "none"
   /** It drops, and its saved address still reaches the host. */
   | "reconnects"
-  /** It drops, and its saved address no longer reaches the host. */
+  /** The current address changes. Another saved route may still reach the host. */
   | "needs_new_invite";
 
 export interface RelayServerForm {
@@ -48,13 +49,6 @@ export interface RelayServerForm {
 interface RelayAddresses extends RelayEndpoint {
   publicEndpoint: string;
   publicUseTls: boolean;
-}
-
-export function getHostedRelay(): RelayEndpoint | null {
-  const hosted = parseRelayAddress(process.env.EXPO_PUBLIC_BYSPACE_RELAY_ENDPOINT?.trim() ?? "");
-  return hosted.ok && hosted.impliedUseTls !== false
-    ? { endpoint: hosted.endpoint, useTls: true }
-    : null;
 }
 
 /** The text that reads back as `address`: a scheme is spelled out only where the port does not say. */
@@ -144,12 +138,8 @@ export function describeRelayServerForm(
 
   const custom = parseRelayEndpointInput(endpointText);
   const hostedRelay = getHostedRelay();
-  const target =
-    choice === "custom"
-      ? custom
-      : hostedRelay
-        ? { ok: true as const, ...hostedRelay }
-        : { ok: false as const };
+  const hosted = hostedRelay ? { ok: true as const, ...hostedRelay } : { ok: false as const };
+  const target = choice === "custom" ? custom : hosted;
   const publicOverride = resolvePublicOverride({ status, choice, publicText, publicLock });
   const resolved = resolveRelayEndpoints({
     ...(target.ok && { endpoint: target.endpoint, useTls: target.useTls }),

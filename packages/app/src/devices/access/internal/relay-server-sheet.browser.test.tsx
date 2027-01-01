@@ -2,9 +2,10 @@ import { act } from "react";
 import type { DaemonClient } from "@byspace/client/internal/daemon-client";
 import type { DaemonSessionSummary } from "@getpaseo/protocol/daemon-clients";
 import type { DaemonRelayStatus } from "@getpaseo/protocol/messages";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { SettingsCard } from "@/components/settings";
+import { getHostedRelay } from "@/devices/hosted-relay";
 import type { LiveClients } from "@/devices/live-clients";
 import { RelayRow } from "@/devices/relay-row";
 import { byTestId, isDisabled, mountWithHost, queryTestId } from "@/test/mount-with-host";
@@ -13,10 +14,12 @@ import { useRelayServer } from "./relay-server-sheet";
 type DaemonStatus = Awaited<ReturnType<DaemonClient["getDaemonStatus"]>>;
 type RelayChange = Parameters<DaemonClient["setRelayConfig"]>[0];
 
+vi.mock("@/devices/hosted-relay", () => ({ getHostedRelay: vi.fn() }));
+
 const HOSTED: DaemonRelayStatus = {
   enabled: true,
-  endpoint: "relay.paseo.sh:443",
-  publicEndpoint: "relay.paseo.sh:443",
+  endpoint: "relay.example.test:443",
+  publicEndpoint: "relay.example.test:443",
   useTls: true,
   publicUseTls: true,
   state: "connected",
@@ -179,9 +182,21 @@ const inputLocked = (testID: string) => {
 };
 
 describe("RelayServerSheet", () => {
+  beforeEach(() => {
+    vi.mocked(getHostedRelay).mockReturnValue({ endpoint: HOSTED.endpoint, useTls: true });
+  });
+
+  it("leaves the custom address editable without a hosted relay", async () => {
+    vi.mocked(getHostedRelay).mockReturnValue(null);
+    await openRelayServer({ serverId: "relay-server-unconfigured", relay: OWN });
+    expect(isDisabled(byTestId("relay-server-default"))).toBe(true);
+    expect(inputLocked("relay-server-endpoint")).toBe(false);
+    expect(saveDisabled()).toBe(true);
+  });
+
   it("explains the hosted relay and has nothing to save", async () => {
     await openRelayServer({ serverId: "relay-server-default", relay: HOSTED });
-    expect(textOf("relay-server-default")).toContain("relay.paseo.sh (hosted by Paseo)");
+    expect(textOf("relay-server-default")).toContain("relay.example.test:443 (hosted by BySpace)");
     expect(textOf("relay-server-encryption")).toBe(
       "Traffic is end-to-end encrypted. The relay can't read it.",
     );
@@ -284,7 +299,7 @@ describe("RelayServerSheet", () => {
       relay: { ...SPLIT, publicEndpointLockedBy: "launch" },
     });
     expect(textOf("relay-server-public-endpoint-field")).toContain(
-      "Set by PASEO_RELAY_PUBLIC_ENDPOINT",
+      "Set by BYSPACE_RELAY_PUBLIC_ENDPOINT",
     );
     expect(inputLocked("relay-server-public-endpoint")).toBe(true);
     expect(inputLocked("relay-server-endpoint")).toBe(false);
@@ -292,28 +307,28 @@ describe("RelayServerSheet", () => {
 
   it.each([
     {
-      name: "others need a new invite",
+      name: "others may need a new invite",
       relay: OWN,
       connections: TABLET,
       endpoint: "relay.mycorp.com",
-      warning: "These devices will disconnect and need a new invite link to reconnect.",
+      warning: "These devices will disconnect and may need a new invite link to reconnect.",
       devices: ["iPad ProRelay"],
     },
     {
-      name: "this device and others need a new invite",
+      name: "this device and others may need a new invite",
       relay: OWN,
       connections: THIS_DEVICE_AND_TABLET,
       endpoint: "relay.mycorp.com",
       warning:
-        "This device and the devices below will disconnect and need a new invite link to reconnect.",
+        "This device and the devices below will disconnect and may need a new invite link to reconnect.",
       devices: ["Pixel 10This device · Relay", "iPad ProRelay"],
     },
     {
-      name: "only this device needs a new invite",
+      name: "only this device may need a new invite",
       relay: OWN,
       connections: ONLY_THIS_DEVICE,
       endpoint: "relay.mycorp.com",
-      warning: "This device will disconnect and need a new invite link to reconnect.",
+      warning: "This device will disconnect and may need a new invite link to reconnect.",
       devices: ["Pixel 10This device · Relay"],
     },
     {
@@ -412,7 +427,7 @@ describe("RelayServerSheet", () => {
     });
     await tap("relay-server-default");
     expect(textOf("relay-server-warning")).toBe(
-      "These devices will disconnect and need a new invite link to reconnect.",
+      "These devices will disconnect and may need a new invite link to reconnect.",
     );
     expect(textOf("relay-server-device-count")).toBe("3 devices are connected through Relay.");
   });

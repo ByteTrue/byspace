@@ -2332,11 +2332,11 @@ export const es: TranslationResources = {
         saveError: "No se pudo guardar el servidor de relé",
         needsNewInvite: {
           onlyThisDevice:
-            "Este dispositivo se desconectará y necesitará un nuevo enlace de invitación para volver a conectarse.",
+            "Este dispositivo se desconectará y podría necesitar un nuevo enlace de invitación para volver a conectarse.",
           thisDevice:
-            "Este dispositivo y los de abajo se desconectarán y necesitarán un nuevo enlace de invitación para volver a conectarse.",
+            "Este dispositivo y los de abajo se desconectarán y podrían necesitar un nuevo enlace de invitación para volver a conectarse.",
           devices:
-            "Estos dispositivos se desconectarán y necesitarán un nuevo enlace de invitación para volver a conectarse.",
+            "Estos dispositivos se desconectarán y podrían necesitar un nuevo enlace de invitación para volver a conectarse.",
         },
         reconnects: {
           onlyThisDevice:

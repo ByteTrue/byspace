@@ -10,6 +10,7 @@ import { SettingsCard, SettingsChoiceRow, SettingsCollapsibleRow } from "@/compo
 import { Alert } from "@/components/ui/alert";
 import { ExternalLink } from "@/components/ui/external-link";
 import { Field, FormTextInput } from "@/components/ui/form-field";
+import { getHostedRelay } from "@/devices/hosted-relay";
 import type { LiveClients } from "@/devices/live-clients";
 import {
   disconnectsAnyone,
@@ -20,7 +21,6 @@ import {
 } from "@/devices/relay-disconnects";
 import {
   describeRelayServerForm,
-  getHostedRelay,
   savedRelayServerDraft,
   type RelayAddressField,
   type RelayServerChoice,
