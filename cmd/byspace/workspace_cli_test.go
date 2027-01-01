@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestWorkspaceBackgroundVisibility(t *testing.T) {
@@ -84,5 +85,42 @@ func TestWorkspaceCLIInvalid(t *testing.T) {
 	}
 	if entries := f.ok("workspace", "ls")["entries"].([]any); len(entries) != 0 {
 		t.Fatal(entries)
+	}
+}
+
+func TestWorkspaceCLISetup(t *testing.T) {
+	f := newWorktreeFixture(t)
+	f.write("byspace.json", `{"worktree":{"setup":["echo first","echo second>prepared.txt"]}}`)
+	f.git("add", "byspace.json")
+	f.git("commit", "-m", "fixture")
+	create := func(slug string) record {
+		return f.ok("workspace", "create", "--isolation", "worktree", "--path", f.root, "--worktree-slug", slug)
+	}
+	check := func(w record) {
+		t.Helper()
+		for deadline := time.Now().Add(8 * time.Second); ; {
+			state := f.ok("script", "status", "@setup", "--workspace", w["workspaceId"].(string))["snapshot"].(record)
+			if state["status"] == "completed" {
+				break
+			}
+			if state["status"] != "running" || time.Now().After(deadline) {
+				t.Fatal(state)
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		if b, e := os.ReadFile(filepath.Join(w["cwd"].(string), "prepared.txt")); e != nil || strings.TrimSpace(string(b)) != "second" {
+			t.Fatalf("%s %v", b, e)
+		}
+	}
+	manual := create("manual")
+	f.approve("@setup")
+	check(create("automatic"))
+	id := manual["workspaceId"].(string)
+	if r := f.ok("workspace", "setup", id); r["workspaceId"] != id || r["status"] != "started" {
+		t.Fatal(r)
+	}
+	check(manual)
+	if r := f.ok("workspace", "setup", id); r["status"] != "already_allowed" {
+		t.Fatal(r)
 	}
 }

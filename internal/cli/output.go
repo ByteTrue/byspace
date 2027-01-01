@@ -53,6 +53,7 @@ const usage = `BySpace
   byspace workspace ls [--background]       List active workspaces
   byspace workspace create [options]        Create a managed, local or worktree workspace
   byspace workspace rename <id> <title> | --reset
+  byspace workspace setup <id>              Run an approved worktree setup
   byspace project ls                        List registered projects
   byspace project create [path]             Register an existing directory
   byspace project rename <id> <name> | --reset
@@ -82,6 +83,9 @@ func printResult(w io.Writer, o options, out result) error {
 		if o.args[0] == "rename" {
 			cols = []listColumn{workspaceColumns[0], {"TITLE", "title", 30}}
 			row = listRow{out["workspaceId"], out["title"]}
+		} else if o.args[0] == "setup" {
+			cols = []listColumn{workspaceColumns[0], {"STATUS", "status", 18}}
+			row = listRow{out["workspaceId"], out["status"]}
 		}
 		return writeDirectoryRows(w, o, cols, []listRow{row})
 	}

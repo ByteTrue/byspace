@@ -73,6 +73,9 @@ func (a *access) setupFrame(p *peer, r scriptRequest) {
 			state := a.lifecycleSnapshot(r.WorkspaceID, "setup")
 			if state["status"] == "blocked" {
 				out["started"], e = a.beginSetup(p, r.WorkspaceID, path)
+				if e == nil && out["started"] == false && a.lifecycleSnapshot(r.WorkspaceID, "setup")["status"] == "blocked" {
+					e = errors.New("Local approval required for this worktree revision")
+				}
 			}
 		}
 		if e != nil {
@@ -101,7 +104,17 @@ type lifecycle struct {
 
 func (a *access) lifecycleAllowed(l lifecycle) bool {
 	p := l.peer
-	if p == nil || !a.peers[p] || p.account != "owner" || !a.caller(p).can("workspace.write") || !a.caller(p).can("workspace.read") || !a.caller(p).can("workspace.manage") {
+	if p == nil || p.account != "owner" || a.data.account(p.account) == nil {
+		return false
+	}
+	// The private CLI closes its socket as soon as creation is acknowledged.
+	// Its approved setup belongs to the workspace, including terminal startup.
+	// Remote peers and teardown still require a live connection.
+	if !a.peers[p] && !(p.private && p.clientType == "cli" && (l.phase == "setup" || l.phase == "terminals")) {
+		return false
+	}
+	caller := a.caller(p)
+	if !caller.active() || !caller.can("workspace.write") || !caller.can("workspace.read") || !caller.can("workspace.manage") {
 		return false
 	}
 	if !hasTreeStamp(a.db, l.path) {

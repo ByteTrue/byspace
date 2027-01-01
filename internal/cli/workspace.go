@@ -11,6 +11,7 @@ import (
 )
 
 var workspaceUsage = map[string]string{
+	"setup": "setup <workspace-id>  Run an approved worktree setup",
 	"create": `create [--title <title>] [--background | --no-background]
   --isolation <managed|local|worktree>  Default: managed
   --path <path>                        Directory or source checkout
@@ -135,7 +136,12 @@ func workspaceCommand(ctx context.Context, o options) (result, error) {
 	if o.literal {
 		return nil, errors.New("INVALID_OPTIONS: --string is not a workspace option")
 	}
-	if action == "rename" {
+	if action == "setup" {
+		if len(o.args) != 2 {
+			return nil, errors.New("INVALID_OPTIONS: " + workspaceUsage[action])
+		}
+		req["type"], req["workspaceId"] = "workspace.setup.run.request", o.args[1]
+	} else if action == "rename" {
 		if len(o.args) < 2 || len(o.args) > 3 || o.reset && len(o.args) != 2 {
 			return nil, errors.New("INVALID_OPTIONS: " + workspaceUsage[action])
 		}
@@ -173,6 +179,17 @@ func workspaceCommand(ctx context.Context, o options) (result, error) {
 	reply, err := sessionCommand(ctx, o, req)
 	if err != nil {
 		return nil, fmt.Errorf("WORKSPACE_%s_FAILED: %w", strings.ToUpper(action), err)
+	}
+	if action == "setup" {
+		started, ok := reply["started"].(bool)
+		if !ok {
+			return nil, errors.New("WORKSPACE_SETUP_FAILED: missing setup result")
+		}
+		status := "already_allowed"
+		if started {
+			status = "started"
+		}
+		return result{"workspaceId": o.args[1], "status": status}, nil
 	}
 	if action == "rename" {
 		if reply["accepted"] != true {
