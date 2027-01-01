@@ -3,7 +3,6 @@ package daemon
 import (
 	"context"
 	"errors"
-
 	"os/exec"
 	"path/filepath"
 	"reflect"
@@ -12,19 +11,25 @@ import (
 
 type launchProvider func(context.Context, string, result) (*codexProcess, error)
 
+func hasProviderOverride(cfg result) bool {
+	return cfg["command"] != nil || len(object(cfg["env"])) > 0
+}
+
 // Resolve before dropping the session lock. Configuration changes cannot
 // replace the tool or its environment midway through a turn.
 func (a *access) providerLaunch(id string) (launchProvider, error) {
-	if a.codexInstance(id) {
-		if _, err := exec.LookPath("codex"); err != nil {
-			return nil, errors.New("Codex CLI not found. Install Codex and run byspace provider login codex.")
-		}
-		dir, err := a.codexDir(id)
+	if id == "codex" || object(a.sessions.instances[id])["extends"] == "codex" {
+		spec, err := a.codexLaunch(id)
 		if err != nil {
 			return nil, err
 		}
+		if spec.path == "" {
+			if _, err := exec.LookPath("codex"); err != nil {
+				return nil, errors.New("Codex CLI not found. Install Codex and run byspace provider login codex.")
+			}
+		}
 		return func(ctx context.Context, cwd string, _ result) (*codexProcess, error) {
-			return startCodex(ctx, dir, cwd, true)
+			return startCodex(ctx, spec, cwd, true)
 		}, nil
 	}
 	tool, cfg, ok := a.resolveTool(id)
@@ -105,6 +110,9 @@ func (a *access) toolPath(id string, tool providerTool, cfg result) (string, err
 	}
 	command := tool.argv[0]
 	if cfg["command"] != nil || len(object(cfg["env"])) > 0 {
+		if a.relay.live == nil {
+			return "", errors.New("Local provider approval unavailable")
+		}
 		v, _ := a.relay.live.Value("agents.approvedProviderCommands." + id)
 		grant := object(v)
 		command = str(grant["path"])

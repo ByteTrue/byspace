@@ -131,7 +131,7 @@ func (a *access) skillFrame(p *peer, raw []byte) bool {
 		}
 		out = result{"requestId": req.RequestID, "agentId": req.AgentID, "commands": commands, "error": nil}
 		if a.codexInstance(provider) {
-			if session != nil || a.commandDraftAllowed(p, str(req.DraftConfig["cwd"])) {
+			if a.canProbeCodex(p, provider) && (session != nil || a.commandDraftAllowed(p, str(req.DraftConfig["cwd"]))) {
 				a.sessionCommands(p, session, req.DraftConfig, out)
 				return true
 			}

@@ -104,7 +104,7 @@ func (a *access) providerFrame(p *peer, raw []byte) bool {
 		p.emit("rpc_error", result{"requestId": r.RequestID, "requestType": r.Type, "code": "permission_denied", "error": "Provider unavailable"})
 		return true
 	}
-	entry, err := codexEntry()
+	entry, _ := codexEntry()
 	now := entry["fetchedAt"]
 	deliver := func() {
 		display := r.Type == "get_providers_snapshot_request" || r.Type == "refresh_providers_snapshot_request"
@@ -185,7 +185,7 @@ func (a *access) providerFrame(p *peer, raw []byte) bool {
 	}
 	switch r.Type {
 	case "list_provider_models_request":
-		if err == nil && a.codexInstance(r.Provider) {
+		if a.codexAvailable(entry, r.Provider) {
 			a.discoverModels(p, r.Provider, false, deliver)
 		} else if _, cfg, ok := a.resolveTool(r.Provider); ok && cfg["models"] == nil && len(a.sessions.catalogs[a.catalogKey(r.Provider, r.Cwd)].models) == 0 {
 			a.refreshTools(p, []string{r.Provider}, r.Cwd, deliver)
@@ -196,7 +196,7 @@ func (a *access) providerFrame(p *peer, raw []byte) bool {
 		refresh := r.Type == "refresh_providers_snapshot_request"
 		if refresh && len(r.Providers) > 0 {
 			a.refreshProviderCatalogs(p, r.Providers, r.Cwd, deliver)
-		} else if err == nil && a.codexInstance("codex") {
+		} else if entry["status"] == "ready" && a.codexInstance("codex") && !hasProviderOverride(a.codexConfig("codex")) {
 			a.discoverModels(p, "codex", refresh, deliver)
 		} else {
 			deliver()
@@ -247,7 +247,7 @@ func (a *access) discoverModels(p *peer, id string, refresh bool, done func()) {
 	if a.sessions.ctx.Err() != nil {
 		return
 	}
-	if !a.codexInstance(id) || object(a.sessions.instances[id])["models"] != nil {
+	if !a.codexInstance(id) || !a.canProbeCodex(p, id) || object(a.sessions.instances[id])["models"] != nil {
 		done()
 		return
 	}
@@ -271,7 +271,7 @@ func (a *access) discoverModels(p *peer, id string, refresh bool, done func()) {
 	if len(catalog.waiters) > 1 {
 		return
 	}
-	dir, dirErr := a.codexDir(id)
+	dir, dirErr := a.codexLaunch(id)
 	a.sessions.group.Add(1)
 	go func() {
 		defer a.sessions.group.Done()
@@ -297,7 +297,7 @@ func (a *access) discoverModels(p *peer, id string, refresh bool, done func()) {
 		}
 	}()
 }
-func (a *access) codexModels(dir string) ([]result, error) {
+func (a *access) codexModels(dir codexSpec) ([]result, error) {
 	c, err := startCodex(a.sessions.ctx, dir, a.home, false)
 	if err != nil {
 		return nil, err

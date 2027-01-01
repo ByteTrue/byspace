@@ -54,7 +54,7 @@ func (a *access) rewind(p *peer, r agentRead) {
 	a.releaseIdle(id)
 	// A fork never overwrites the source thread. Keep the durable barrier until
 	// its new thread handle and retirement can be committed in one transaction.
-	dir, dirErr := a.codexDir(str(s["provider"]))
+	dir, dirErr := a.codexLaunch(str(s["provider"]))
 	if dirErr != nil {
 		reply(dirErr.Error())
 		return

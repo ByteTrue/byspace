@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"cmp"
-	"errors"
 	"maps"
 	"path/filepath"
 	"regexp"
@@ -17,6 +16,11 @@ var instanceName = regexp.MustCompile("^[a-z][a-z0-9-]*$")
 // A command, custom home or environment requires the provider configuration
 // workflow. Never silently use the default account in place of an override.
 func (a *access) codexInstance(id string) bool {
+	_, err := a.codexSpecFor(id)
+	return err == nil
+}
+
+func (a *access) validCodexInstance(id string) bool {
 	v := object(a.sessions.instances[id])
 	if id != "codex" && (!instanceName.MatchString(id) || v["extends"] != "codex" || registeredProvider(id)) {
 		return false
@@ -25,7 +29,7 @@ func (a *access) codexInstance(id string) bool {
 		return false
 	}
 	for _, cfg := range []result{object(a.sessions.instances["codex"]), v} {
-		for _, key := range []string{"command", "env", "options", "params", "disallowedTools", "paseoTools"} {
+		for _, key := range []string{"options", "params", "disallowedTools", "paseoTools"} {
 			if cfg[key] != nil {
 				return false
 			}
@@ -34,8 +38,13 @@ func (a *access) codexInstance(id string) bool {
 	return supportedToolSettings("codex", v)
 }
 func (a *access) codexDir(id string) (string, error) {
-	if !a.codexInstance(id) {
-		return "", errors.New("Unsupported Codex provider configuration")
+	spec, err := a.codexLaunch(id)
+	return spec.dir, err
+}
+
+func (a *access) prepareCodexDir(id string) (string, error) {
+	if path := str(object(a.codexConfig(id)["env"])["CODEX_HOME"]); path != "" {
+		return path, nil
 	}
 	if path := customDirectory(object(a.sessions.instances[id])); path != "" {
 		return path, nil
@@ -61,7 +70,7 @@ func (a *access) codexStore(id string) string {
 	if a.managedCodex(id) {
 		home = profileHome(a.home, id, cfg)
 	}
-	if override, ok := object(cfg["env"])["CODEX_HOME"].(string); ok {
+	if override, ok := object(a.codexConfig(id)["env"])["CODEX_HOME"].(string); ok {
 		home = override
 	}
 	home = effectiveCodexHome(home)
@@ -110,14 +119,19 @@ func (a *access) orderedProviderEntries(base result, cwd string, display bool) [
 		if cfg["shownModels"] != nil {
 			item["shownModels"] = cfg["shownModels"]
 		}
-		if !a.codexInstance(id) {
+		spec, err := a.codexSpecFor(id)
+		if err != nil {
 			delete(item, "signInCommand")
-			item["status"], item["error"] = "unavailable", "Disabled or unsupported Codex configuration"
+			item["status"], item["error"] = "unavailable", err.Error()
+		} else if spec.path != "" {
+			item["status"] = "ready"
+			delete(item, "error")
+			delete(item, "signInCommand")
 		} else if display && a.managedCodex(id) {
 			item["codexProfile"] = codexProfileLabel(id)
 		}
 		var discovered []result
-		if catalog := a.sessions.codexCatalogs[id]; catalog != nil && a.codexInstance(id) {
+		if catalog := a.sessions.codexCatalogs[id]; catalog != nil && err == nil {
 			discovered = catalog.entries
 			if catalog.failure != "" && item["status"] == "ready" {
 				item["status"], item["error"] = "error", catalog.failure

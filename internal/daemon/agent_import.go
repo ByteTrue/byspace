@@ -274,7 +274,11 @@ func (a *access) providerHistory(p *peer, r agentRead, raw []byte) {
 		} else if provider != "codex" {
 			label = provider
 		}
-		dir, err := a.codexDir(provider)
+		if !a.canProbeCodex(p, provider) {
+			fail("Provider history requires the host owner")
+			return
+		}
+		dir, err := a.codexLaunch(provider)
 		if err != nil {
 			fail(err.Error())
 			return

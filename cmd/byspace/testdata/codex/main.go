@@ -13,6 +13,14 @@ import (
 type obj = map[string]any
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "--fixture-prefix" {
+		if os.Getenv("BYSPACE_TEST_PROFILE") != "qa" || filepath.Base(os.Getenv("CODEX_HOME")) != "codex-lab" {
+			os.Exit(1)
+		}
+		os.Args = os.Args[1:]
+	} else if os.Getenv("BYSPACE_TEST_PROFILE") != "" {
+		os.Exit(1)
+	}
 	if len(os.Args) == 2 && os.Args[1] == "login" {
 		if filepath.Base(os.Getenv("CODEX_HOME")) == "codex-lab" {
 			fmt.Println("lab login")

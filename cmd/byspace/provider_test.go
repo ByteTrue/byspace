@@ -184,6 +184,53 @@ func TestProviderInspect(t *testing.T) {
 	}
 }
 
+func TestApprovedCodexLaunch(t *testing.T) {
+	f, addr := codexFixture(t)
+	c, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	root := filepath.Dir(f.home)
+	path := filepath.Join(root, "codex")
+	if runtime.GOOS == "windows" {
+		path += ".exe"
+	}
+	dir := filepath.Join(root, "codex-lab")
+	command := []string{"fixture-wrapper", "--fixture-prefix"}
+	env := record{"CODEX_HOME": dir, "BYSPACE_TEST_PROFILE": "qa"}
+	cfg := record{"label": "Approved", "extends": "codex", "command": command, "env": env, "instanceSettings": record{"codexHome": record{"mode": "managed"}}}
+	patch := func() {
+		r := rpc(t, c, record{"type": "set_daemon_config_request", "config": record{"providers": record{"approved-codex": cfg}}}, "set_daemon_config_response")
+		if r["error"] != nil {
+			t.Fatal(r)
+		}
+	}
+	patch()
+	if row := providerEntries(t, c)["approved-codex"]; row["status"] != "unavailable" {
+		t.Fatal(row)
+	}
+	grant, _ := json.Marshal(record{"path": path, "command": command, "env": env})
+	f.ok("daemon", "config", "set", "agents.approvedProviderCommands.approved-codex", string(grant))
+	addr = f.ok("restart")["listen"].(string)
+	c, _ = invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	if row := providerEntries(t, c)["approved-codex"]; row["status"] != "ready" {
+		t.Fatal(row)
+	}
+	if rows := f.ok("provider", "models", "approved-codex")["models"].([]any); len(rows) != 1 || rows[0].(record)["id"] != "lab-only" {
+		t.Fatal(rows)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "started")); err != nil {
+		t.Fatal(err)
+	}
+	created := toolConversation(t, c, "approved-codex", "complete")
+	if created["agent"] == nil {
+		t.Fatal(created)
+	}
+	awaitProvider(t, c, created["agent"].(record)["id"].(string), "idle")
+	env["BYSPACE_TEST_PROFILE"] = "changed"
+	patch()
+	if row := providerEntries(t, c)["approved-codex"]; row["status"] != "unavailable" {
+		t.Fatal(row)
+	}
+}
+
 func TestProviderCommandApproval(t *testing.T) {
 	f, c := toolFixture(t, "approved")
 	cfg := record{"extends": "acp", "label": "My tool", "command": []string{"approved", "acp"}}

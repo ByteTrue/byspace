@@ -19,7 +19,7 @@ func fetchUsage(ctx context.Context, home, id, instance, profile string, account
 	unavailable := func(reason string) []result { return []result{usageRow(id, "", "", noQuota(reason))} }
 	failed := func(reason string) []result { return []result{usageFailure(id, reason)} }
 	if id == "codex" {
-		c, err := startCodex(ctx, profile, home, false)
+		c, err := startCodex(ctx, codexSpec{dir: profile}, home, false)
 		if err != nil {
 			return failed("Codex app-server unavailable")
 		}

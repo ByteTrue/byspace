@@ -67,7 +67,10 @@ func (a *access) configureUsage(live *config.Live) {
 		for _, raw := range array(v) {
 			id := str(raw)
 			source, label := id, usageLabels[id]
-			if a.codexInstance(id) {
+			if spec, err := a.codexSpecFor(id); err == nil {
+				if spec.path != "" {
+					continue
+				}
 				source = "codex"
 				label = "Codex"
 			} else if tool, cfg, ok := a.resolveTool(id); ok {

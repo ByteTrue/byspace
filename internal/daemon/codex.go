@@ -43,9 +43,9 @@ type codexProcess struct {
 func object(v any) result { x, _ := v.(result); return x }
 func str(v any) string    { x, _ := v.(string); return x }
 
-func startCodex(parent context.Context, dir, cwd string, history bool) (*codexProcess, error) {
+func startCodex(parent context.Context, spec codexSpec, cwd string, history bool) (*codexProcess, error) {
 	ctx, cancel := context.WithCancel(parent)
-	cmd, err := codexCommand(ctx, dir, cwd, "app-server")
+	cmd, err := spec.command(ctx, cwd, "app-server")
 	if err != nil {
 		cancel()
 		return nil, err
@@ -60,7 +60,7 @@ func startCodex(parent context.Context, dir, cwd string, history bool) (*codexPr
 		return nil, err
 	}
 	c.version = str(hello["userAgent"])
-	c.home = dir
+	c.home = spec.dir
 	c.send <- result{"method": "initialized", "params": result{}}
 	return c, nil
 }
@@ -165,9 +165,15 @@ func (c *codexProcess) openThread(agent, options result) (result, error) {
 }
 
 func codexCommand(ctx context.Context, dir, cwd, action string) (*exec.Cmd, error) {
-	// Resolve only the installed provider. The workspace never supplies executable,
-	// arguments or the host profile selection.
-	cmd := exec.CommandContext(ctx, "codex", action)
+	return (codexSpec{dir: dir}).command(ctx, cwd, action)
+}
+func (spec codexSpec) command(ctx context.Context, cwd, action string) (*exec.Cmd, error) {
+	dir := spec.dir
+	path := spec.path
+	if path == "" {
+		path = "codex"
+	}
+	cmd := exec.CommandContext(ctx, path, append(spec.args, action)...)
 	if errors.Is(cmd.Err, exec.ErrNotFound) {
 		return nil, missingProviderCLI("Codex")
 	}
@@ -184,6 +190,7 @@ func codexCommand(ctx context.Context, dir, cwd, action string) (*exec.Cmd, erro
 	} else {
 		cmd.Env = hostToolEnv("codex")
 	}
+	cmd.Env = append(cmd.Env, spec.env...)
 	return cmd, nil
 }
 

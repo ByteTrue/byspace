@@ -212,7 +212,7 @@ func supportedToolSettings(id string, cfg result) bool {
 			}
 		case "configDir", "codexHome":
 			dir := object(value)
-			if cfg["command"] != nil || len(object(cfg["env"])) > 0 || (key == "configDir") != (id == "claude") {
+			if id != "codex" && (cfg["command"] != nil || len(object(cfg["env"])) > 0) || (key == "configDir") != (id == "claude") {
 				return false
 			}
 			if dir["mode"] != "managed" && (dir["mode"] != "custom" || !validProfilePath(str(dir["path"]))) {
