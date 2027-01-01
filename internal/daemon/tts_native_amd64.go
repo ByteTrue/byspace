@@ -3,6 +3,7 @@
 package daemon
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -57,12 +58,23 @@ func nativeSpeech(ctx context.Context, home string, site result, text string) ([
 	if e != nil {
 		return nil, invalid
 	}
+	audio, e := runSpeechWorker(ctx, home, bytes.NewReader(data), audioLimit)
+	if e != nil {
+		return nil, e
+	}
+	if len(audio) <= 44 || string(audio[:4]) != "RIFF" || string(audio[8:12]) != "WAVE" || int(binary.LittleEndian.Uint32(audio[40:])) != len(audio)-44 {
+		return nil, offlineFailure
+	}
+	return audio, nil
+}
+
+func runSpeechWorker(ctx context.Context, home string, input io.Reader, limit int) ([]byte, error) {
 	cmd, e := speechCommand(ctx)
 	if e != nil {
 		return nil, offlineFailure
 	}
 	cmd.Dir = home
-	cmd.Stdin = bytes.NewReader(data)
+	cmd.Stdin = input
 	cmd.WaitDelay = time.Second
 	out, e := cmd.StdoutPipe()
 	if e != nil {
@@ -71,8 +83,8 @@ func nativeSpeech(ctx context.Context, home string, site result, text string) ([
 	if cmd.Start() != nil {
 		return nil, offlineFailure
 	}
-	audio, e := io.ReadAll(io.LimitReader(out, audioLimit+1))
-	if e != nil || len(audio) > audioLimit {
+	audio, e := io.ReadAll(io.LimitReader(out, int64(limit)+1))
+	if e != nil || len(audio) > limit {
 		cmd.Process.Kill()
 	}
 	waitErr := cmd.Wait()
@@ -82,19 +94,29 @@ func nativeSpeech(ctx context.Context, home string, site result, text string) ([
 	if waitErr != nil && bytes.Equal(audio, []byte("TMOD")) {
 		return nil, errSpeechModel
 	}
-	if waitErr != nil || ctx.Err() != nil || e != nil || len(audio) > audioLimit || len(audio) <= 44 || string(audio[:4]) != "RIFF" || string(audio[8:12]) != "WAVE" || int(binary.LittleEndian.Uint32(audio[40:])) != len(audio)-44 {
+	if waitErr != nil || ctx.Err() != nil || e != nil || len(audio) > limit {
 		return nil, offlineFailure
 	}
 	return audio, nil
 }
 
 func serveUtterance() error {
-	data, e := io.ReadAll(io.LimitReader(os.Stdin, 128<<10))
+	input := bufio.NewReader(os.Stdin)
+	if tag, _ := input.Peek(4); string(tag) == "STT1" {
+		return serveRecognition(input)
+	}
+	data, e := io.ReadAll(io.LimitReader(input, 128<<10))
 	var req speechUtterance
 	if e != nil || len(data) >= 128<<10 || json.Unmarshal(data, &req) != nil || len(req.Text) > 16000 || strings.TrimSpace(req.Text) == "" || strings.ContainsRune(req.Text, 0) || req.Speaker < 0 || req.Speed <= 0 {
 		return invalid
 	}
-	m := localModel(result{"provider": "local", "model": req.Model}, "tts")
+	return serveModel(req.Model, "tts", func(m *speechModel, dir string, lookup speechLookup) ([]byte, error) {
+		return renderSpeech(req, m, dir, lookup)
+	})
+}
+
+func serveModel(id, kind string, render func(*speechModel, string, speechLookup) ([]byte, error)) error {
+	m := localModel(result{"provider": "local", "model": id}, kind)
 	if m == nil {
 		return invalid
 	}
@@ -110,7 +132,7 @@ func serveUtterance() error {
 			return offlineFailure
 		}
 	}
-	audio, e := withSpeechLibrary(func(lookup speechLookup) ([]byte, error) { return renderSpeech(req, m, dir, lookup) })
+	audio, e := withSpeechLibrary(func(lookup speechLookup) ([]byte, error) { return render(m, dir, lookup) })
 	if e == errSpeechRuntime {
 		os.Stdout.WriteString("TABI")
 	}

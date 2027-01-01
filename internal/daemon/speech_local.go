@@ -22,7 +22,20 @@ var errSpeechModel = errors.New("Local speech model is missing or incompatible")
 
 const localTTSUnavailable = "Verified local speech synthesis runtime unavailable. BySpace will not pass replies in process arguments."
 
-// The operator supplies the official offline recognition tool and pins its digest via
+// Both recognizers participate in the same silence detection, segmentation
+// and incremental result handling in the dictation stream.
+type speechRecognizer interface {
+	recognize(context.Context, result, []byte) ([]byte, error)
+}
+
+type bundledRecognizer string
+
+func (home bundledRecognizer) recognize(ctx context.Context, site result, pcm []byte) ([]byte, error) {
+	text, err := nativeTranscription(ctx, string(home), site, pcm)
+	return []byte(text), err
+}
+
+// An operator can explicitly pin an external recognition tool via
 // local CLI config. Neither a workspace nor a speech RPC selects a command.
 // No inference runs in the daemon process or inherits its environment.
 type speechTool struct {
@@ -40,7 +53,11 @@ func (a *access) audioSite(feature, kind string) result {
 	if runtime.GOOS == "windows" {
 		name += ".exe"
 	}
-	digest, _ := a.relay.live.Value("providers.local.sttSha256")
+	digest, configured := a.relay.live.Value("providers.local.sttSha256")
+	if !configured && ttsReady() {
+		s["tool"] = bundledRecognizer(a.home)
+		return s
+	}
 	if b, err := hex.DecodeString(str(digest)); err == nil && len(b) == 32 {
 		s["tool"] = &speechTool{filepath.Join(a.home, "speech-tools", name), strings.ToLower(str(digest)), a.modelPath(m), m}
 	}

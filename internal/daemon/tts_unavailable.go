@@ -4,6 +4,9 @@ package daemon
 
 import "context"
 
+func nativeTranscription(context.Context, string, result, []byte) (string, error) {
+	return "", offlineFailure
+}
 func ttsReady() bool  { return false }
 func ServeTTS() error { return offlineFailure }
 func nativeSpeech(context.Context, string, result, string) ([]byte, error) {
