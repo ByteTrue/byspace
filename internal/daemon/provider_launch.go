@@ -130,6 +130,11 @@ func (a *access) providerLaunchWithOptions(id string, options result) (launchPro
 		c, e := startStdio(ctx, cancel, cmd, wire)
 		if e == nil {
 			c.adapter, c.home = tool.id, root
+			if wire == "claude" {
+				for _, tool := range tools {
+					c.claudeTools = append(c.claudeTools, result{"name": tool["name"], "description": tool["description"], "inputSchema": tool["inputSchema"]})
+				}
+			}
 		}
 		return c, e
 	}, nil

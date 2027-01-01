@@ -25,6 +25,7 @@ type codexMessage struct {
 }
 type codexProcess struct {
 	openCode     *openCodeConnection
+	claudeTools  []result
 	home, handle string
 	adapter      string
 	tools        map[string]result

@@ -10,11 +10,26 @@ func (r *agentRun) acceptClaude(m codexMessage) bool {
 	case "rate_limit_event":
 		r.observeQuota("claude", DecodeUsageObservation("claude", p))
 	case "control_request":
+		if r.client.isClaudeMCP(p) {
+			return r.claudeMCP(p)
+		}
 		req := object(p["request"])
 		if req["subtype"] != "can_use_tool" {
 			return !r.writeNative(result{"type": "control_response", "response": result{"subtype": "error", "request_id": p["request_id"], "error": "Unsupported request"}})
 		}
 		input := object(req["input"])
+		// Only our own registered SDK tools are routed back here for approval.
+		// No permission is carried over to the subsequent tools/call request.
+		for _, tool := range r.client.claudeTools {
+			name := str(tool["name"])
+			if req["tool_name"] == "mcp__byspace__"+name {
+				decision := "deny"
+				if r.allowed[name] && r.permitsTool(name) {
+					decision = "allow"
+				}
+				return !r.writeNative(r.nativeAnswer(result{"request": p["request_id"], "name": req["tool_name"], "input": input}, result{"behavior": decision}))
+			}
+		}
 		var questions []any
 		if req["tool_name"] == "AskUserQuestion" {
 			// The shared form supplies Other. Keep the original tool input for Claude.

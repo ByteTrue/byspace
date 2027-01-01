@@ -131,6 +131,16 @@ func (c *codexProcess) exchange(frame result) (result, error) {
 				}
 				return object(p["data"]), nil
 			}
+			if m.Method == "control_request" && c.isClaudeMCP(p) {
+				select {
+				case c.send <- c.claudeMCPInfo(p):
+					continue
+				case <-c.done:
+					return nil, errors.New("Claude disconnected")
+				case <-timer.C:
+					return nil, errors.New("Claude tool setup timed out")
+				}
+			}
 			if m.Method == "control_request" || m.Method == "extension_ui_request" {
 				return nil, errors.New("Unexpected provider request during setup")
 			}
@@ -199,6 +209,9 @@ func (c *codexProcess) discoverNativeCommands() ([]result, error) {
 		frame["type"] = "get_available_commands"
 	case "claude":
 		frame = result{"subtype": "initialize"}
+		if len(c.claudeTools) > 0 {
+			frame["sdkMcpServers"] = []string{"byspace"}
+		}
 	case "pi":
 	default:
 		return nil, errors.New("Provider command discovery unavailable")

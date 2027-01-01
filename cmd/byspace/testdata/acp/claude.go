@@ -15,6 +15,10 @@ func serveClaude() {
 		id = arg("--resume")
 	}
 	enc, dec := json.NewEncoder(os.Stdout), json.NewDecoder(os.Stdin)
+	profiles := false
+	mcp := func(key, method string, params obj) {
+		enc.Encode(obj{"type": "control_request", "request_id": key, "request": obj{"subtype": "mcp_message", "server_name": "byspace", "message": obj{"jsonrpc": "2.0", "id": key, "method": method, "params": params}}})
+	}
 	finish := func(text string) {
 		enc.Encode(obj{"type": "assistant", "session_id": id, "message": obj{"role": "assistant", "content": []obj{{"type": "text", "text": text}}}})
 		enc.Encode(obj{"type": "result", "subtype": "success", "result": text, "session_id": id})
@@ -30,9 +34,33 @@ func serveClaude() {
 				enc.Encode(obj{"type": "result", "subtype": "error_during_execution", "is_error": true, "session_id": id})
 				continue
 			}
+			if m["request"].(obj)["sdkMcpServers"] != nil {
+				mcp("init", "initialize", obj{"protocolVersion": "2025-06-18"})
+				var ack obj
+				if dec.Decode(&ack) != nil || ack["response"].(obj)["response"].(obj)["mcp_response"].(obj)["result"].(obj)["capabilities"].(obj)["tools"] == nil {
+					return
+				}
+				mcp("tools", "tools/list", obj{})
+				if dec.Decode(&ack) != nil {
+					return
+				}
+				for _, v := range ack["response"].(obj)["response"].(obj)["mcp_response"].(obj)["result"].(obj)["tools"].([]any) {
+					if v.(obj)["name"] == "list_profiles" && v.(obj)["inputSchema"] != nil {
+						profiles = true
+					}
+				}
+			}
 			enc.Encode(obj{"type": "control_response", "response": obj{"subtype": "success", "request_id": m["request_id"], "response": obj{"commands": []obj{{"name": "example", "description": "Example"}}, "models": []obj{{"value": "fast", "displayName": "Fast"}}}}})
 		case "control_response":
 			response := m["response"].(obj)
+			if response["request_id"] == "call" {
+				reply := response["response"].(obj)["mcp_response"].(obj)
+				if reply["id"] != "call" {
+					return
+				}
+				finish(reply["result"].(obj)["content"].([]any)[0].(obj)["text"].(string))
+				continue
+			}
 			if response["request_id"] == "ask" {
 				choice := response["response"].(obj)
 				if choice["behavior"] == "deny" {
@@ -59,6 +87,18 @@ func serveClaude() {
 			}
 			text := m["message"].(obj)["content"].([]any)[0].(obj)["text"]
 			switch text {
+			case "profiles":
+				if !profiles {
+					finish("no tools")
+					continue
+				}
+				enc.Encode(obj{"type": "control_request", "request_id": "dispatch", "request": obj{"subtype": "can_use_tool", "tool_name": "mcp__byspace__list_profiles", "input": obj{}}})
+				var ack obj
+				if dec.Decode(&ack) != nil || ack["response"].(obj)["response"].(obj)["behavior"] != "allow" {
+					return
+				}
+				mcp("call", "tools/call", obj{"name": "list_profiles", "arguments": obj{}})
+				continue
 			case "adjust":
 				if m["priority"] != "next" || m["uuid"] == nil {
 					return

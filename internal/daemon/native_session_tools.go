@@ -48,7 +48,7 @@ func (r *agentRun) ompTool(method string, p result) bool {
 	return false
 }
 
-func (r *agentRun) ompToolResult(id json.RawMessage, reply result) bool {
+func nativeToolContent(reply result) []result {
 	items, _ := reply["contentItems"].([]result)
 	content := make([]result, 0, len(items))
 	for _, item := range items {
@@ -58,6 +58,10 @@ func (r *agentRun) ompToolResult(id json.RawMessage, reply result) bool {
 			content = append(content, result{"type": "text", "text": item["text"]})
 		}
 	}
+	return content
+}
+func (r *agentRun) ompToolResult(id json.RawMessage, reply result) bool {
+	content := nativeToolContent(reply)
 	failed := reply["success"] != true
 	return r.writeNative(result{"type": "host_tool_result", "id": id, "result": result{"content": content, "isError": failed}, "isError": failed})
 }
