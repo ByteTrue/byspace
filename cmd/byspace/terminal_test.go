@@ -200,11 +200,26 @@ func TestTerminalOwnershipOnArchive(t *testing.T) {
 }
 
 func TestTerminalSlowObserverAndExit(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("POSIX fixture")
-	}
 	f, addr := startPrivate(t)
 	root := t.TempDir()
+	const payload = 5 << 20
+	// Keep both markers out of the echoed command. ConPTY may also insert
+	// window title updates between the CR and LF of the final line.
+	burst := fmt.Sprintf("/usr/bin/head -c %d /dev/zero; echo DRAI'NED'\r", payload)
+	finish, expected := "echo fin'ished'; exit 7\r", "\r\nfinished\r\n"
+	marker := byte(0)
+	if runtime.GOOS == "windows" {
+		marker = '~'
+		line := strings.Repeat("~", 64) + "\r\n"
+		if err := os.WriteFile(filepath.Join(root, "burst.txt"), []byte(strings.Repeat(line, payload/64)+"DRAINED\r\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "end.txt"), []byte("finished\r\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		burst, finish = "type burst.txt\r", "type end.txt&exit 7\r"
+		expected = "finished"
+	}
 	id := f.ok("terminal", "create", "--cwd", root)["id"].(string)
 	defer f.cmd("terminal", "kill", id).Run()
 	attach := func() *websocket.Conn {
@@ -220,21 +235,32 @@ func TestTerminalSlowObserverAndExit(t *testing.T) {
 	active := attach()
 	// The silent observer never reads. The foreground device must still
 	// receive its own marker, and final output before terminal_stream_exit.
-	if err := active.WriteMessage(2, append([]byte{2, 0}, []byte("/usr/bin/head -c 5242880 /dev/zero; echo DRAINED\r")...)); err != nil {
+	start := time.Now()
+	active.SetReadDeadline(start.Add(40 * time.Second))
+	if err := active.WriteMessage(2, append([]byte{2, 0}, []byte(burst)...)); err != nil {
 		t.Fatal(err)
 	}
 	count := 0
+	const drained = "DRAINED"
+	var suffix []byte
 	for {
 		k, b, err := active.ReadMessage()
 		if err != nil || k != 2 || len(b) < 2 {
 			t.Fatalf("lost active client after %d bytes (%d, %v)", count, k, err)
 		}
-		count += bytes.Count(b[2:], []byte{0})
-		if count >= 5242880 && bytes.Contains(b[2:], []byte("DRAINED")) {
+		count += bytes.Count(b[2:], []byte{marker})
+		// WebSocket frame boundaries need not align with the marker.
+		suffix = append(suffix, b[2:]...)
+		if bytes.Contains(suffix, []byte(drained)) {
+			if count != payload {
+				t.Fatalf("received %d of %d payload bytes", count, payload)
+			}
 			break
 		}
+		n := min(len(suffix), len(drained)-1)
+		suffix = append(suffix[:0], suffix[len(suffix)-n:]...)
 	}
-	t.Logf("active device received %d payload bytes alongside stalled observer", count)
+	t.Logf("active device received %d payload bytes alongside stalled observer in %v", count, time.Since(start))
 	slow.Close()
 	restored, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
 	rpc(t, restored, record{"type": "subscribe_terminal_request", "terminalId": id, "restore": record{"mode": "visible-snapshot", "scrollbackLines": 3}}, "subscribe_terminal_response")
@@ -243,7 +269,7 @@ func TestTerminalSlowObserverAndExit(t *testing.T) {
 		t.Fatalf("failed to resume slow device: %d bytes (%v)", len(replay), err)
 	}
 
-	if err := active.WriteMessage(2, append([]byte{2, 0}, []byte("echo finished; exit 7\r")...)); err != nil {
+	if err := active.WriteMessage(2, append([]byte{2, 0}, []byte(finish)...)); err != nil {
 		t.Fatal(err)
 	}
 	var tail string
@@ -253,7 +279,7 @@ func TestTerminalSlowObserverAndExit(t *testing.T) {
 			t.Fatal(err)
 		}
 		if k == 1 {
-			if !strings.Contains(string(b), "terminal_stream_exit") || !strings.Contains(tail, "\r\nfinished\r\n") {
+			if !strings.Contains(string(b), "terminal_stream_exit") || !strings.Contains(tail, expected) {
 				t.Fatalf("exit %s after %q", b, tail)
 			}
 			break
