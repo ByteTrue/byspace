@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/text/cases"
 	"golang.org/x/text/collate"
 	"golang.org/x/text/language"
 )
@@ -76,7 +77,8 @@ func workspaceKey(w result, r directoryRequest) directoryPageKey {
 	for _, s := range r.Sort {
 		switch s.Key {
 		case "name":
-			k.Values[s.Key] = strings.ToLower(str(w["name"]))
+			// Full lowercase keeps dotted I and contextual final sigma in page keys.
+			k.Values[s.Key] = cases.Lower(language.Und).String(str(w["name"]))
 		case "project_id":
 			k.Values[s.Key] = strings.ToLower(str(w["projectId"]))
 		case "activity_at":
