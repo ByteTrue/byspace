@@ -5,6 +5,19 @@ import (
 	"time"
 )
 
+func (a *access) lastAssistantMessage(id, turn string) string {
+	query := `SELECT json_extract(entry,'$.item.text') FROM visible_rows WHERE agent=?
+ AND json_extract(entry,'$.item.type')='assistant_message'`
+	args := []any{id}
+	if turn != "" {
+		query += " AND json_extract(entry,'$.turnId')=?"
+		args = append(args, turn)
+	}
+	var last string
+	a.db.QueryRow(query+" ORDER BY anchor DESC LIMIT 1", args...).Scan(&last)
+	return last
+}
+
 func (a *access) agentChanged(id string) {
 	if ch := a.sessions.waiting[id]; ch != nil {
 		close(ch)
@@ -55,7 +68,9 @@ func (a *access) waitForAgent(p *peer, r agentRead) {
 			}
 			if status != "" {
 				var last string
-				a.db.QueryRow("SELECT json_extract(entry,'$.item.text') FROM visible_rows WHERE agent=? AND json_extract(entry,'$.item.type')='assistant_message' ORDER BY anchor DESC LIMIT 1", r.AgentID).Scan(&last)
+				if status != "timeout" && e == nil {
+					last = a.lastAssistantMessage(r.AgentID, "")
+				}
 				p.emit("wait_for_finish_response", result{"requestId": r.RequestID, "status": status, "final": s, "error": nullable(reason), "lastMessage": nullable(last)})
 				return
 			}

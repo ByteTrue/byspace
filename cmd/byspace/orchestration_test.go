@@ -143,6 +143,9 @@ func TestAgentDelegation(t *testing.T) {
 		for _, v := range f.ok("agent", "logs", parent)["entries"].([]any) {
 			item := v.(record)["item"].(record)
 			if item["type"] == "notification" && strings.Contains(item["message"].(string), child) && strings.Contains(item["message"].(string), "finished") {
+				if strings.Contains(item["message"].(string), "Denied") {
+					t.Fatal("empty final turn borrowed an earlier reply", item)
+				}
 				count++
 			}
 		}
@@ -156,6 +159,19 @@ func TestAgentDelegation(t *testing.T) {
 	waitAgentTool(t, a, child, "idle")
 	if notices() != 1 {
 		t.Fatal("missing or repeated settlement", notices())
+	}
+	message(t, a, child, "again", "wait for approval", "queue")
+	answerTool(t, b, child, "deny")
+	waitAgentTool(t, a, child, "idle")
+	foundReply := false
+	for _, raw := range f.ok("agent", "logs", parent)["entries"].([]any) {
+		item := raw.(record)["item"].(record)
+		if item["type"] == "notification" && strings.HasSuffix(item["message"].(string), "finished.\n\n<agent-response>\nDenied\n</agent-response>") {
+			foundReply = true
+		}
+	}
+	if !foundReply {
+		t.Fatal("missing reply from current turn")
 	}
 	message(t, a, parent, "check", toolPrompt("list_agent_subscriptions", record{}), "queue")
 	answerTool(t, b, parent, "allow")

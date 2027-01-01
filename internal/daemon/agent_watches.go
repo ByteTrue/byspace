@@ -1,6 +1,22 @@
 package daemon
 
-import "strings"
+import (
+	"fmt"
+	"strings"
+	"unicode/utf16"
+)
+
+func notificationExcerpt(text string, limit int) string {
+	text = strings.TrimSpace(text)
+	units := 0
+	for i, r := range text {
+		units += utf16.RuneLen(r)
+		if units > limit {
+			return text[:i] + fmt.Sprintf("\n[truncated %d chars]", utf16Length(text[i:]))
+		}
+	}
+	return text
+}
 
 type watch struct {
 	subscriber, target, owner, notice string
@@ -126,10 +142,13 @@ func (a *access) settleWatches(detached ...string) {
 		if reason != "" && reason != w.notice {
 			msg := "Agent " + w.target + " (" + str(target["title"]) + ") " + reason + "."
 			if reason == "finished" {
-				var last string
-				a.db.QueryRow("SELECT json_extract(entry,'$.item.text') FROM visible_rows WHERE agent=? AND json_extract(entry,'$.item.type')='assistant_message' ORDER BY anchor DESC LIMIT 1", w.target).Scan(&last)
-				if strings.TrimSpace(last) != "" {
-					msg += "\n\n" + string([]rune(last)[:min(4000, len([]rune(last)))])
+				last := a.lastAssistantMessage(w.target, str(target["lastSettledTurnId"]))
+				if excerpt := notificationExcerpt(last, 4000); excerpt != "" {
+					msg += "\n\n<agent-response>\n" + excerpt + "\n</agent-response>"
+				}
+			} else if reason == "errored" {
+				if detail := notificationExcerpt(str(target["lastError"]), 2000); detail != "" {
+					msg += "\n\nError: " + detail
 				}
 			}
 			w.pending, w.notice = pending, reason
