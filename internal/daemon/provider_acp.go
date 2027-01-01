@@ -113,7 +113,7 @@ func (c *codexProcess) promptTool(id string, input result) (result, error) {
 		return c.musePrompt(id, blocks, input)
 	}
 	if _, _, native := nativeModes(c.protocol); native {
-		return c.promptNative(id, blocks)
+		return c.promptNative(id, blocks, input["allowCommand"] == true)
 	}
 	c.next++
 	c.promptID = fmt.Sprint(c.next)

@@ -183,6 +183,18 @@ func TestOpenCodeV2Conversation(t *testing.T) {
 					}
 				}
 			}
+		case "GET /api/command":
+			fmt.Fprint(w, `{"data":[{"name":"check","description":"Inspect"},{"name":"compact"}]}`)
+		case "POST /api/session/ses_local/command":
+			var body struct{ Name, Text string }
+			if json.NewDecoder(r.Body).Decode(&body) != nil || body.Name != "check" || body.Text != "two words" {
+				t.Error("bad command", body)
+			}
+			events <- "checked"
+			fmt.Fprint(w, `{"data":{}}`)
+		case "POST /api/session/ses_local/compact":
+			events <- "compacted"
+			fmt.Fprint(w, `{"data":{}}`)
 		case "POST /api/session/ses_local/prompt":
 			var body struct{ Text string }
 			if json.NewDecoder(r.Body).Decode(&body) != nil || body.Text == "" {
@@ -253,6 +265,23 @@ func TestOpenCodeV2Conversation(t *testing.T) {
 	if len(rows) != 4 || rows[1].(record)["item"].(record)["text"] != "Answer denied" || rows[3].(record)["item"].(record)["text"] != "Answer again" {
 		t.Fatal(rows)
 	}
+	for _, target := range []record{{"agentId": id}, {"agentId": "draft", "draftConfig": record{"provider": "opencode", "cwd": got["agent"].(record)["cwd"]}}} {
+		target["type"] = "list_commands_request"
+		commands := rpc(t, c, target, "list_commands_response")["commands"].([]any)
+		if len(commands) != 3 {
+			t.Fatal(commands)
+		}
+	}
+	for text, want := range map[string]string{"/check two words": "checked", "/compact": "compacted", "/summarize": "compacted", "/unknown": "/unknown"} {
+		if r := message(t, c, id, text, text, "queue"); r["accepted"] != true {
+			t.Fatal(r)
+		}
+		awaitProvider(t, c, id, "idle")
+		rows := f.ok("agent", "logs", id)["entries"].([]any)
+		if last := rows[len(rows)-1].(record)["item"].(record)["text"]; last != "Answer "+want {
+			t.Fatal(text, last)
+		}
+	}
 	for _, text := range []string{"form", "decline"} {
 		message(t, c, id, text, text, "queue")
 		request := awaitProvider(t, c, id, "permission")["pendingPermissions"].([]any)[0].(record)
@@ -288,7 +317,21 @@ func TestNativeOpenCodeExistingServer(t *testing.T) {
 		case "GET /global/health":
 			fmt.Fprint(w, `{"healthy":true,"version":"1.14.42"}`)
 		case "GET /command":
-			fmt.Fprint(w, "[]")
+			fmt.Fprint(w, `[{"name":"inspect","hints":["$1"],"source":"skill"}]`)
+		case "POST /session/ses_owner/command":
+			var body struct{ Command, Arguments, Model string }
+			if json.NewDecoder(r.Body).Decode(&body) != nil || body.Command != "inspect" || body.Arguments != "project" || body.Model != "opencode/fast" {
+				t.Error(body)
+			}
+			events <- "Inspected"
+			w.WriteHeader(204)
+		case "POST /session/ses_owner/summarize":
+			var body struct{ ProviderID, ModelID string }
+			if json.NewDecoder(r.Body).Decode(&body) != nil || body.ProviderID != "opencode" || body.ModelID != "fast" {
+				t.Error(body)
+			}
+			events <- "Summarized"
+			w.WriteHeader(204)
 		case "POST /session", "GET /session/ses_owner":
 			if dir == "" {
 				http.Error(w, "missing workspace", 400)
@@ -355,6 +398,16 @@ func TestNativeOpenCodeExistingServer(t *testing.T) {
 	rows := f.ok("agent", "logs", id)["entries"].([]any)
 	if len(rows) != 4 || rows[1].(record)["item"].(record)["text"] != "Hello" || rows[3].(record)["item"].(record)["text"] != "Resumed" {
 		t.Fatal(rows)
+	}
+	for text, want := range map[string]string{"/inspect project": "Inspected", "/summarize": "Summarized"} {
+		if m := message(t, c, id, text, text, "queue"); m["accepted"] != true {
+			t.Fatal(m)
+		}
+		awaitProvider(t, c, id, "idle")
+		rows := f.ok("agent", "logs", id)["entries"].([]any)
+		if last := rows[len(rows)-1].(record)["item"].(record)["text"]; last != want {
+			t.Fatal(last)
+		}
 	}
 	f.ok("stop")
 	resp, e := peer.Client().Get(peer.URL + "/global/health")

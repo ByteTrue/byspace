@@ -135,6 +135,9 @@ func (a *access) skillFrame(p *peer, raw []byte) bool {
 				a.sessionCommands(p, session, req.DraftConfig, out)
 				return true
 			}
+		} else if tool, cfg, ok := a.resolveTool(provider); ok && tool.id == "opencode" && cfg["enabled"] != false && session == nil && a.commandDraftAllowed(p, str(req.DraftConfig["cwd"])) {
+			a.sessionCommands(p, nil, req.DraftConfig, out)
+			return true
 		}
 	case "import_legacy_selection":
 		if _, ok := skillNames(req.Selection); !ok {

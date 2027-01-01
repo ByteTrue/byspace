@@ -262,7 +262,8 @@ func (a *access) runAgent(run *agentRun, register bool, ready func(error)) {
 			text = "<spoken-input>\n" + text + "\n</spoken-input>\n<instruction>This message was spoken by the user. Respond using the speak tool only. Clarify ambiguous requests before acting.</instruction>"
 		}
 		var skills []result
-		if proc.protocol == "" && !run.delegated && !run.scheduled && run.heartbeat == "" && run.voice == nil {
+		userText := !run.delegated && !run.scheduled && run.heartbeat == "" && run.voice == nil
+		if proc.protocol == "" && userText {
 			text, skills = proc.resolveUserText(cwd, text, len(run.attachments) == 0)
 		}
 		input := result{"threadId": thread, "input": append(skills, promptBlocks(text, run.attachments)...)}
@@ -273,6 +274,9 @@ func (a *access) runAgent(run *agentRun, register bool, ready func(error)) {
 		if proc.protocol == "" {
 			out, e = proc.request("turn/start", input, nil)
 		} else {
+			if proc.openCode != nil {
+				input["allowCommand"] = userText && len(run.attachments) == 0
+			}
 			out, e = proc.promptTool(thread, input)
 		}
 		a.mu.Lock()

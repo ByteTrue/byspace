@@ -203,12 +203,12 @@ func (c *codexProcess) openNative(s result) (string, error) {
 	return id, nil
 }
 
-func (c *codexProcess) promptNative(id string, blocks []result) (result, error) {
+func (c *codexProcess) promptNative(id string, blocks []result, allowCommand bool) (result, error) {
 	if c.openCode != nil {
 		if e := c.subscribeOpenCode(); e != nil {
 			return nil, e
 		}
-		return c.openCode.prompt(blocks)
+		return c.openCode.prompt(blocks, allowCommand)
 	}
 	c.promptID = newAgentID()
 	var texts []string

@@ -44,6 +44,7 @@ type openCodeConnection struct {
 	endpoint, cwd, password, id string
 	release                     func()
 	promptOptions               result
+	commands                    []result
 	roles, parts                map[string]string
 }
 
@@ -118,7 +119,11 @@ func (o *openCodeConnection) open(s result) (string, error) {
 		return "", err
 	}
 	if o.v2 {
-		return o.openV2(s)
+		id, err := o.openV2(s)
+		if err == nil {
+			s["providerCommands"] = o.listCommands()
+		}
+		return id, err
 	}
 	id := str(object(s["persistence"])["sessionId"])
 	path := "/session"
@@ -153,13 +158,15 @@ func (o *openCodeConnection) open(s result) (string, error) {
 	if s["thinkingOptionId"] != nil {
 		o.promptOptions["variant"] = s["thinkingOptionId"]
 	}
-	var commands []any
-	if o.call("/command", nil, &commands) == nil {
-		s["providerCommands"] = nativeCommands(commands)
-	}
+	s["providerCommands"] = o.listCommands()
 	return o.id, nil
 }
-func (o *openCodeConnection) prompt(blocks []result) (result, error) {
+func (o *openCodeConnection) prompt(blocks []result, allowCommand bool) (result, error) {
+	if allowCommand && len(blocks) == 1 && blocks[0]["type"] == "text" {
+		if name, args, ok := o.commandInput(str(blocks[0]["text"])); ok {
+			return o.runCommand(name, args)
+		}
+	}
 	if o.v2 {
 		return o.promptV2(blocks)
 	}

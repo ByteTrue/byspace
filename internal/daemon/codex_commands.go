@@ -111,7 +111,7 @@ func (a *access) sessionCommands(p *peer, agent, draft, out result) {
 	}
 	provider := str(config["provider"])
 	cwd := filepath.FromSlash(str(config["cwd"]))
-	home, e := a.codexDir(provider)
+	launch, e := a.providerLaunch(provider)
 	if e != nil {
 		out["error"] = e.Error()
 		p.emit("list_commands_response", out)
@@ -122,10 +122,18 @@ func (a *access) sessionCommands(p *peer, agent, draft, out result) {
 		defer a.sessions.group.Done()
 		ctx, cancel := context.WithTimeout(a.sessions.ctx, 10*time.Second)
 		defer cancel()
-		c, e := startCodex(ctx, home, cwd, false)
+		c, e := launch(ctx, cwd, nil)
 		commands := out["commands"].([]result)
 		if e == nil {
 			defer c.close()
+		}
+		if e == nil && c.openCode != nil {
+			if err := c.openCode.detectVersion(); err == nil {
+				commands = c.openCode.listCommands()
+			} else {
+				out["error"] = err.Error()
+			}
+		} else if e == nil {
 			if c.supportsGoals() {
 				commands = append(commands, command("goal", "Set, pause, resume, or clear the agent's goal", "[<objective>|pause|resume|clear]", "command"))
 			}
@@ -134,7 +142,7 @@ func (a *access) sessionCommands(p *peer, agent, draft, out result) {
 					commands = append(commands, command(str(skill["name"]), str(skill["description"]), "", "skill"))
 				}
 			}
-			commands = append(commands, promptCommands(home)...)
+			commands = append(commands, promptCommands(c.home)...)
 		} else {
 			out["error"] = e.Error()
 		}
