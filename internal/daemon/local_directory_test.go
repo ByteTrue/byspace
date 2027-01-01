@@ -12,7 +12,13 @@ import (
 
 func localDirectoryFixture(t *testing.T) *directoryTx {
 	t.Helper()
-	db, err := sql.Open("sqlite3", ":memory:")
+	d, _ := localDirectoryFixtureAt(t, ":memory:")
+	return d
+}
+
+func localDirectoryFixtureAt(t *testing.T, path string) (*directoryTx, *sql.DB) {
+	t.Helper()
+	db, err := sql.Open("sqlite3", path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,7 +38,7 @@ func localDirectoryFixture(t *testing.T) *directoryTx {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &directoryTx{Tx: tx, generation: "gen"}
+	return &directoryTx{Tx: tx, generation: "gen"}, db
 }
 
 func seedLocalRow(t *testing.T, d *directoryTx, id, name, status string, seq int) {

@@ -6,9 +6,69 @@ import (
 	"errors"
 	"slices"
 	"strings"
+
+	"golang.org/x/text/cases"
+	"golang.org/x/text/language"
 )
 
 func normalizeLabel(value string) string { return strings.Join(strings.Fields(value), " ") }
+
+// Match workspaceLabelKey's locale-independent JavaScript toLowerCase, including
+// contextual final sigma and the two-code-point lowercase of capital dotted I.
+func labelKey(name string) string {
+	return cases.Lower(language.Und).String(normalizeLabel(name))
+}
+
+type labelDefinition struct {
+	storedKey, name, color string
+	ambiguous              bool
+}
+
+type labelIndex struct {
+	byName map[string]labelDefinition
+	legacy map[string]string // obsolete physical key -> logical name key
+}
+
+var errAmbiguousLabel = errors.New("label_name_taken: Existing label names are ambiguous under Unicode lowercase")
+
+// Older catalogs used simple rune lowercase as the primary key. Resolve by
+// display name, leaving both the original order and unrelated rows untouched.
+func (d *directoryTx) indexLabels() (labelIndex, error) {
+	idx := labelIndex{byName: make(map[string]labelDefinition), legacy: make(map[string]string)}
+	rows, err := d.Query("SELECT key,name,color FROM workspace_labels")
+	if err != nil {
+		return idx, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var def labelDefinition
+		if err = rows.Scan(&def.storedKey, &def.name, &def.color); err != nil {
+			return idx, err
+		}
+		key := labelKey(def.name)
+		_, def.ambiguous = idx.byName[key]
+		idx.byName[key] = def
+		if key != def.storedKey {
+			idx.legacy[def.storedKey] = key
+		}
+	}
+	return idx, rows.Err()
+}
+
+// Only move an obsolete key if a different label actually needs its slot.
+// This storage-only change and the requested write share the directory transaction.
+func (idx labelIndex) freeKey(d *directoryTx, key string) error {
+	target, blocked := idx.legacy[key]
+	if !blocked {
+		return nil
+	}
+	if _, chained := idx.legacy[target]; chained || idx.byName[target].ambiguous {
+		return errAmbiguousLabel
+	}
+	_, err := d.Exec("UPDATE workspace_labels SET key=? WHERE key=?", target, key)
+	return err
+}
+
 func validColor(value string) bool {
 	return slices.Contains([]string{"violet", "sky", "emerald", "orange", "pink", "indigo", "teal", "red", "amber", "blue"}, value)
 }
@@ -41,15 +101,18 @@ func (d *directoryTx) labels(r directoryRequest) (result, error) {
 	if name == "" {
 		return nil, errors.New("label_name_empty: Label name cannot be empty")
 	}
-	key := strings.ToLower(name)
-	var stored, color string
-	err := d.QueryRow("SELECT name,color FROM workspace_labels WHERE key=?", key).Scan(&stored, &color)
-	found := err == nil
-	if !found && !errors.Is(err, sql.ErrNoRows) {
+	key := labelKey(name)
+	idx, err := d.indexLabels()
+	if err != nil {
 		return nil, err
 	}
+	def, found := idx.byName[key]
+	if def.ambiguous {
+		return nil, errAmbiguousLabel
+	}
+	color := def.color
 	if found {
-		name = stored
+		name = def.name
 	}
 	if assign {
 		w, e := d.loadWorkspace(r.WorkspaceID)
@@ -62,6 +125,9 @@ func (d *directoryTx) labels(r directoryRequest) (result, error) {
 				return nil, errors.New("invalid_color: Invalid label color")
 			}
 			if r.Assigned {
+				if err = idx.freeKey(d, key); err != nil {
+					return nil, err
+				}
 				if _, err = d.Exec("INSERT INTO workspace_labels VALUES(?,?,?)", key, name, color); err != nil {
 					return nil, err
 				}
@@ -72,7 +138,7 @@ func (d *directoryTx) labels(r directoryRequest) (result, error) {
 		if labels == nil {
 			labels = []any{}
 		}
-		i := slices.IndexFunc(labels, func(x any) bool { return strings.ToLower(normalizeLabel(str(x))) == key })
+		i := slices.IndexFunc(labels, func(x any) bool { return labelKey(str(x)) == key })
 		if i < 0 && r.Assigned {
 			labels = append(labels, name)
 		} else if i >= 0 && !r.Assigned {
@@ -114,23 +180,25 @@ func (d *directoryTx) labels(r directoryRequest) (result, error) {
 		if replacement == name && (r.Color == "" || r.Color == originalColor) {
 			return result{"label": result{"name": name, "color": color}, "affectedWorkspaceCount": 0}, nil
 		}
-		newKey := strings.ToLower(replacement)
-		if newKey != key {
-			var taken bool
-			if err = d.QueryRow("SELECT EXISTS(SELECT 1 FROM workspace_labels WHERE key=?)", newKey).Scan(&taken); err != nil {
+		newKey := labelKey(replacement)
+		if other, taken := idx.byName[newKey]; taken && newKey != key {
+			if other.ambiguous {
+				return nil, errAmbiguousLabel
+			}
+			return nil, errors.New("label_name_taken: A label with that name already exists")
+		}
+		if newKey != def.storedKey {
+			if err = idx.freeKey(d, newKey); err != nil {
 				return nil, err
 			}
-			if taken {
-				return nil, errors.New("label_name_taken: A label with that name already exists")
-			}
 		}
-		if _, err = d.Exec("UPDATE workspace_labels SET key=?,name=?,color=? WHERE key=?", newKey, replacement, color, key); err != nil {
+		if _, err = d.Exec("UPDATE workspace_labels SET key=?,name=?,color=? WHERE key=?", newKey, replacement, color, def.storedKey); err != nil {
 			return nil, err
 		}
 		out["label"] = result{"name": replacement, "color": color}
 		d.labelEvent = result{"kind": "upsert", "label": out["label"], "previousName": name}
 	} else if !inspect {
-		if _, err = d.Exec("DELETE FROM workspace_labels WHERE key=?", key); err != nil {
+		if _, err = d.Exec("DELETE FROM workspace_labels WHERE key=?", def.storedKey); err != nil {
 			return nil, err
 		}
 		d.labelEvent = result{"kind": "remove", "name": name}
@@ -172,7 +240,7 @@ func (d *directoryTx) rewriteLabels(name, replacement string, inspect bool) (int
 		labels   []string
 	}
 	var edits []edit
-	key := strings.ToLower(normalizeLabel(name))
+	key := labelKey(name)
 	count := 0
 	for rows.Next() {
 		var id string
@@ -188,7 +256,7 @@ func (d *directoryTx) rewriteLabels(name, replacement string, inspect bool) (int
 		next := labels[:0]
 		changed := false
 		for _, label := range labels {
-			if strings.ToLower(normalizeLabel(label)) != key {
+			if labelKey(label) != key {
 				next = append(next, label)
 				continue
 			}

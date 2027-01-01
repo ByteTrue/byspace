@@ -1,9 +1,6 @@
 package daemon
 
-import (
-	"slices"
-	"strings"
-)
+import "slices"
 
 // The journal lives only for this database connection. Eviction and a new
 // connection both fall back to the durable snapshot, never a partial delta.
@@ -52,10 +49,10 @@ func (d *directoryTx) labelDelta(r directoryRequest) (result, error) {
 		}
 		head = seq
 		same := func(key string) func(result) bool {
-			return func(v result) bool { return strings.ToLower(str(v["name"])) == key }
+			return func(v result) bool { return labelKey(str(v["name"])) == key }
 		}
 		if prev != "" {
-			key := strings.ToLower(prev)
+			key := labelKey(prev)
 			created := slices.ContainsFunc(labels, same(key)) && !existed[key]
 			labels = slices.DeleteFunc(labels, same(key))
 			if !created {
@@ -65,7 +62,7 @@ func (d *directoryTx) labelDelta(r directoryRequest) (result, error) {
 			}
 		}
 		if name != "" {
-			key := strings.ToLower(name)
+			key := labelKey(name)
 			removals = slices.DeleteFunc(removals, same(key))
 			labels = append(labels, result{"name": name, "color": color})
 		}
