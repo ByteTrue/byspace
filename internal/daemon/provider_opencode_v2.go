@@ -241,13 +241,31 @@ func (o *openCodeConnection) openV2(s result) (string, error) {
 	return o.id, nil
 }
 
-func (o *openCodeConnection) promptV2(blocks []result) (result, error) {
+func (o *openCodeConnection) promptV2(blocks []result, userBlock int) (result, error) {
 	var texts []string
 	var files []result
-	for _, b := range blocks {
+	var skills []result
+	var name string
+	for i, b := range blocks {
 		switch b["type"] {
 		case "text":
-			texts = append(texts, str(b["text"]))
+			text := str(b["text"])
+			if i == userBlock {
+				if i == 0 {
+					if cmd, args, ok := o.commandInput(text); ok {
+						name, text = cmd, args
+					}
+				}
+				offset := 0
+				for _, prior := range texts {
+					offset += utf16Length(prior) + 1
+				}
+				text, skills = o.skillContent(text, offset, name == "")
+				if name != "" && text == "" {
+					continue
+				}
+			}
+			texts = append(texts, text)
 		case "image":
 			files = append(files, result{"uri": "data:" + str(b["mimeType"]) + ";base64," + str(b["data"])})
 		default:
@@ -258,7 +276,18 @@ func (o *openCodeConnection) promptV2(blocks []result) (result, error) {
 	if len(files) > 0 {
 		body["files"] = files
 	}
-	if err := o.call("/api/session/"+o.id+"/prompt", body, nil); err != nil {
+	if len(skills) > 0 {
+		body["skills"] = skills
+	}
+	action := "/prompt"
+	if name == "compact" || name == "summarize" {
+		action = "/compact"
+		body = result{}
+	} else if name != "" {
+		action = "/command"
+		body["name"] = name
+	}
+	if err := o.call("/api/session/"+o.id+action, body, nil); err != nil {
 		return nil, err
 	}
 	return result{"turn": result{"id": newAgentID()}}, nil

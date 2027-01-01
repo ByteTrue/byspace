@@ -90,7 +90,7 @@ func (c *codexProcess) openTool(s result) (string, error) {
 
 // ACP's prompt reply ends the turn. Waiting for it synchronously would block
 // the permission response required to finish that same turn.
-func (c *codexProcess) promptTool(id string, input result) (result, error) {
+func (c *codexProcess) promptTool(id string, input result, userBlock int) (result, error) {
 	var blocks []result
 	for _, block := range input["input"].([]result) {
 		if block["type"] == "localImage" {
@@ -113,7 +113,7 @@ func (c *codexProcess) promptTool(id string, input result) (result, error) {
 		return c.musePrompt(id, blocks, input)
 	}
 	if _, _, native := nativeModes(c.protocol); native {
-		return c.promptNative(id, blocks, input["allowCommand"] == true)
+		return c.promptNative(id, blocks, userBlock)
 	}
 	c.next++
 	c.promptID = fmt.Sprint(c.next)

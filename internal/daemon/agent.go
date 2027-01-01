@@ -274,10 +274,16 @@ func (a *access) runAgent(run *agentRun, register bool, ready func(error)) {
 		if proc.protocol == "" {
 			out, e = proc.request("turn/start", input, nil)
 		} else {
-			if proc.openCode != nil {
-				input["allowCommand"] = userText && len(run.attachments) == 0
+			userBlock := -1
+			if proc.openCode != nil && userText && text != "" {
+				userBlock = 0
+				for _, v := range run.attachments {
+					if v["contextKind"] == "chat_history" {
+						userBlock++
+					}
+				}
 			}
-			out, e = proc.promptTool(thread, input)
+			out, e = proc.promptTool(thread, input, userBlock)
 		}
 		a.mu.Lock()
 		if run.disposed {

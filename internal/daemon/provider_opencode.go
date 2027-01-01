@@ -161,14 +161,14 @@ func (o *openCodeConnection) open(s result) (string, error) {
 	s["providerCommands"] = o.listCommands()
 	return o.id, nil
 }
-func (o *openCodeConnection) prompt(blocks []result, allowCommand bool) (result, error) {
-	if allowCommand && len(blocks) == 1 && blocks[0]["type"] == "text" {
+func (o *openCodeConnection) prompt(blocks []result, userBlock int) (result, error) {
+	if o.v2 {
+		return o.promptV2(blocks, userBlock)
+	}
+	if userBlock == 0 && len(blocks) == 1 && blocks[0]["type"] == "text" {
 		if name, args, ok := o.commandInput(str(blocks[0]["text"])); ok {
 			return o.runCommand(name, args)
 		}
-	}
-	if o.v2 {
-		return o.promptV2(blocks)
 	}
 	for i, b := range blocks {
 		if b["type"] == "image" {

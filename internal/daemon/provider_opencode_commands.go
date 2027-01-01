@@ -44,6 +44,19 @@ func (o *openCodeConnection) listCommands() []result {
 			commands = append(commands, entry)
 		}
 	}
+	if o.v2 {
+		var skills struct{ Data []result }
+		if o.call("/api/skill", nil, &skills) == nil {
+			for _, skill := range skills.Data {
+				id := str(skill["id"])
+				if _, exists := indexes[id]; id == "" || exists {
+					continue
+				}
+				indexes[id] = len(commands)
+				commands = append(commands, command(id, str(skill["description"]), "", "skill"))
+			}
+		}
+	}
 	o.commands = commands
 	return commands
 }
@@ -58,7 +71,7 @@ func (o *openCodeConnection) commandInput(text string) (string, string, bool) {
 		name, args = name[:i], strings.TrimSpace(name[i:])
 	}
 	for _, entry := range o.commands {
-		if entry["name"] == name {
+		if entry["name"] == name && (!o.v2 || entry["kind"] != "skill") {
 			return name, args, true
 		}
 	}
@@ -70,33 +83,22 @@ func (o *openCodeConnection) runCommand(name, args string) (result, error) {
 	path := "/session/" + o.id
 	compact := name == "compact" || name == "summarize"
 	var body result
-	if o.v2 {
-		path = "/api" + path
-		if compact {
-			path += "/compact"
-			body = result{}
-		} else {
-			path += "/command"
-			body = result{"name": name, "text": args}
+	model := object(o.promptOptions["model"])
+	if compact {
+		path += "/summarize"
+		body = result{}
+		if model != nil {
+			body = model
 		}
 	} else {
-		model := object(o.promptOptions["model"])
-		if compact {
-			path += "/summarize"
-			body = result{}
-			if model != nil {
-				body = model
-			}
-		} else {
-			path += "/command"
-			body = result{"command": name, "arguments": args}
-			if model != nil {
-				body["model"] = str(model["providerID"]) + "/" + str(model["modelID"])
-			}
-			for _, key := range []string{"agent", "variant"} {
-				if v := o.promptOptions[key]; v != nil {
-					body[key] = v
-				}
+		path += "/command"
+		body = result{"command": name, "arguments": args}
+		if model != nil {
+			body["model"] = str(model["providerID"]) + "/" + str(model["modelID"])
+		}
+		for _, key := range []string{"agent", "variant"} {
+			if v := o.promptOptions[key]; v != nil {
+				body[key] = v
 			}
 		}
 	}

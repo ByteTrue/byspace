@@ -185,6 +185,8 @@ func TestOpenCodeV2Conversation(t *testing.T) {
 			}
 		case "GET /api/command":
 			fmt.Fprint(w, `{"data":[{"name":"check","description":"Inspect"},{"name":"compact"}]}`)
+		case "GET /api/skill":
+			fmt.Fprint(w, `{"data":[{"id":"check"},{"id":"review"}]}`)
 		case "POST /api/session/ses_local/command":
 			var body struct{ Name, Text string }
 			if json.NewDecoder(r.Body).Decode(&body) != nil || body.Name != "check" || body.Text != "two words" {
@@ -196,13 +198,19 @@ func TestOpenCodeV2Conversation(t *testing.T) {
 			events <- "compacted"
 			fmt.Fprint(w, `{"data":{}}`)
 		case "POST /api/session/ses_local/prompt":
-			var body struct{ Text string }
+			var body struct {
+				Text   string
+				Skills []record
+			}
 			if json.NewDecoder(r.Body).Decode(&body) != nil || body.Text == "" {
 				http.Error(w, "prompt", 400)
 				return
 			}
 			if body.Text == "again" && (!changedAgent.Load() || !changedModel.Load()) {
 				t.Error("sent prompt before applying resumed settings")
+			}
+			if body.Text == "Use the review skill." && (len(body.Skills) != 1 || body.Skills[0]["id"] != "review") {
+				t.Error("missing skill attachment")
 			}
 			events <- body.Text
 			fmt.Fprint(w, `{"data":{}}`)
@@ -268,11 +276,11 @@ func TestOpenCodeV2Conversation(t *testing.T) {
 	for _, target := range []record{{"agentId": id}, {"agentId": "draft", "draftConfig": record{"provider": "opencode", "cwd": got["agent"].(record)["cwd"]}}} {
 		target["type"] = "list_commands_request"
 		commands := rpc(t, c, target, "list_commands_response")["commands"].([]any)
-		if len(commands) != 3 {
+		if len(commands) != 4 {
 			t.Fatal(commands)
 		}
 	}
-	for text, want := range map[string]string{"/check two words": "checked", "/compact": "compacted", "/summarize": "compacted", "/unknown": "/unknown"} {
+	for text, want := range map[string]string{"/check two words": "checked", "/compact": "compacted", "/summarize": "compacted", "/unknown": "/unknown", "/review": "Use the review skill."} {
 		if r := message(t, c, id, text, text, "queue"); r["accepted"] != true {
 			t.Fatal(r)
 		}
