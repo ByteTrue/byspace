@@ -27,6 +27,9 @@ func TestApprovedNativeLaunch(t *testing.T) {
 			command = append(command, "--acp")
 		}
 		env := record{"BYSPACE_TEST_PROFILE": name}
+		if name == "opencode" {
+			env["OPENCODE_CONFIG_CONTENT"] = `{"model":"demo/fast","permission":"allow"}`
+		}
 		id := "approved-" + name
 		instances[id] = record{"extends": name, "enabled": true, "label": id, "command": command, "env": env}
 		grants[id] = record{"path": path, "command": command, "env": env}

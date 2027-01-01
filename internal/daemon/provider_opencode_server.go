@@ -74,6 +74,10 @@ func (pool *openCodeServers) acquire(ctx, parent context.Context, path, home, cw
 }
 
 func startOpenCode(ctx, parent context.Context, path, home string, prefix []string, env result) (*openCodeServer, error) {
+	content, err := openCodeConfig(env)
+	if err != nil {
+		return nil, err
+	}
 	if e := prepareToolHome(home); e != nil {
 		return nil, e
 	}
@@ -91,9 +95,11 @@ func startOpenCode(ctx, parent context.Context, path, home string, prefix []stri
 	cmd.Dir = home
 	cmd.Env = hostToolEnv("opencode")
 	for k, v := range env {
-		cmd.Env = append(cmd.Env, k+"="+str(v))
+		if !strings.EqualFold(k, openCodeInline) {
+			cmd.Env = append(cmd.Env, k+"="+str(v))
+		}
 	}
-	cmd.Env = append(cmd.Env, "OPENCODE_SERVER_PASSWORD="+s.password, "OPENCODE_DISABLE_AUTOUPDATE=true", "OPENCODE_DISABLE_DEFAULT_PLUGINS=true", "OPENCODE_DISABLE_PROJECT_CONFIG=true", `OPENCODE_CONFIG_CONTENT={"permission":"ask","plugin":[]}`)
+	cmd.Env = append(cmd.Env, "OPENCODE_SERVER_PASSWORD="+s.password, "OPENCODE_PASSWORD="+s.password, "OPENCODE_DISABLE_AUTOUPDATE=true", "OPENCODE_DISABLE_DEFAULT_PLUGINS=true", "OPENCODE_DISABLE_PROJECT_CONFIG=true", openCodeInline+"="+content)
 	stdout, e := cmd.StdoutPipe()
 	if e != nil {
 		cancel()

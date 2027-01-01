@@ -72,6 +72,11 @@ func (a *access) catalogFingerprint(id string) []byte {
 	case "claude":
 		stamp(filepath.Join(cmp.Or(os.Getenv("CLAUDE_CONFIG_DIR"), filepath.Join(home, ".claude")), "settings.json"))
 	case "opencode":
+		// Inline settings can replace both the connected account and its
+		// model list without changing any on-disk configuration.
+		if os.Getenv(openCodeInline) != "" {
+			return nil
+		}
 		root := cmp.Or(os.Getenv("XDG_CONFIG_HOME"), filepath.Join(home, ".config"))
 		dir := cmp.Or(os.Getenv("OPENCODE_CONFIG_DIR"), filepath.Join(root, "opencode"))
 		stamp(os.Getenv("OPENCODE_CONFIG"))

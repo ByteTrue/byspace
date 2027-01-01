@@ -10,6 +10,12 @@ import (
 
 func serveOpenCode() {
 	pass := os.Getenv("OPENCODE_SERVER_PASSWORD")
+	if os.Getenv("BYSPACE_TEST_PROFILE") == "opencode" {
+		var cfg obj
+		if json.Unmarshal([]byte(os.Getenv("OPENCODE_CONFIG_CONTENT")), &cfg) != nil || cfg["model"] != "demo/fast" || cfg["permission"] != "ask" || os.Getenv("OPENCODE_PASSWORD") != pass {
+			os.Exit(78)
+		}
+	}
 	if pass == "" || len(os.Args) < 2 || os.Args[1] != "serve" || arg("--hostname") != "127.0.0.1" {
 		return
 	}
