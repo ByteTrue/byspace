@@ -12,7 +12,7 @@ import (
 type agentSessions struct {
 	idle          map[string]*idleRuntime
 	openCode      openCodeServers
-	probing       bool
+	probes        map[string]*catalogProbe
 	updates       map[string]result
 	instances     result
 	catalogs      map[string]toolCatalog

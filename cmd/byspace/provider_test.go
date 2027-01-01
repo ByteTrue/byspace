@@ -322,6 +322,24 @@ func TestProviderHistoryImport(t *testing.T) {
 	}
 }
 
+func TestConcurrentProviderModels(t *testing.T) {
+	_, c := toolFixture(t, "pi", "claude")
+	pending := map[string]string{"first": "pi", "second": "pi", "third": "claude"}
+	for _, rid := range []string{"first", "second", "third"} {
+		send(t, c, record{"type": "session", "message": record{"type": "list_provider_models_request", "requestId": rid, "provider": pending[rid]}})
+	}
+	for len(pending) > 0 {
+		msg := receive(t, c)["message"].(record)
+		payload := msg["payload"].(record)
+		rid, _ := payload["requestId"].(string)
+		models, _ := payload["models"].([]any)
+		if msg["type"] != "list_provider_models_response" || pending[rid] == "" || payload["provider"] != pending[rid] || len(models) == 0 {
+			t.Fatal("concurrent model request lost", msg)
+		}
+		delete(pending, rid)
+	}
+}
+
 func TestProviderExplicitCatalogRefresh(t *testing.T) {
 	f, c := toolFixture(t, "muse", "goose", "hoplite")
 	rpc(t, c, record{"type": "set_daemon_config_request", "config": record{"providers": record{"goose": record{"enabled": true}, "hoplite": record{"enabled": true}}}}, "set_daemon_config_response")

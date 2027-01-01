@@ -11,6 +11,20 @@ import (
 	"time"
 )
 
+type catalogProbe struct {
+	id, key string
+	waiters map[*peer][]func()
+}
+
+func (job *catalogProbe) authorized(a *access) bool {
+	for p := range job.waiters {
+		if a.peers[p] && p.account == a.data.Accounts[0].ID && a.caller(p).can("workspace.write") {
+			return true
+		}
+	}
+	return false
+}
+
 // Only an explicitly named, bundled tool may be probed. In particular listing
 // the registry must not execute a configured command or package runner.
 func (a *access) refreshTools(p *peer, ids []string, cwd string, done func()) {
@@ -28,11 +42,45 @@ func (a *access) refreshTools(p *peer, ids []string, cwd string, done func()) {
 			return
 		}
 	}
-	if a.sessions.probing {
+	if a.sessions.probes == nil {
+		a.sessions.probes = map[string]*catalogProbe{}
+	}
+	// A selector may request several providers while another device is
+	// loading just one. Wait for the intersection and start only missing jobs.
+	var jobs []*catalogProbe
+	remaining := 0
+	complete := func() {
+		remaining--
+		if remaining == 0 && a.peers[p] && a.caller(p).can("daemon.read") {
+			done()
+		}
+	}
+	seen := map[string]bool{}
+	for _, id := range ids {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		t, cfg, ok := a.resolveTool(id)
+		if !ok || cfg["enabled"] == false || cfg["command"] != nil || len(object(cfg["env"])) != 0 || t.id == "hoplite" && cwd == "" {
+			continue
+		}
+		key := a.catalogKey(id, cwd)
+		job := a.sessions.probes[key]
+		if job == nil {
+			job = &catalogProbe{id: id, key: key, waiters: map[*peer][]func(){}}
+			a.sessions.probes[key] = job
+			jobs = append(jobs, job)
+		}
+		remaining++
+		job.waiters[p] = append(job.waiters[p], complete)
+	}
+	if remaining == 0 {
 		done()
+	}
+	if len(jobs) == 0 {
 		return
 	}
-	a.sessions.probing = true
 	a.sessions.group.Add(1)
 	go func() {
 		defer a.sessions.group.Done()
@@ -40,54 +88,62 @@ func (a *access) refreshTools(p *peer, ids []string, cwd string, done func()) {
 		defer cancel()
 		a.mu.Lock()
 		defer a.mu.Unlock()
-		seen := map[string]bool{}
-		for _, id := range ids {
-			if !a.peers[p] || !a.caller(p).can("workspace.write") || ctx.Err() != nil {
-				break
+		for _, job := range jobs {
+			if a.sessions.probes[job.key] == job {
+				a.runCatalogProbe(ctx, job, cwd)
+				if a.sessions.probes[job.key] == job {
+					delete(a.sessions.probes, job.key)
+				}
 			}
-			t, cfg, ok := a.resolveTool(id)
-			if seen[id] || !ok || cfg["command"] != nil || len(object(cfg["env"])) != 0 || t.id == "hoplite" && cwd == "" {
-				continue
+			for _, callbacks := range job.waiters {
+				for _, fn := range callbacks {
+					fn()
+				}
 			}
-			seen[id] = true
-			launch, e := a.providerLaunch(id)
-			if e != nil {
-				continue
-			}
-			dir := cwd
-			if dir == "" {
-				dir = toolHome(a.home, id)
-			}
-			a.mu.Unlock()
-			catalog, err := probeTool(ctx, launch, dir, t.id)
-			a.mu.Lock()
-			if !a.peers[p] || !a.caller(p).can("workspace.write") {
-				break
-			}
-			if _, current, valid := a.resolveTool(id); !valid || !reflect.DeepEqual(cfg, current) {
-				continue
-			}
-			key := a.catalogKey(id, cwd)
-			if a.sessions.catalogs == nil {
-				a.sessions.catalogs = map[string]toolCatalog{}
-			}
-			prev := a.sessions.catalogs[key]
-			if err != nil {
-				prev.failure = "Catalog refresh failed for " + t.label
-				a.sessions.catalogs[key] = prev
-				continue
-			}
-			a.saveToolCatalog(id, catalog)
-			if len(catalog.models) == 0 && t.id != "opencode" {
-				catalog.models = prev.models
-			}
-			a.sessions.catalogs[key] = catalog
-		}
-		a.sessions.probing = false
-		if a.peers[p] && a.caller(p).can("daemon.read") {
-			done()
 		}
 	}()
+}
+
+func (a *access) runCatalogProbe(ctx context.Context, job *catalogProbe, cwd string) {
+	id, key := job.id, job.key
+	if !job.authorized(a) || ctx.Err() != nil {
+		return
+	}
+	t, cfg, ok := a.resolveTool(id)
+	if !ok || cfg["command"] != nil || len(object(cfg["env"])) != 0 {
+		return
+	}
+	launch, e := a.providerLaunch(id)
+	if e != nil {
+		return
+	}
+	dir := cwd
+	if dir == "" {
+		dir = toolHome(a.home, id)
+	}
+	a.mu.Unlock()
+	catalog, err := probeTool(ctx, launch, dir, t.id)
+	a.mu.Lock()
+	if a.sessions.probes[key] != job || !job.authorized(a) {
+		return
+	}
+	if _, current, valid := a.resolveTool(id); !valid || !reflect.DeepEqual(cfg, current) {
+		return
+	}
+	if a.sessions.catalogs == nil {
+		a.sessions.catalogs = map[string]toolCatalog{}
+	}
+	prev := a.sessions.catalogs[key]
+	if err != nil {
+		prev.failure = "Catalog refresh failed for " + t.label
+		a.sessions.catalogs[key] = prev
+		return
+	}
+	a.saveToolCatalog(id, catalog)
+	if len(catalog.models) == 0 && t.id != "opencode" {
+		catalog.models = prev.models
+	}
+	a.sessions.catalogs[key] = catalog
 }
 func probeTool(ctx context.Context, launch launchProvider, dir, base string) (toolCatalog, error) {
 	c, e := launch(ctx, dir, nil)
