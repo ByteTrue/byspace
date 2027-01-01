@@ -27,6 +27,33 @@ func TestCodexUnavailable(t *testing.T) {
 	}
 }
 
+func TestRetryFailedAgentCreation(t *testing.T) {
+	f, addr := codexFixture(t)
+	c, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	config := record{"provider": "codex", "cwd": ""}
+	set := func(enabled bool) {
+		out := rpc(t, c, record{"type": "set_daemon_config_request", "config": record{"providers": record{"codex": record{"enabled": enabled}}}}, "set_daemon_config_response")
+		if out["error"] != nil {
+			t.Fatal(out)
+		}
+	}
+	set(false)
+	req := record{"type": "workspace.create.request", "source": record{"kind": "managed_directory"}, "idempotencyKey": "retry-provider", "agent": record{"config": config, "initialPrompt": "complete", "clientMessageId": "retry"}}
+	first := rpc(t, c, req, "workspace.create.response")["creation"].(record)
+	if first["failedStage"] != "agent" || first["errorCode"] != "provider_unavailable" || first["workspaceId"] == nil {
+		t.Fatal(first)
+	}
+	set(true)
+	next := rpc(t, c, req, "workspace.create.response")["creation"].(record)
+	if next["phase"] != "completed" || next["error"] != nil || next["failedStage"] != nil || next["agentId"] != first["agentId"] || next["workspaceId"] != first["workspaceId"] || next["revision"].(float64) <= first["revision"].(float64) {
+		t.Fatal(next)
+	}
+	final := rpc(t, c, req, "workspace.create.response")["creation"].(record)
+	if final["revision"] != next["revision"] || len(f.ok("agent", "logs", first["agentId"].(string))["entries"].([]any)) != 1 || len(f.ok("workspace", "ls")["entries"].([]any)) != 1 {
+		t.Fatal("duplicated workspace or prompt", final)
+	}
+}
+
 func TestCodexStartupReceipt(t *testing.T) {
 	f, addr := startPrivate(t)
 	c, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])

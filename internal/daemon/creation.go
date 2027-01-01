@@ -48,6 +48,9 @@ func (c *creation) read(a *access) error {
 }
 func (c *creation) save(a *access, phase string) error {
 	rev, _ := c.snapshot["revision"].(int)
+	if saved, ok := c.snapshot["revision"].(float64); ok {
+		rev = int(saved)
+	}
 	c.snapshot["revision"], c.snapshot["phase"] = rev+1, phase
 	b, err := json.Marshal(c.snapshot)
 	if err != nil {
@@ -80,6 +83,26 @@ func (c *creation) save(a *access, phase string) error {
 	}
 	return nil
 }
+
+// Only retry a failure known to precede registration and prompt dispatch.
+// A lost response or an uncertain provider outcome must never run a turn twice.
+func (c creation) retryableAgent(a *access) bool {
+	if c.snapshot["phase"] != "failed" || c.snapshot["failedStage"] != "agent" || c.snapshot["agent"] != nil || c.snapshot["outcomeUnknown"] == true {
+		return false
+	}
+	switch c.snapshot["errorCode"] {
+	case "provider_unavailable", "invalid_attachment", "provider_options_invalid":
+	default:
+		return false
+	}
+	id := str(c.snapshot["agentId"])
+	if !agentUUID.MatchString(id) || a.sessions.running[id] != nil || !a.activeWorkspace(c.snapshot) {
+		return false
+	}
+	_, err := a.loadAgent(id)
+	return errors.Is(err, sql.ErrNoRows)
+}
+
 func (c creation) respond(p *peer, r creationRequest) {
 	var s result
 	b, _ := json.Marshal(c.snapshot)
@@ -183,7 +206,8 @@ func (a *access) createFrame(p *peer, raw []byte) bool {
 	}
 	b, _ := json.Marshal(intent)
 	hash := sha256.Sum256(b)
-	if err == nil {
+	retry := err == nil && string(c.fingerprint) == string(hash[:]) && c.retryableAgent(a)
+	if err == nil && !retry {
 		if string(c.fingerprint) != string(hash[:]) {
 			c.snapshot = result{"error": r.Kind + "_request_key_conflict"}
 		}
@@ -217,9 +241,13 @@ func (a *access) createFrame(p *peer, raw []byte) bool {
 	in := &r.agentInput
 	if r.Kind == "workspace" {
 		in = r.Agent
-		if r.WorkspaceID == "" {
+		if r.WorkspaceID == "" && !retry {
 			r.WorkspaceID = opaque("wks")
 		}
+	}
+	if retry {
+		r.WorkspaceID = str(c.snapshot["workspaceId"])
+		in.AgentID = str(c.snapshot["agentId"])
 	}
 	var id any
 	if in != nil {
@@ -228,7 +256,13 @@ func (a *access) createFrame(p *peer, raw []byte) bool {
 		}
 		id = in.AgentID
 	}
-	c.snapshot = result{"kind": r.Kind, "idempotencyKey": c.key, "workspaceId": nullable(r.WorkspaceID), "agentId": id, "error": nil}
+	if retry {
+		delete(c.snapshot, "failedStage")
+		delete(c.snapshot, "errorCode")
+		c.snapshot["error"] = nil
+	} else {
+		c.snapshot = result{"kind": r.Kind, "idempotencyKey": c.key, "workspaceId": nullable(r.WorkspaceID), "agentId": id, "error": nil}
+	}
 	if r.Subscribe {
 		c.submitter = p
 	}
@@ -249,11 +283,11 @@ func (a *access) createFrame(p *peer, raw []byte) bool {
 			c.respond(p, r)
 		}
 	}
-	if !save("accepted") {
+	if !retry && !save("accepted") {
 		return true
 	}
 	d := directoryRequest{Type: "fetch_workspace_request", WorkspaceID: r.WorkspaceID}
-	if r.Kind == "workspace" {
+	if r.Kind == "workspace" && !retry {
 		if json.Unmarshal(raw, &d) != nil {
 			finish("workspace", "invalid_request", "Invalid workspace")
 			return true
