@@ -63,7 +63,7 @@ func fetchUsage(ctx context.Context, home, id, instance, profile string, account
 		command = "agy"
 		args = []string{"usage", "--output-format", "json"}
 	default:
-		return []result{usageRow(id, "", "", DecodeUsageResponse(id, 0, nil))}
+		return readUsageHTTP(ctx, id, instance, usageTransport)
 	}
 	dir := profile
 	if err := prepareToolHome(dir); err != nil {

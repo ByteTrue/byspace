@@ -232,25 +232,21 @@ func (a *access) readUsage(s *usageSource, force bool, reply func([]result)) {
 		defer a.mu.Unlock()
 		s.cancel = nil
 		ttl := 5 * time.Minute
-		if len(rows) == 1 && object(rows[0]["report"])["status"] == "error" {
+		if slices.ContainsFunc(rows, func(row result) bool { return object(row["report"])["status"] == "error" }) {
 			ttl = min(ttl, 30*time.Second<<min(s.failures, 4))
 			s.failures++
 			// Keep the selected report ID on transient failure. Never carry a
 			// snapshot across sign-out, account changes, or source revocation.
-			if len(s.rows) > 0 && rows[0]["id"] == s.reportID(id+":default") {
+			if len(s.rows) > 0 && len(rows) == 1 && rows[0]["id"] == s.reportID(id+":default") {
 				failure := rows[0]
 				rows = nil
 				for _, previous := range s.rows {
 					failed := maps.Clone(failure)
 					failed["id"], failed["account"] = previous["id"], previous["account"]
-					if object(previous["report"])["status"] == "available" {
-						failed["lastSuccessful"] = result{"report": previous["report"], "fetchedAt": previous["fetchedAt"]}
-					} else if previous["lastSuccessful"] != nil {
-						failed["lastSuccessful"] = previous["lastSuccessful"]
-					}
 					rows = append(rows, failed)
 				}
 			}
+			retainUsageSnapshots(rows, s.rows)
 		} else {
 			s.failures = 0
 			s.accountID = accountID
@@ -262,6 +258,25 @@ func (a *access) readUsage(s *usageSource, force bool, reply func([]result)) {
 		}
 		s.waiters = nil
 	}()
+}
+
+func retainUsageSnapshots(rows, previous []result) {
+	for _, row := range rows {
+		if object(row["report"])["status"] != "error" {
+			continue
+		}
+		for _, old := range previous {
+			if old["id"] != row["id"] {
+				continue
+			}
+			if object(old["report"])["status"] == "available" {
+				row["lastSuccessful"] = result{"report": old["report"], "fetchedAt": old["fetchedAt"]}
+			} else if old["lastSuccessful"] != nil {
+				row["lastSuccessful"] = old["lastSuccessful"]
+			}
+			break
+		}
+	}
 }
 
 func (s *usageSource) reportID(id string) string {
@@ -283,7 +298,7 @@ func (a *access) usageMatch(s *usageSource, agent result) bool {
 		return true
 	}
 	// Model hints alone are insufficient to expose another profile's balance.
-	// Only unavailable, account-free sources can be selected by model alone.
+	// A model hint may only select an explicitly granted host-wide source.
 	if s.instance != s.source || registeredProvider(s.source) {
 		return false
 	}

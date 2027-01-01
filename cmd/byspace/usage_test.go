@@ -171,8 +171,18 @@ func TestUsageObservation(t *testing.T) {
 		t.Fatal(rows)
 	}
 	windows := rows[0]["report"].(record)["windows"].([]any)
-	if len(windows) != 2 || windows[0].(record)["usedPct"] != 63.0 || windows[1].(record)["usedPct"] != 74.0 {
-		t.Fatal(windows)
+	// A partial live event must retain the other limits from the initial snapshot.
+	want := map[string]float64{"five_hour": 63, "weekly": 74, "individual_limit": 33, "limit:review:3600s": 19}
+	for _, raw := range windows {
+		window := raw.(record)
+		key := window["id"].(string)
+		if pct, ok := want[key]; !ok || window["usedPct"] != pct {
+			t.Fatal(window)
+		}
+		delete(want, key)
+	}
+	if len(want) != 0 {
+		t.Fatal("missing quota windows", want)
 	}
 	event := receive(t, watch)["message"].(record)["payload"].(record)
 	if event["status"] != "usage_report_changed" || event["report"].(record)["id"] != original["id"] {
