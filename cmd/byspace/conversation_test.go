@@ -451,6 +451,22 @@ func TestConversationWithdrawalDuringDispatch(t *testing.T) {
 		t.Fatal(r)
 	}
 }
+func TestConversationBeforeWithoutCursor(t *testing.T) {
+	_, _, c, id := conversation(t, "complete")
+	waitAgentTool(t, c, id, "idle")
+	for _, projection := range []string{"projected", "canonical"} {
+		req := record{"type": "fetch_agent_timeline_request", "agentId": id, "projection": projection, "direction": "before", "limit": 1}
+		page := rpc(t, c, req, "fetch_agent_timeline_response")
+		if len(page["entries"].([]any)) != 1 || page["hasNewer"] != false {
+			t.Fatal("missing latest entry", projection)
+		}
+		req["cursor"] = record{"epoch": page["epoch"], "seq": 0}
+		first := rpc(t, c, req, "fetch_agent_timeline_response")
+		if len(first["entries"].([]any)) != 0 || first["hasNewer"] != true {
+			t.Fatal("wrong boundary", projection)
+		}
+	}
+}
 func TestConversationTurnBoundaries(t *testing.T) {
 	_, a, b, id := conversation(t, "wait for approval")
 	for i := 0; i < 100; i++ {

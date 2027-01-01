@@ -385,7 +385,10 @@ func (a *access) timeline(r agentRead) (result, error) {
 	case "after":
 		cmp, order, bound = ">", "ASC", r.Cursor.Seq
 	case "before":
-		bound = r.Cursor.Seq
+		// Omitted cursors start at the latest entry. An explicit zero is before the first.
+		if r.Cursor.supplied || r.Cursor.Epoch != "" || r.Cursor.Seq != 0 {
+			bound = r.Cursor.Seq
+		}
 	}
 	table, anchor := "visible_rows", "anchor"
 	if r.Projection == "canonical" {
@@ -531,6 +534,9 @@ func (a *access) timeline(r agentRead) (result, error) {
 		return result{"epoch": epoch, "seq": n}
 	}
 	hasOlder, hasNewer := first > minSeq, high > 0 && high < maxSeq
+	if r.Direction == "before" && first == 0 && total > 0 {
+		hasNewer = bound <= maxSeq
+	}
 	if r.Projection == "projected" && total > 0 {
 		switch r.Direction {
 		case "after":
@@ -539,10 +545,6 @@ func (a *access) timeline(r agentRead) (result, error) {
 			hasOlder = low > minSeq
 			if first != 0 {
 				first = max(first, low)
-			}
-		case "before":
-			if first == 0 {
-				hasNewer = true
 			}
 		}
 	}

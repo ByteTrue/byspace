@@ -7,11 +7,13 @@ import (
 )
 
 type timelineCursor struct {
-	Epoch string `json:"epoch"`
-	Seq   int    `json:"seq"`
+	supplied bool
+	Epoch    string `json:"epoch"`
+	Seq      int    `json:"seq"`
 }
 
 func (c *timelineCursor) UnmarshalJSON(b []byte) error {
+	c.supplied = string(b) != "null"
 	type cursor timelineCursor
 	if len(b) > 0 && b[0] == '{' {
 		return json.Unmarshal(b, (*cursor)(c))
