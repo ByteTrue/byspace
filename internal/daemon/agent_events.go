@@ -230,7 +230,7 @@ func (r *agentRun) ask(m codexMessage) bool {
 		if key == "" || p["namespace"] != nil || p["threadId"] != object(r.agent["persistence"])["sessionId"] || p["turnId"] != object(r.agent["activeTurn"])["turnId"] || !r.allowed[name] || !r.permitsTool(name) {
 			return r.toolReply(m, nil, "Tool not allowed")
 		}
-		if !sessionTools[name].valid(object(p["arguments"])) {
+		if !sessionTools[name].valid(name, object(p["arguments"])) {
 			return r.toolReply(m, nil, "Invalid tool arguments")
 		}
 		if name == "speak" {

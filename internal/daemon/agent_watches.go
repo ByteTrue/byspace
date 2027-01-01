@@ -144,6 +144,9 @@ func (a *access) settleWatches(detached ...string) {
 			if reason == "finished" {
 				last := a.lastAssistantMessage(w.target, str(target["lastSettledTurnId"]))
 				if excerpt := notificationExcerpt(last, 4000); excerpt != "" {
+					if utf16Length(strings.TrimSpace(last)) > 4000 {
+						excerpt = strings.TrimSuffix(excerpt, "]") + "; use get_agent_activity for the full response]"
+					}
 					msg += "\n\n<agent-response>\n" + excerpt + "\n</agent-response>"
 				}
 			} else if reason == "errored" {

@@ -101,7 +101,7 @@ func (a *access) mcpCall(raw []byte, scope mcpGrant) result {
 		tools := []result{}
 		for _, name := range slices.Sorted(maps.Keys(catalog)) {
 			t := catalog[name]
-			tools = append(tools, result{"name": name, "description": t.description, "inputSchema": t.schema()})
+			tools = append(tools, result{"name": name, "description": t.description, "inputSchema": t.schema(name)})
 		}
 		reply["result"] = result{"tools": tools}
 	case "tools/call":
@@ -114,7 +114,7 @@ func (a *access) mcpCall(raw []byte, scope mcpGrant) result {
 		if v, ok := req.Params["arguments"]; ok {
 			args = object(v)
 		}
-		if !tool.valid(args) {
+		if !tool.valid(name, args) {
 			return fail(-32602, "Invalid arguments")
 		}
 		data := a.externalRead(scope, name, args)

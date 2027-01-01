@@ -29,7 +29,7 @@ var sessionTools = map[string]sessionTool{
 	"browser_screenshot":       {"Request a visible test-page screenshot from the local user.", nil, []string{"browserId"}},
 	"browser_fill":             {"Fill one marked text input on a visible test page.", []string{"ref", "value"}, []string{"browserId"}},
 	"browser_upload":           {"Ask the local user to select a test file in the visible page.", []string{"ref"}, []string{"browserId"}},
-	"list_workspaces":          {"Find existing workspaces on this host.", nil, []string{"query", "projectId", "limit", "includeBackground"}},
+	"list_workspaces":          {"Find workspaces on this host. Optional cwd includes the directory and its descendants.", nil, []string{"query", "projectId", "cwd", "limit", "includeBackground"}},
 	"list_agents":              {"Find existing agents on this host.", nil, []string{"query", "workspaceId", "limit", "includeBackground", "includeArchived"}},
 	"list_hosts":               {"List registered destinations for approved delegation.", nil, nil},
 	"list_providers":           {"List configured providers, modes and local availability.", nil, nil},
@@ -38,17 +38,21 @@ var sessionTools = map[string]sessionTool{
 	"create_agent":             {"Delegate to a read-only agent in this or another approved workspace. Use provider/model.", []string{"provider", "initialPrompt"}, []string{"serverId", "workspaceId", "title", "settings", "detached", "subscribe", "background"}},
 	"archive_agent":            {"Soft-delete a finished read-only child in this workspace after approval.", []string{"agentId"}, nil},
 	"get_agent_status":         {"Inspect a local or delegated agent.", []string{"agentId"}, []string{"serverId"}},
+	"get_agent_activity":       {"Read recent timeline activity for a local agent. Defaults to the latest 200 entries.", []string{"agentId"}, []string{"limit"}},
 	"subscribe_agent":          {"Watch a local or delegated agent until unsubscribed.", []string{"agentId"}, []string{"serverId"}},
 	"unsubscribe_agent":        {"Stop watching an agent.", []string{"agentId"}, []string{"serverId"}},
 	"list_agent_subscriptions": {"List this agent's subscriptions.", nil, nil},
 	"send_agent_prompt":        {"Send a prompt to an idle delegated agent with serverId or a local read-only agent.", []string{"agentId", "prompt"}, []string{"serverId", "activeTurnBehavior"}},
 }
 
-func toolArgument(key string) result {
+func toolArgument(name, key string) result {
 	switch key {
 	case "maxRuns":
 		return result{"type": "integer", "minimum": 1}
 	case "limit":
+		if name == "get_agent_activity" {
+			return result{"type": "integer", "minimum": 1}
+		}
 		return result{"type": "integer", "minimum": 1, "maximum": 100}
 	case "archiveOnFinish", "clearExpires", "subscribe", "background", "detached", "includeBackground", "includeArchived":
 		return result{"type": "boolean"}
@@ -58,14 +62,14 @@ func toolArgument(key string) result {
 		return result{"type": "string", "minLength": 1}
 	}
 }
-func (t sessionTool) schema() result {
+func (t sessionTool) schema(name string) result {
 	props := result{}
 	for _, key := range append(slices.Clone(t.required), t.optional...) {
-		props[key] = toolArgument(key)
+		props[key] = toolArgument(name, key)
 	}
 	return result{"type": "object", "properties": props, "required": append([]string{}, t.required...), "additionalProperties": false}
 }
-func (t sessionTool) valid(args result) bool {
+func (t sessionTool) valid(name string, args result) bool {
 	if args == nil {
 		return false
 	}
@@ -78,10 +82,12 @@ func (t sessionTool) valid(args result) bool {
 		if !slices.Contains(t.required, k) && !slices.Contains(t.optional, k) {
 			return false
 		}
-		switch toolArgument(k)["type"] {
+		spec := toolArgument(name, k)
+		switch spec["type"] {
 		case "integer":
 			n, ok := v.(float64)
-			if !ok || n < 1 || k == "limit" && n > 100 || n != float64(int(n)) {
+			maximum, _ := spec["maximum"].(int)
+			if !ok || n < 1 || maximum > 0 && n > float64(maximum) || n != float64(int(n)) {
 				return false
 			}
 		case "string":
@@ -97,7 +103,7 @@ func (t sessionTool) valid(args result) bool {
 				return false
 			}
 			for field, x := range object(v) {
-				if str(x) == "" || object(toolArgument(k)["properties"])[field] == nil {
+				if str(x) == "" || object(spec["properties"])[field] == nil {
 					return false
 				}
 			}
@@ -186,7 +192,7 @@ func (r *agentRun) launchOptions() result {
 		t := sessionTools[name]
 		if r.permitsTool(name) {
 			r.allowed[name] = true
-			tools = append(tools, result{"type": "function", "name": name, "description": t.description, "inputSchema": t.schema()})
+			tools = append(tools, result{"type": "function", "name": name, "description": t.description, "inputSchema": t.schema(name)})
 		}
 	}
 	if len(tools) > 0 && (r.agent["persistence"] == nil || r.voice != nil) {

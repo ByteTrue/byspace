@@ -102,7 +102,7 @@ func (r *agentRun) approvedTool(p *peer, m codexMessage) bool {
 	}
 	target := str(args["agentId"])
 	s, err := a.loadAgent(target)
-	if err != nil || id == target || !a.activeWorkspace(s) || s["archivedAt"] != nil && name != "get_agent_status" {
+	if err != nil || id == target || !a.activeWorkspace(s) || s["archivedAt"] != nil && name != "get_agent_status" && name != "get_agent_activity" {
 		return r.toolReply(m, nil, "Agent unavailable")
 	}
 	switch name {
@@ -123,6 +123,13 @@ func (r *agentRun) approvedTool(p *peer, m codexMessage) bool {
 		return true
 	case "get_agent_status":
 		return r.toolReply(m, result{"status": s["status"], "snapshot": s}, "")
+	case "get_agent_activity":
+		limit, _ := args["limit"].(float64)
+		out, err := a.agentActivity(s, int(limit))
+		if err != nil {
+			return r.toolReply(m, nil, "Agent activity unavailable")
+		}
+		return r.toolReply(m, out, "")
 	case "subscribe_agent":
 		sub, err := a.subscribeAgent(id, target, r.owner.ID, false)
 		if err != nil {
@@ -257,7 +264,9 @@ func (a *access) discoverAgents(name string, args result) (result, error) {
 		list, e = a.agentList(q)
 	} else {
 		key = "workspaces"
-		q := directoryRequest{Type: "fetch_workspaces_request", Filter: workspaceFilter{Query: str(args["query"]), ProjectID: str(args["projectId"]), IncludeBackground: args["includeBackground"] == true}}
+		q := directoryRequest{Type: "fetch_workspaces_request", Filter: workspaceFilter{
+			Query: str(args["query"]), ProjectID: str(args["projectId"]), Cwd: str(args["cwd"]), IncludeBackground: args["includeBackground"] == true,
+		}}
 		q.Page.Limit = limit
 		list, e = a.directory(nil, q)
 	}

@@ -2,6 +2,7 @@ package main_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"github.com/gorilla/websocket"
 	"os"
 	"path/filepath"
@@ -172,6 +173,18 @@ func TestAgentDelegation(t *testing.T) {
 	}
 	if !foundReply {
 		t.Fatal("missing reply from current turn")
+	}
+	for _, limit := range []int{1, 201} {
+		message(t, a, parent, fmt.Sprintf("activity-%d", limit), toolPrompt("get_agent_activity", record{"agentId": child, "limit": limit}), "queue")
+		answerTool(t, b, parent, "allow")
+		activity := settledToolResult(t, a, parent)
+		content, _ := activity["content"].(string)
+		if activity["agentId"] != child || activity["currentModeId"] != "read-only" || activity["updateCount"] != float64(5) || !strings.HasSuffix(content, "Denied") {
+			t.Fatal(activity)
+		}
+		if limit == 1 && content != "Showing 1 of 5 activities (limited to 1)\n\nDenied" || limit > 1 && !strings.Contains(content, "[User] complete") {
+			t.Fatal(content)
+		}
 	}
 	message(t, a, parent, "check", toolPrompt("list_agent_subscriptions", record{}), "queue")
 	answerTool(t, b, parent, "allow")
@@ -364,10 +377,17 @@ func TestAgentBackgroundAlone(t *testing.T) {
 func TestAgentDiscoverForDelegation(t *testing.T) {
 	_, a, b, id := conversation(t, "complete")
 	waitAgentTool(t, a, id, "idle")
-	w := rpc(t, a, record{"type": "workspace.create.request", "source": record{"kind": "managed_directory"}, "title": "Design"}, "workspace.create.response")["workspace"].(record)
-	message(t, a, id, "ws", toolPrompt("list_workspaces", record{"query": "Design"}), "queue")
+	// "Design" alone is a subsequence of the Windows Temp path and test name.
+	w := rpc(t, a, record{"type": "workspace.create.request", "source": record{"kind": "managed_directory"}, "title": "Design 设计稿"}, "workspace.create.response")["workspace"].(record)
+	message(t, a, id, "ws", toolPrompt("list_workspaces", record{"query": "Design 设计稿"}), "queue")
 	answerTool(t, b, id, "allow")
 	list := settledToolResult(t, a, id)["workspaces"].([]any)
+	if len(list) != 1 || list[0].(record)["workspaceId"] != w["id"] {
+		t.Fatal(list)
+	}
+	message(t, a, id, "dir", toolPrompt("list_workspaces", record{"cwd": filepath.ToSlash(w["workspaceDirectory"].(string))}), "queue")
+	answerTool(t, b, id, "allow")
+	list = settledToolResult(t, a, id)["workspaces"].([]any)
 	if len(list) != 1 || list[0].(record)["workspaceId"] != w["id"] {
 		t.Fatal(list)
 	}
