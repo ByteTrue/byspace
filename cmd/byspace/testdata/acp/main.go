@@ -20,6 +20,14 @@ func historyDirectory(p obj, key string) any {
 
 func main() {
 	name := strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe")
+	if len(os.Args) > 1 && os.Args[1] == "--fixture-prefix" {
+		if os.Getenv("BYSPACE_TEST_PROFILE") != name {
+			os.Exit(77)
+		}
+		os.Args = append(os.Args[:1], os.Args[2:]...)
+	} else if os.Getenv("BYSPACE_TEST_PROFILE") != "" {
+		os.Exit(77)
+	}
 	if _, err := os.Stat(filepath.Join(filepath.Dir(os.Args[0]), "expect-host-home")); err == nil && os.Getenv("HOME") != filepath.Dir(os.Args[0]) {
 		os.Exit(78)
 	}

@@ -25,7 +25,7 @@ func (job *catalogProbe) authorized(a *access) bool {
 	return false
 }
 
-// Only an explicitly named, bundled tool may be probed. In particular listing
+// Only explicitly named tools that pass providerLaunch may be probed. Listing
 // the registry must not execute a configured command or package runner.
 func (a *access) refreshTools(p *peer, ids []string, cwd string, done func()) {
 	if len(ids) == 0 || p.account != a.data.Accounts[0].ID || !a.caller(p).can("workspace.write") {
@@ -62,7 +62,7 @@ func (a *access) refreshTools(p *peer, ids []string, cwd string, done func()) {
 		}
 		seen[id] = true
 		t, cfg, ok := a.resolveTool(id)
-		if !ok || cfg["enabled"] == false || cfg["command"] != nil || len(object(cfg["env"])) != 0 || t.id == "hoplite" && cwd == "" {
+		if !ok || cfg["enabled"] == false || t.id == "hoplite" && cwd == "" {
 			continue
 		}
 		key := a.catalogKey(id, cwd)
@@ -110,7 +110,7 @@ func (a *access) runCatalogProbe(ctx context.Context, job *catalogProbe, cwd str
 		return
 	}
 	t, cfg, ok := a.resolveTool(id)
-	if !ok || cfg["command"] != nil || len(object(cfg["env"])) != 0 {
+	if !ok {
 		return
 	}
 	launch, e := a.providerLaunch(id)

@@ -24,7 +24,7 @@ type savedCatalog struct {
 
 func (a *access) catalogFingerprint(id string) []byte {
 	tool, cfg, ok := a.resolveTool(id)
-	if !ok || tool.id == "hoplite" || tool.id == "acp" || cfg["enabled"] == false || isolatedTool(cfg) {
+	if !ok || tool.id == "hoplite" || tool.id == "acp" || cfg["enabled"] == false || hasProviderOverride(cfg) || isolatedTool(cfg) {
 		return nil
 	}
 	path, err := a.toolPath(id, tool, cfg)

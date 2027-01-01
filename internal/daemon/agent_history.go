@@ -188,8 +188,8 @@ func (a *access) refreshAgent(p *peer, r agentRead) {
 		return
 	}
 	tool, cfg, custom := a.resolveTool(provider)
-	if !custom && !a.canProbeCodex(p, provider) || custom && (p.account != a.data.Accounts[0].ID || cfg["command"] != nil || len(object(cfg["env"])) > 0) {
-		fail("Provider history requires an authorized built-in tool")
+	if !custom && !a.canProbeCodex(p, provider) || custom && p.account != a.data.Accounts[0].ID {
+		fail("Provider history requires the host owner")
 		return
 	}
 	launch, err := a.providerLaunch(provider)

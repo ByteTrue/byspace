@@ -92,7 +92,7 @@ func TestInstalledProviderProfiles(t *testing.T) {
 		if slices.Contains(env, "UNRELATED_BYSPACE_TEST=private") {
 			t.Fatalf("%s inherited unrelated environment", tool.id)
 		}
-		if !slices.Contains(providerEnv(tool.id, isolatedTool(result{"command": []any{"custom"}}), managed), "HOME="+managed) {
+		if !slices.Contains(providerEnv(tool.id, isolatedTool(result{"command": []any{"custom"}}), managed), "HOME="+home) {
 			t.Fatal(tool.id)
 		}
 	}

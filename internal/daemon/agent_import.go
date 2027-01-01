@@ -257,8 +257,8 @@ func (a *access) providerHistory(p *peer, r agentRead, raw []byte) {
 	label := "Codex"
 	var launch launchProvider
 	if custom {
-		if p.account != a.data.Accounts[0].ID || !a.caller(p).can("workspace.write") || cfg["command"] != nil || len(object(cfg["env"])) > 0 {
-			fail("Provider history requires an authorized built-in tool")
+		if p.account != a.data.Accounts[0].ID || !a.caller(p).can("workspace.write") {
+			fail("Provider history requires the host owner")
 			return
 		}
 		label = tool.label

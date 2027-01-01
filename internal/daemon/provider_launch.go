@@ -46,12 +46,11 @@ func (a *access) providerLaunch(id string) (launchProvider, error) {
 		}, nil
 	}
 	if tool.id == "opencode" {
-		if cfg["command"] != nil || len(object(cfg["env"])) > 0 {
-			return nil, errors.New("OpenCode requires a managed executable or approved local server")
-		}
+		prefix := tool.argv[1:]
+		env := object(cfg["env"])
 		home := toolHome(a.home, id)
 		return func(ctx context.Context, cwd string, s result) (*codexProcess, error) {
-			return a.sessions.openCode.acquire(ctx, a.sessions.ctx, path, home, cwd)
+			return a.sessions.openCode.acquire(ctx, a.sessions.ctx, path, home, cwd, prefix, env)
 		}, nil
 	}
 	protocol := "ACP"

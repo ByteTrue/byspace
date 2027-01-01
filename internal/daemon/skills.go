@@ -135,7 +135,7 @@ func (a *access) skillFrame(p *peer, raw []byte) bool {
 				a.sessionCommands(p, session, req.DraftConfig, out)
 				return true
 			}
-		} else if tool, cfg, ok := a.resolveTool(provider); ok && cfg["enabled"] != false && cfg["command"] == nil && len(object(cfg["env"])) == 0 {
+		} else if tool, cfg, ok := a.resolveTool(provider); ok && cfg["enabled"] != false {
 			cwd := str(req.DraftConfig["cwd"])
 			if session != nil {
 				cwd = str(session["cwd"])

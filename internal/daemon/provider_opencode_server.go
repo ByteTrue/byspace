@@ -3,6 +3,8 @@ package daemon
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -25,13 +27,19 @@ type openCodeServer struct {
 	users              int
 }
 
-func (pool *openCodeServers) acquire(ctx, parent context.Context, path, home, cwd string) (*codexProcess, error) {
+func (pool *openCodeServers) acquire(ctx, parent context.Context, path, home, cwd string, prefix []string, env result) (*codexProcess, error) {
 	pool.mu.Lock()
 	defer pool.mu.Unlock()
 	if pool.running == nil {
 		pool.running = map[string]*openCodeServer{}
 	}
-	key := home + "\x00" + path
+	// Reconfigured instances may still have a previous server finishing a turn.
+	b, err := json.Marshal([]any{path, home, prefix, env})
+	if err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256(b)
+	key := string(sum[:])
 	server := pool.running[key]
 	if server != nil {
 		select {
@@ -42,7 +50,7 @@ func (pool *openCodeServers) acquire(ctx, parent context.Context, path, home, cw
 	}
 	if server == nil {
 		var e error
-		server, e = startOpenCode(ctx, parent, path, home)
+		server, e = startOpenCode(ctx, parent, path, home, prefix, env)
 		if e != nil {
 			return nil, e
 		}
@@ -65,7 +73,7 @@ func (pool *openCodeServers) acquire(ctx, parent context.Context, path, home, cw
 	}), nil
 }
 
-func startOpenCode(ctx, parent context.Context, path, home string) (*openCodeServer, error) {
+func startOpenCode(ctx, parent context.Context, path, home string, prefix []string, env result) (*openCodeServer, error) {
 	if e := prepareToolHome(home); e != nil {
 		return nil, e
 	}
@@ -78,9 +86,14 @@ func startOpenCode(ctx, parent context.Context, path, home string) (*openCodeSer
 	listener.Close()
 	run, cancel := context.WithCancel(parent)
 	s := &openCodeServer{endpoint: "http://" + addr, password: newAgentID(), cancel: cancel, done: make(chan struct{})}
-	cmd := exec.CommandContext(run, path, "serve", "--hostname", "127.0.0.1", "--port", port)
+	args := append(append([]string{}, prefix...), "serve", "--hostname", "127.0.0.1", "--port", port)
+	cmd := exec.CommandContext(run, path, args...)
 	cmd.Dir = home
-	cmd.Env = append(providerEnv("opencode", false, home), "OPENCODE_SERVER_PASSWORD="+s.password, "OPENCODE_DISABLE_AUTOUPDATE=true", "OPENCODE_DISABLE_DEFAULT_PLUGINS=true", "OPENCODE_DISABLE_PROJECT_CONFIG=true", `OPENCODE_CONFIG_CONTENT={"permission":"ask","plugin":[]}`)
+	cmd.Env = hostToolEnv("opencode")
+	for k, v := range env {
+		cmd.Env = append(cmd.Env, k+"="+str(v))
+	}
+	cmd.Env = append(cmd.Env, "OPENCODE_SERVER_PASSWORD="+s.password, "OPENCODE_DISABLE_AUTOUPDATE=true", "OPENCODE_DISABLE_DEFAULT_PLUGINS=true", "OPENCODE_DISABLE_PROJECT_CONFIG=true", `OPENCODE_CONFIG_CONTENT={"permission":"ask","plugin":[]}`)
 	stdout, e := cmd.StdoutPipe()
 	if e != nil {
 		cancel()

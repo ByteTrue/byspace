@@ -225,10 +225,9 @@ func supportedToolSettings(id string, cfg result) bool {
 	return true
 }
 
-// A display name or model override does not select a separate CLI account.
-// Custom executables and environment overrides stay in their private home.
+// Account selection is independent of the approved launch prefix.
 func isolatedTool(cfg result) bool {
-	return cfg["command"] != nil || len(object(cfg["env"])) != 0 || object(cfg["instanceSettings"])["configDir"] != nil
+	return object(cfg["instanceSettings"])["configDir"] != nil
 }
 
 func configuredToolEnv(id string, cfg result, home string) []string {
