@@ -68,7 +68,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		out, err = run(ctx, opt, stdout)
 	}
 	if err != nil {
-		structured := display.list && (display.format == "json" || display.format == "yaml")
+		structured := (display.list || display.action != "") && (display.format == "json" || display.format == "yaml")
 		if !opt.json && !structured {
 			return err
 		}
@@ -77,12 +77,21 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 			code, message = "COMMAND_FAILED", err.Error()
 		}
 		detail := result{"code": code, "message": message}
+		var blocked *projectBlocked
+		if errors.As(err, &blocked) {
+			detail["details"] = blocked.details
+		}
 		if structured {
 			if display.format == "yaml" {
 				// JSON-quoted scalars keep colons and line breaks unambiguous in YAML.
 				k, _ := json.Marshal(code)
 				v, _ := json.Marshal(message)
-				return fmt.Errorf("error:\n  code: %s\n  message: %s", k, v)
+				text := fmt.Sprintf("error:\n  code: %s\n  message: %s", k, v)
+				if blocked != nil {
+					b, _ := json.Marshal(blocked.details)
+					text += "\n  details: " + string(b)
+				}
+				return errors.New(text)
 			}
 			b, _ := json.MarshalIndent(result{"error": detail}, "", "  ")
 			return errors.New(string(b))
@@ -104,6 +113,7 @@ type options struct {
 	agent           string
 	stdin, remove   bool
 	force           bool
+	reset           bool
 	access          map[string]string
 	setup           map[string]string
 	literal         bool
@@ -175,6 +185,8 @@ func parse(args []string) (options, error) {
 			o.remove = true
 		case "--force":
 			o.force = true
+		case "--reset":
+			o.reset = true
 		case "--string":
 			o.literal = true
 		case "--format", "-o":
@@ -232,8 +244,11 @@ func parse(args []string) (options, error) {
 	if len(o.args) > 0 {
 		o.cmd, o.args = o.args[0], o.args[1:]
 	}
-	if (inlineHome || o.listOptions != (listOptions{})) && !o.directoryList() {
-		return o, errors.New("INVALID_OPTIONS: list flags require project ls or workspace ls")
+	if o.raw && !o.directoryList() {
+		return o, errors.New("INVALID_OPTIONS: --raw-json requires project ls or workspace ls")
+	}
+	if (inlineHome || o.listOptions != (listOptions{})) && !o.directoryList() && !o.projectMutation() {
+		return o, errors.New("INVALID_OPTIONS: output flags require a project command or workspace ls")
 	}
 	if o.raw && (o.json || o.listOptions != (listOptions{raw: true})) {
 		return o, errors.New("INVALID_OPTIONS: --raw-json cannot be combined with output flags")
@@ -241,7 +256,7 @@ func parse(args []string) (options, error) {
 	if o.raw {
 		o.json = true
 	}
-	if o.json && o.directoryList() {
+	if o.json && (o.directoryList() || o.projectMutation()) {
 		o.format = "json"
 	}
 	if o.format == "json" {
@@ -264,8 +279,11 @@ func parse(args []string) (options, error) {
 	if (o.remove || o.stdin) && (o.cmd != "set-password" || (o.remove && o.stdin)) {
 		return o, errors.New("INVALID_OPTIONS: use daemon set-password [--remove | --stdin]")
 	}
-	if o.force && o.cmd != "stop" {
-		return o, errors.New("INVALID_OPTIONS: --force requires daemon stop")
+	if o.force && o.cmd != "stop" && !(o.projectMutation() && o.args[0] == "delete") {
+		return o, errors.New("INVALID_OPTIONS: --force requires daemon stop or project delete")
+	}
+	if o.reset && !(o.projectMutation() && o.args[0] == "rename") {
+		return o, errors.New("INVALID_OPTIONS: --reset requires project rename")
 	}
 	if o.cmd == "run" && !nested {
 		return o, errors.New("INVALID_OPTIONS: use byspace daemon run for foreground deployment")
@@ -282,6 +300,9 @@ func parse(args []string) (options, error) {
 	if o.host != "" {
 		if o.home != "" {
 			return o, errors.New("TARGET_AMBIGUOUS: Choose either --home or --host, not both")
+		}
+		if o.cmd == "project" && len(o.args) == 1 && o.args[0] == "create" {
+			return o, errors.New("MISSING_PATH: Project path is required when targeting a daemon explicitly")
 		}
 		return o, errors.New("LOCAL_OPERATION: use --home for local lifecycle management")
 	}
@@ -350,6 +371,9 @@ func run(ctx context.Context, o options, stdout io.Writer) (result, error) {
 	}
 	if o.cmd == "provider" || o.cmd == "worktree" {
 		return localQuery(ctx, o)
+	}
+	if o.projectMutation() {
+		return projectCommand(ctx, o)
 	}
 	if o.directoryList() && !o.raw {
 		return readDirectoryList(ctx, o, daemon.Access)

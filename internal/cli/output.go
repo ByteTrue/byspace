@@ -52,6 +52,9 @@ const usage = `BySpace
   byspace agent logs <id>                   Show the latest timeline page
   byspace workspace ls                      List active workspaces
   byspace project ls                        List registered projects
+  byspace project create [path]             Register an existing directory
+  byspace project rename <id> <name> | --reset
+  byspace project delete <id> [--force]    Remove a project and archive its workspaces
   byspace access status | ls                 Show access, accounts and devices
   byspace access invite --add-device owner   Authorize your first browser or device
   byspace access invite --account <name> [--role collaborator|owner] [--expires 24h]
@@ -71,6 +74,9 @@ run byspace daemon config set features.webUi.enabled true and start or restart.
 `
 
 func printResult(w io.Writer, o options, out result) error {
+	if o.projectMutation() {
+		return writeProjectResult(w, o, out)
+	}
 	if o.directoryList() && !o.raw {
 		return writeDirectoryList(w, o, out["rows"].([]listRow))
 	}

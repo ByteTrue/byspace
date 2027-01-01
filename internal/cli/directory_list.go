@@ -15,21 +15,24 @@ import (
 	"golang.org/x/term"
 )
 
-const listHelp = `  --home <path>                        Local data directory (BYSPACE_HOME or ~/.byspace)
+const directoryHelp = `  --home <path>                        Local data directory (BYSPACE_HOME or ~/.byspace)
   -h, --help                           Show help
   -v, --version                        Print the version
   -o, --format <table|cli|json|yaml>    Default: table
-  --json                               Print an array of rows
+  --json                               Print structured output
   -q, --quiet                          Print IDs only
   --no-headers                         Omit the table heading
   --no-color                           Disable table styling
-  --raw-json                           Legacy first-page response (BySpace)
+`
+
+const listHelp = directoryHelp + `  --raw-json                           Legacy first-page response (BySpace)
 `
 
 // Output hints only. Never select a home or dispatch an operation here.
 // Parsing can reject a duplicate --home before reaching the format flag.
 type directoryOutput struct {
 	cmd, format         string
+	action              string
 	list, help, version bool
 }
 
@@ -38,8 +41,11 @@ func inspectDirectoryOutput(args []string) directoryOutput {
 	var jsonFlag bool
 	for i := 0; i < len(args); i++ {
 		flag, value, inline := strings.Cut(args[i], "=")
+		if d.action != "" && !strings.HasPrefix(flag, "-") {
+			continue
+		}
 		switch flag {
-		case "--home", "--timeout", "-o", "--format":
+		case "--home", "--host", "--timeout", "-o", "--format":
 			if !inline && i+1 < len(args) {
 				i++
 				value = args[i]
@@ -63,6 +69,11 @@ func inspectDirectoryOutput(args []string) directoryOutput {
 				return directoryOutput{}
 			}
 			d.list = true
+		case "create", "rename", "delete":
+			if d.cmd != "project" || d.list {
+				return directoryOutput{}
+			}
+			d.action = flag
 		default:
 			if !strings.HasPrefix(flag, "-") {
 				return directoryOutput{}
@@ -79,12 +90,19 @@ func inspectDirectoryOutput(args []string) directoryOutput {
 }
 
 func (d directoryOutput) usage() string {
+	if d.action != "" {
+		return "Usage: byspace project " + projectUsage[d.action] + "\n\nOptions:\n" + directoryHelp
+	}
 	description := "List projects"
 	if d.cmd == "workspace" {
 		description = "List active workspaces"
 	}
 	if d.list {
 		return "Usage: byspace " + d.cmd + " ls [options]\n\n" + description + "\n\nOptions:\n" + listHelp
+	}
+	if d.cmd == "project" {
+		return "Usage: byspace project [options] [command]\n\nManage projects\n\nCommands:\n  " +
+			projectUsage["create"] + "\n  ls  List projects\n  " + projectUsage["rename"] + "\n  " + projectUsage["delete"] + "\n\nOptions:\n" + directoryHelp
 	}
 	return "Usage: byspace " + d.cmd + " [options] [command]\n\nManage " + d.cmd + "s\n\nCommands:\n  ls  " + description + "\n\nOptions:\n" + listHelp
 }
@@ -194,6 +212,10 @@ func writeDirectoryList(w io.Writer, o options, rows []listRow) error {
 	if o.cmd == "workspace" {
 		cols = workspaceColumns
 	}
+	return writeDirectoryRows(w, o, cols, rows)
+}
+
+func writeDirectoryRows(w io.Writer, o options, cols []listColumn, rows []listRow) error {
 	if o.quiet {
 		for _, row := range rows {
 			if _, err := fmt.Fprintln(w, displayCell(row[0])); err != nil {
@@ -203,7 +225,7 @@ func writeDirectoryList(w io.Writer, o options, rows []listRow) error {
 		return nil
 	}
 	if o.format == "json" || o.format == "yaml" {
-		return writeStructuredRows(w, cols, rows, o.format == "yaml")
+		return writeStructuredRows(w, cols, rows, o.format == "yaml", o.directoryList())
 	}
 	if len(rows) == 0 {
 		return nil
@@ -217,18 +239,22 @@ func writeDirectoryList(w io.Writer, o options, rows []listRow) error {
 
 // Both formats use the schema's key order. Quoted JSON strings are YAML 1.2
 // scalars too, including Windows paths and names like "true" or "001".
-func writeStructuredRows(w io.Writer, cols []listColumn, rows []listRow, yaml bool) error {
+func writeStructuredRows(w io.Writer, cols []listColumn, rows []listRow, yaml, list bool) error {
 	if len(rows) == 0 {
 		_, err := fmt.Fprintln(w, "[]")
 		return err
 	}
 	var b strings.Builder
-	if !yaml {
+	indent := ""
+	if list {
+		indent = "  "
+	}
+	if !yaml && list {
 		b.WriteString("[\n")
 	}
 	for i, row := range rows {
 		if !yaml {
-			b.WriteString("  {\n")
+			b.WriteString(indent + "{\n")
 		}
 		for j, col := range cols {
 			value, err := json.Marshal(row[j])
@@ -236,14 +262,14 @@ func writeStructuredRows(w io.Writer, cols []listColumn, rows []listRow, yaml bo
 				return err
 			}
 			if yaml {
-				if j == 0 {
+				if list && j == 0 {
 					b.WriteString("- ")
 				} else {
-					b.WriteString("  ")
+					b.WriteString(indent)
 				}
 				fmt.Fprintf(&b, "%s: %s\n", col.key, value)
 			} else {
-				fmt.Fprintf(&b, "    %q: %s", col.key, value)
+				fmt.Fprintf(&b, "%s  %q: %s", indent, col.key, value)
 				if j+1 < len(cols) {
 					b.WriteByte(',')
 				}
@@ -251,14 +277,14 @@ func writeStructuredRows(w io.Writer, cols []listColumn, rows []listRow, yaml bo
 			}
 		}
 		if !yaml {
-			b.WriteString("  }")
+			b.WriteString(indent + "}")
 			if i+1 < len(rows) {
 				b.WriteByte(',')
 			}
 			b.WriteByte('\n')
 		}
 	}
-	if !yaml {
+	if !yaml && list {
 		b.WriteString("]\n")
 	}
 	_, err := io.WriteString(w, b.String())
