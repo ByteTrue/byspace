@@ -129,7 +129,7 @@ func (a *access) skillFrame(p *peer, raw []byte) bool {
 				commands = append(commands, result{"name": n, "kind": "skill", "description": skillInstructions[n], "argumentHint": ""})
 			}
 		}
-		out = result{"agentId": req.AgentID, "commands": commands, "error": nil}
+		out = result{"requestId": req.RequestID, "agentId": req.AgentID, "commands": commands, "error": nil}
 		if session != nil && a.codexInstance(provider) {
 			a.sessionCommands(p, session, out)
 			return true

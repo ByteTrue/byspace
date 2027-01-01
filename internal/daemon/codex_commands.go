@@ -28,9 +28,22 @@ func command(name, description, hint, kind string) result {
 	return result{"name": name, "description": description, "argumentHint": hint, "kind": kind}
 }
 
-// Only expose frontmatter from Markdown prompts inside the managed provider
+// Only expose frontmatter from Markdown prompts inside the selected provider
 // directory. Do not follow a prompt directory or file symlink to another home.
 func promptCommands(home string) []result {
+	if home == "" {
+		home = os.Getenv("CODEX_HOME")
+		if home == "" {
+			root, err := os.UserHomeDir()
+			if err != nil {
+				return nil
+			}
+			home = filepath.Join(root, ".codex")
+		}
+	}
+	if !filepath.IsAbs(home) {
+		return nil
+	}
 	dir := filepath.Join(home, "prompts")
 	if fi, err := os.Lstat(dir); err != nil || !fi.IsDir() {
 		return nil

@@ -3,6 +3,8 @@ package main_test
 import (
 	"encoding/json"
 	"github.com/gorilla/websocket"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -279,14 +281,24 @@ func TestAgentBackgroundVisibility(t *testing.T) {
 	}
 }
 func TestAgentScopedCommands(t *testing.T) {
-	_, a, b, id := conversation(t, "complete")
+	f, a, b, id := conversation(t, "complete")
 	waitAgentTool(t, b, id, "idle")
+	prompts := filepath.Join(filepath.Dir(f.home), "codex-home", "prompts")
+	if err := os.MkdirAll(prompts, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(prompts, "review-qa.md"), []byte("---\ndescription: Profile prompt\n---\nbody"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	result := rpc(t, a, record{"type": "list_commands_request", "agentId": id}, "list_commands_response")
+	if result["requestId"] != "call" {
+		t.Errorf("unmatched response: %v", result["requestId"])
+	}
 	names := map[string]bool{}
 	for _, v := range result["commands"].([]any) {
 		names[v.(record)["name"].(string)] = true
 	}
-	if !names["compact"] || !names["goal"] || !names["local-review"] || names["disabled"] {
+	if !names["compact"] || !names["goal"] || !names["local-review"] || names["disabled"] || !names["prompts:review-qa"] {
 		t.Fatal(names)
 	}
 }
