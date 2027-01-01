@@ -44,7 +44,15 @@ func servePi(name string) {
 		case "set_auto_compaction":
 			auto = m["enabled"].(bool)
 			reply(nil)
+		case "handoff":
+			if name != "omp" || m["customInstructions"] != "implement" {
+				return
+			}
+			reply(nil)
 		case "compact":
+			if m["customInstructions"] == "slow" {
+				continue
+			}
 			if m["customInstructions"] == nil {
 				enc.Encode(obj{"type": "response", "command": "compact", "id": m["id"], "success": false, "error": "Nothing to compact (session too small)"})
 				continue
@@ -81,6 +89,13 @@ func servePi(name string) {
 		case "prompt":
 			if arg("--model") != "fast" {
 				return
+			}
+			if m["message"] == "now" || m["message"] == "later" {
+				if name != "omp" || m["message"] == "now" && m["streamingBehavior"] != "steer" || m["message"] == "later" && m["streamingBehavior"] != "followUp" {
+					return
+				}
+				reply(nil)
+				continue
 			}
 			reply(nil)
 			switch m["message"] {

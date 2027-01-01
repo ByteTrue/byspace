@@ -177,7 +177,7 @@ func (c *codexProcess) userCommand(thread, text string, delegated bool) (string,
 }
 
 func (c *codexProcess) codexCommandFrame(thread, text string, delegated bool) (string, result, string, error) {
-	name, arg := piSlash(text)
+	name, arg := slashCommandParts(text)
 	if name != "/compact" && name != "/goal" {
 		return "", nil, "", nil
 	}

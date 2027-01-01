@@ -46,6 +46,7 @@ type agentRun struct {
 	stopBackground  chan backgroundStop
 	attachments     []result
 	control         *turnControl
+	commandReply    *commandReply
 	creationReplies []func(creation)
 
 	registered      func() error

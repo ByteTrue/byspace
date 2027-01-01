@@ -103,6 +103,43 @@ func TestNativeProviderSelection(t *testing.T) {
 	}
 }
 
+func TestPiStopDuringCompact(t *testing.T) {
+	_, c := toolFixture(t, "pi")
+	id := toolConversation(t, c, "pi", "hold")["agent"].(record)["id"].(string)
+	send(t, c, record{"type": "session", "message": record{"type": "send_agent_message_request", "agentId": id, "text": "/compact slow", "messageId": "slow", "requestId": "cmd", "activeTurnBehavior": "steer"}})
+	send(t, c, record{"type": "session", "message": record{"type": "cancel_agent_request", "agentId": id, "requestId": "stop"}})
+	got := map[string]record{}
+	for range 2 {
+		payload := receive(t, c)["message"].(record)["payload"].(record)
+		got[payload["requestId"].(string)] = payload
+	}
+	if got["cmd"]["disposition"] != "out_of_band" || got["stop"]["error"] != nil || got["stop"]["agent"].(record)["status"] != "idle" {
+		t.Fatal(got)
+	}
+}
+
+func TestPiLiveCommands(t *testing.T) {
+	_, c := toolFixture(t, "pi", "omp")
+	rpc(t, c, record{"type": "set_daemon_config_request", "config": record{"providers": record{"omp": record{"enabled": true}}}}, "set_daemon_config_response")
+	for _, provider := range []string{"pi", "omp"} {
+		id := toolConversation(t, c, provider, "hold")["agent"].(record)["id"].(string)
+		commands := []string{"/autocompact off", "/autocompact toggle", "/compact retain notes"}
+		if provider == "omp" {
+			commands = append(commands, "/steer now", "/follow-up later", "/handoff implement")
+		}
+		for _, text := range commands {
+			if r := message(t, c, id, text, text, "steer"); r["disposition"] != "out_of_band" {
+				t.Fatal(provider, text, r)
+			}
+			awaitProvider(t, c, id, "running")
+		}
+		if r := message(t, c, id, "final", "adjust", "steer"); r["disposition"] != "steered" {
+			t.Fatal(r)
+		}
+		awaitProvider(t, c, id, "idle")
+	}
+}
+
 func TestPiCompactionCommands(t *testing.T) {
 	f, c := toolFixture(t, "pi", "omp")
 	rpc(t, c, record{"type": "set_daemon_config_request", "config": record{"providers": record{"omp": record{"enabled": true}}}}, "set_daemon_config_response")

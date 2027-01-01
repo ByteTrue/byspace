@@ -143,6 +143,12 @@ func nativeCommands(provider string, rows []any) []result {
 	if provider == "pi" || provider == "omp" {
 		commands = append(commands, command("compact", "Manually compact the session context", "[instructions]", "command"), command("autocompact", "Toggle automatic context compaction", "[on|off|toggle]", "command"))
 	}
+	if provider == "omp" {
+		commands = append(commands,
+			command("handoff", "Hand off from planning to implementation", "[instructions]", "command"),
+			command("steer", "Steer the active OMP turn", "<message>", "command"),
+			command("follow-up", "Queue a follow-up message for OMP", "<message>", "command"))
+	}
 	indexes := map[string]int{}
 	for i, entry := range commands {
 		indexes[str(entry["name"])] = i
@@ -269,11 +275,9 @@ func (c *codexProcess) promptNative(id string, blocks []result, userBlock int) (
 	}
 	frame := result{"type": "prompt", "id": c.promptID, "message": strings.Join(texts, "\n"), "streamingBehavior": "followUp"}
 	if userBlock == 0 && len(blocks) == 1 && (c.protocol == "pi" || c.protocol == "omp") {
-		if name, args := piSlash(texts[0]); name == "/compact" {
-			frame = result{"type": "compact", "id": c.promptID}
-			if args != "" {
-				frame["customInstructions"] = args
-			}
+		if command := piCommandFrame(c.protocol, texts[0]); command != nil {
+			frame = command
+			frame["id"] = c.promptID
 		}
 	}
 	if len(images) > 0 {
@@ -357,6 +361,12 @@ func (r *agentRun) acceptNative(m codexMessage) bool {
 			return false
 		}
 		if p["id"] == r.client.promptID {
+			if p["command"] == "handoff" {
+				if p["success"] != true && r.nativeText("[Error] Failed to hand off turn: "+str(p["error"]), false) {
+					return true
+				}
+				return r.nativeEnd("completed")
+			}
 			if p["command"] == "compact" {
 				if p["success"] != true {
 					reason := strings.TrimSpace(str(p["error"]))

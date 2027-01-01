@@ -11,11 +11,10 @@ import (
 // The process reader is the sole consumer of both notifications and replies.
 // An interrupt reply acknowledges the request, never the end of a turn.
 type turnControl struct {
-	id      string
-	steer   bool
-	command bool
-	timer   *time.Timer
-	done    func(string)
+	id    string
+	steer bool
+	timer *time.Timer
+	done  func(string)
 }
 
 func (r *agentRun) controlTurn(text string, done func(string)) {
@@ -114,10 +113,10 @@ func (r *agentRun) replaceNativeSteer(m prompt) bool {
 	}
 	switch r.client.protocol {
 	case "pi", "omp":
-		name, _ := piSlash(m.Text)
+		name, _ := slashCommandParts(m.Text)
 		return len(name) > 1 && name[0] == '/' && !strings.Contains(name[1:], "/")
 	case "claude":
-		name, _ := piSlash(m.Text)
+		name, _ := slashCommandParts(m.Text)
 		switch name {
 		case "/rewind", "/clear", "/compact", "/context", "/debug", "/extra-usage", "/heapdump", "/init", "/loop", "/schedule", "/usage":
 			return true

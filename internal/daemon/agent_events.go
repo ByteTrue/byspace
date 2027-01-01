@@ -21,8 +21,13 @@ func (r *agentRun) listen() {
 		}
 		r.a.mu.Lock()
 		if r.disposed {
+			r.endCommand("Agent unavailable")
 			r.a.mu.Unlock()
 			return
+		}
+		if r.receiveCommand(msg) {
+			r.a.mu.Unlock()
+			continue
 		}
 		stop := false
 		if r.client.protocol != "" {
@@ -31,6 +36,7 @@ func (r *agentRun) listen() {
 			stop = r.accept(msg)
 		}
 		if stop {
+			r.endCommand("Turn ended before command acknowledgement")
 			if r.sawCommand && r.agent["status"] == "idle" {
 				r.watchBackground()
 				if r.disposed {
@@ -60,6 +66,7 @@ func (r *agentRun) listen() {
 	r.a.mu.Lock()
 	defer r.a.mu.Unlock()
 	r.finishControl("Provider disconnected")
+	r.endCommand("Provider disconnected")
 	if !r.disposed && r.a.sessions.ctx.Err() == nil {
 		if r.client.protocol != "" {
 			r.fail(r.client.protocol + " disconnected")
@@ -72,8 +79,6 @@ func (r *agentRun) accept(m codexMessage) bool {
 	if c := r.control; c != nil && m.Method == "" && string(m.ID) == c.id {
 		if m.Error != nil {
 			r.finishControl(m.Error.Message)
-		} else if c.command {
-			r.finishControl("")
 		} else if c.steer {
 			if m.Result["turnId"] != object(r.agent["activeTurn"])["turnId"] {
 				r.finishControl("Unexpected turn")
