@@ -73,6 +73,9 @@ func main() {
 			}
 		case "thread/resume":
 			out["result"] = obj{"thread": obj{"id": req.Params["threadId"]}}
+			if req.Params["threadId"] == "0d396364-6d69-4d42-9139-5d2fc4a2899b" {
+				out["result"] = obj{"thread": obj{"id": req.Params["threadId"], "name": "Native Codex title"}, "model": "qa-import", "reasoningEffort": "high"}
+			}
 		case "thread/start":
 			launch = req.Params
 			out["result"] = obj{"thread": obj{"id": "test-thread"}}

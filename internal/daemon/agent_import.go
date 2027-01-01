@@ -224,6 +224,13 @@ func (a *access) providerHistory(p *peer, r agentRead, raw []byte) {
 				list, items, err = c.toolHistory(req.Cwd, thread)
 			} else if importing {
 				items, err = c.history(thread, req.Cwd)
+				if err == nil && len(items) > 0 {
+					var reply result
+					reply, err = c.openThread(result{"cwd": req.Cwd, "currentModeId": "read-only", "persistence": result{"sessionId": thread}}, nil)
+					if err == nil {
+						list = result{"config": result{"title": str(object(reply["thread"])["name"]), "model": str(reply["model"]), "thinking": str(reply["reasoningEffort"])}}
+					}
+				}
 			} else {
 				list, err = c.recentThreads(req.Cwd)
 			}
@@ -297,21 +304,17 @@ func (a *access) providerHistory(p *peer, r agentRead, raw []byte) {
 		in.Config.Provider = provider
 		in.Config.ModeID = "read-only"
 		in.InitialPrompt = items[0].text
-		if localHistory && tool.id == "pi" {
-			for _, entry := range array(list["data"]) {
-				if row := object(entry); row["id"] == thread {
-					in.Config.Title = str(row["title"])
-					break
-				}
-			}
-		}
+		config := object(list["config"])
+		in.Config.Title = str(config["title"])
+		in.Config.Model = str(config["model"])
+		in.Config.ThinkingOptionID = str(config["thinking"])
 		s := agentSnapshot(&in, result{"id": workspace, "workspaceDirectory": req.Cwd})
 		if !a.activeWorkspace(s) {
 			fail("Workspace archived")
 			return
 		}
 		if custom {
-			s["currentModeId"], s["availableModes"] = nil, []result{}
+			s["currentModeId"], s["availableModes"] = nullable(str(config["mode"])), []result{}
 			s["capabilities"] = result{"supportsStreaming": true, "supportsSessionPersistence": true, "supportsDynamicModes": true, "supportsMcpServers": false, "supportsReasoningStream": true, "supportsToolInvocations": true}
 		}
 		s["persistence"] = result{"provider": provider, "sessionId": thread}

@@ -39,6 +39,16 @@ func TestNativeHistory(t *testing.T) {
 					if provider != "claude" {
 						enc.Encode(record{"type": "session", "id": id, "cwd": dir})
 					}
+					if provider == "pi" {
+						enc.Encode(record{"type": "model_change", "id": "choice", "provider": "local", "modelId": "old"})
+						enc.Encode(record{"type": "thinking_level_change", "id": "level", "parentId": "choice", "thinkingLevel": "medium"})
+					} else if provider == "omp" {
+						enc.Encode(record{"type": "title", "title": "OMP title"})
+						enc.Encode(record{"type": "model_change", "id": "level", "model": "local/omp"})
+					} else if provider == "claude" {
+						enc.Encode(record{"type": "custom-title", "customTitle": "Claude rename"})
+						enc.Encode(record{"type": "ai-title", "aiTitle": "Ignore this"})
+					}
 					for i, role := range []string{"user", "assistant"} {
 						msg := record{"role": role, "content": []record{{"type": "text", "text": role}}}
 						if provider == "claude" {
@@ -47,6 +57,11 @@ func TestNativeHistory(t *testing.T) {
 							var parent any
 							if i == 1 {
 								parent = "user"
+								if provider == "pi" {
+									msg["provider"], msg["model"] = "local", "new"
+								}
+							} else if provider == "pi" || provider == "omp" {
+								parent = "level"
 							}
 							enc.Encode(record{"type": "message", "id": role, "parentId": parent, "message": msg})
 						}
@@ -102,6 +117,12 @@ func TestNativeHistory(t *testing.T) {
 				t.Fatal(out)
 			}
 			agent := out["agent"].(record)
+			if provider == "omp" && (agent["title"] != "OMP title" || agent["model"] != "local/omp") || provider == "claude" && agent["title"] != "Claude rename" || provider == "opencode" && agent["title"] != "Previous" {
+				t.Fatal("lost imported configuration", provider, agent["title"], agent["model"])
+			}
+			if provider == "pi" && (agent["model"] != "local/new" || agent["thinkingOptionId"] != "medium") {
+				t.Fatal("lost Pi settings", agent["model"], agent["thinkingOptionId"])
+			}
 			if id, _ := agent["workspaceId"].(string); id == "" || id == w["id"] || agent["cwd"] != cwd {
 				t.Fatal("expected fresh workspace in original directory", agent)
 			}

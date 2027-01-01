@@ -33,7 +33,7 @@ func (o *openCodeConnection) historyV2(handle string, all bool) (result, []histo
 			}
 			if id == handle {
 				items, err := o.messagesV2(id)
-				return nil, items, err
+				return result{"config": openCodeImportConfig(s)}, items, err
 			}
 			stamp, _ := stamps["updated"].(float64)
 			sessions = append(sessions, result{"id": id, "cwd": filepath.Clean(dir), "preview": str(s["title"]), "updatedAt": stamp / 1000})

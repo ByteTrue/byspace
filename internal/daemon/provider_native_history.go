@@ -34,6 +34,19 @@ func nativeMessage(items []historyItem, role string, content any) []historyItem 
 	return append(items, historyItem{turn: turn, id: newAgentID(), text: text, kind: role + "_message"})
 }
 
+func historyModel(provider, id string) string {
+	provider, id = strings.TrimSpace(provider), strings.TrimSpace(id)
+	if provider == "" || id == "" {
+		return ""
+	}
+	return provider + "/" + id
+}
+
+func openCodeImportConfig(session result) result {
+	m := object(session["model"])
+	return result{"title": str(session["title"]), "mode": str(session["agent"]), "model": historyModel(str(m["providerID"]), str(m["id"]))}
+}
+
 func (o *openCodeConnection) history(handle string, all bool) (result, []historyItem, error) {
 	if all && handle != "" {
 		return nil, nil, errors.New("Cannot import without an exact workspace")
@@ -66,15 +79,26 @@ func (o *openCodeConnection) history(handle string, all bool) (result, []history
 				return nil, nil, e
 			}
 			var items []historyItem
+			config := openCodeImportConfig(s)
 			for _, entry := range entries {
 				row := object(entry)
 				info := object(row["info"])
 				if info["sessionID"] != id {
 					return nil, nil, errors.New("OpenCode history session mismatch")
 				}
+				if str(config["mode"]) == "" {
+					config["mode"] = str(info["agent"])
+				}
+				if str(config["model"]) == "" {
+					m := object(info["model"])
+					if m == nil {
+						m = info
+					}
+					config["model"] = historyModel(str(m["providerID"]), str(m["modelID"]))
+				}
 				items = nativeMessage(items, str(info["role"]), row["parts"])
 			}
-			return nil, items, nil
+			return result{"config": config}, items, nil
 		}
 		stamp, _ := object(s["time"])["updated"].(float64)
 		sessions = append(sessions, result{"id": id, "cwd": dir, "preview": str(s["title"]), "updatedAt": stamp / 1000})
@@ -199,6 +223,7 @@ func localToolHistory(ctx context.Context, home, provider, cwd, handle string, s
 	defer root.Close()
 	var rows []any
 	var found []historyItem
+	var config result
 	file := ""
 	remaining := int64(128 << 20)
 	n := 0
@@ -240,7 +265,7 @@ func localToolHistory(ctx context.Context, home, provider, cwd, handle string, s
 			return nil
 		}
 		rowCwd := cwd
-		id, title, items := transcriptMessages(f, provider, func(path string) bool {
+		id, settings, items := transcriptMessages(f, provider, func(path string) bool {
 			if scope != nil && rowCwd == "" {
 				if !scope[path] {
 					return false
@@ -260,11 +285,12 @@ func localToolHistory(ctx context.Context, home, provider, cwd, handle string, s
 				return errors.New("Ambiguous provider history")
 			}
 			found = items
+			config = settings
 			if provider != "claude" {
 				file = filepath.Join(home, name)
 			}
 		}
-		entry := result{"id": id, "title": title, "cwd": rowCwd, "preview": items[0].text, "updatedAt": float64(st.ModTime().Unix())}
+		entry := result{"id": id, "title": str(settings["title"]), "cwd": rowCwd, "preview": items[0].text, "updatedAt": float64(st.ModTime().Unix())}
 		if provider == "pi" {
 			first, last := "", ""
 			for _, item := range items {
@@ -298,11 +324,11 @@ func localToolHistory(ctx context.Context, home, provider, cwd, handle string, s
 		return nil, nil, "", errors.New("No matching session in this workspace")
 	}
 	slices.SortStableFunc(rows, func(a, b any) int { return int(object(b)["updatedAt"].(float64) - object(a)["updatedAt"].(float64)) })
-	return result{"data": rows}, found, file, nil
+	return result{"data": rows, "config": config}, found, file, nil
 }
 
-func transcriptMessages(f *os.File, provider string, matches func(string) bool) (string, string, []historyItem) {
-	var title string
+func transcriptMessages(f *os.File, provider string, matches func(string) bool) (string, result, []historyItem) {
+	config := result{}
 	scan := bufio.NewScanner(f)
 	scan.Buffer(make([]byte, 65536), 16<<20)
 	var items []historyItem
@@ -311,50 +337,80 @@ func transcriptMessages(f *os.File, provider string, matches func(string) bool) 
 	for scan.Scan() {
 		var row result
 		if json.Unmarshal(scan.Bytes(), &row) != nil {
-			return "", "", nil
+			return "", nil, nil
 		}
 		if provider == "claude" {
+			if row["type"] == "custom-title" {
+				config["title"] = strings.TrimSpace(str(row["customTitle"]))
+			}
 			if row["type"] != "user" && row["type"] != "assistant" || row["isSidechain"] == true {
 				continue
 			}
 			if !matches(str(row["cwd"])) || str(row["sessionId"]) == "" || id != "" && row["sessionId"] != id {
-				return "", "", nil
+				return "", nil, nil
 			}
 			id = str(row["sessionId"])
 			items = nativeMessage(items, str(row["type"]), object(row["message"])["content"])
 			continue
 		}
-		if provider == "pi" && row["type"] == "session_info" && row["autoTitle"] != true {
+		if row["type"] == "title" && provider == "omp" {
+			if name := strings.TrimSpace(str(row["title"])); name != "" {
+				config["title"] = name
+			}
+		}
+		if row["type"] == "session_info" && row["autoTitle"] != true {
 			if name := strings.TrimSpace(str(row["name"])); name != "" {
-				title = name
+				config["title"] = name
 			}
 		}
 		if row["type"] == "session" {
 			if !matches(str(row["cwd"])) || id != "" {
-				return "", "", nil
+				return "", nil, nil
 			}
 			id = str(row["id"])
 			continue
 		}
 		if key := str(row["id"]); key != "" {
 			if entries[key] != nil {
-				return "", "", nil
+				return "", nil, nil
 			}
 			entries[key] = row
 			leaf = key
 		}
 	}
 	if scan.Err() != nil {
-		return "", "", nil
+		return "", nil, nil
 	}
 	// Pi/OMP transcripts can fork. Walk the active leaf back to the root.
 	var chain []result
 	for leaf != "" {
 		row := entries[leaf]
 		if row == nil {
-			return "", "", nil
+			return "", nil, nil
 		}
 		delete(entries, leaf)
+		// The first recorded choice walking backwards is the active branch's latest.
+		if config["model"] == nil {
+			var model string
+			switch row["type"] {
+			case "model_change":
+				model = historyModel(str(row["provider"]), str(row["modelId"]))
+				if model == "" && provider == "omp" {
+					model = strings.TrimSpace(str(row["model"]))
+				}
+			case "message":
+				msg := object(row["message"])
+				model = historyModel(str(msg["provider"]), str(msg["model"]))
+			}
+			if model != "" {
+				config["model"] = model
+			}
+		}
+		if row["type"] == "thinking_level_change" && config["thinking"] == nil {
+			if level := strings.TrimSpace(str(row["thinkingLevel"])); level != "" {
+				config["thinking"] = level
+			}
+		}
 		if row["type"] == "message" {
 			chain = append(chain, object(row["message"]))
 		}
@@ -364,5 +420,5 @@ func transcriptMessages(f *os.File, provider string, matches func(string) bool) 
 	for _, msg := range chain {
 		items = nativeMessage(items, str(msg["role"]), msg["content"])
 	}
-	return id, title, items
+	return id, config, items
 }

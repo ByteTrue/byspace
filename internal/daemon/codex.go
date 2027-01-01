@@ -124,6 +124,14 @@ func (c *codexProcess) request(method string, params result, event func(codexMes
 	}
 }
 func (c *codexProcess) thread(agent, options result) (string, error) {
+	reply, err := c.openThread(agent, options)
+	if err != nil {
+		return "", err
+	}
+	return str(object(reply["thread"])["id"]), nil
+}
+
+func (c *codexProcess) openThread(agent, options result) (result, error) {
 	mode := "workspace-write"
 	if agent["currentModeId"] == "read-only" {
 		mode = "read-only"
@@ -142,13 +150,16 @@ func (c *codexProcess) thread(agent, options result) (string, error) {
 	}
 	reply, err := c.request(method, params, nil)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	id := str(object(reply["thread"])["id"])
 	if id == "" {
-		return "", errors.New("Missing Codex thread ID")
+		return nil, errors.New("Missing Codex thread ID")
 	}
-	return id, nil
+	if method == "thread/resume" && id != params["threadId"] {
+		return nil, errors.New("Codex resumed a different thread")
+	}
+	return reply, nil
 }
 
 func codexCommand(ctx context.Context, dir, cwd, action string) (*exec.Cmd, error) {

@@ -62,7 +62,7 @@ func TestOpenCodeV2History(t *testing.T) {
 				dir = active.Load().(string)
 			}
 			json.NewEncoder(w).Encode(record{"data": []record{
-				{"id": "ses_here", "location": record{"directory": dir}, "title": "Existing", "time": record{"updated": 1700000000000}},
+				{"id": "ses_here", "location": record{"directory": dir}, "title": "Existing", "model": record{"providerID": "local", "id": "chosen"}, "agent": "plan", "time": record{"updated": 1700000000000}},
 				{"id": "ses_other", "location": record{"directory": dir + "-other"}},
 				{"id": "ses_closed", "location": record{"directory": dir}, "time": record{"archived": 1700000000000}},
 				{"id": "ses_child", "location": record{"directory": dir}, "parentID": "ses_here"},
@@ -106,6 +106,8 @@ func TestOpenCodeV2History(t *testing.T) {
 	req["providerHandleId"] = "ses_here"
 	if out := rpc(t, c, req, "status"); out["status"] != "agent_resumed" || out["timelineSize"] != float64(2) {
 		t.Fatal(out)
+	} else if a := out["agent"].(record); a["title"] != "Existing" || a["model"] != "local/chosen" || a["currentModeId"] != "plan" {
+		t.Fatal("lost OpenCode import settings", a["title"], a["model"], a["currentModeId"])
 	}
 }
 

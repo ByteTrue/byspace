@@ -338,6 +338,9 @@ func TestConversationHistoryImport(t *testing.T) {
 	if result["status"] != "agent_resumed" || result["timelineSize"] != float64(2) {
 		t.Fatal(result)
 	}
+	if agent := result["agent"].(record); agent["title"] != "Native Codex title" || agent["model"] != "qa-import" || agent["thinkingOptionId"] != "high" {
+		t.Fatal("lost Codex import settings", agent["title"], agent["model"], agent["thinkingOptionId"])
+	}
 	rows := rpc(t, a, record{"type": "fetch_agent_timeline_request", "agentId": result["agentId"]}, "fetch_agent_timeline_response")["entries"].([]any)
 	if len(rows) != 2 || rows[0].(record)["item"].(record)["text"] != "history prompt" || rows[1].(record)["item"].(record)["text"] != "history reply" {
 		t.Fatal(rows)
