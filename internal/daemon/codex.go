@@ -58,6 +58,7 @@ func startCodex(parent context.Context, dir, cwd string, history bool) (*codexPr
 		return nil, err
 	}
 	c.version = str(hello["userAgent"])
+	c.home = dir
 	c.send <- result{"method": "initialized", "params": result{}}
 	return c, nil
 }

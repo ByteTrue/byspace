@@ -287,7 +287,7 @@ func TestAgentScopedCommands(t *testing.T) {
 	if err := os.MkdirAll(prompts, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(prompts, "review-qa.md"), []byte("---\ndescription: Profile prompt\n---\nbody"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(prompts, "review-qa.md"), []byte("---\r\ndescription: Profile prompt\r\n---\r\n$1 $TASK"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	result := rpc(t, a, record{"type": "list_commands_request", "agentId": id}, "list_commands_response")
@@ -301,6 +301,14 @@ func TestAgentScopedCommands(t *testing.T) {
 	if !names["compact"] || !names["goal"] || !names["local-review"] || names["disabled"] || !names["prompts:review-qa"] {
 		t.Fatal(names)
 	}
+	if r := message(t, a, id, "review", `/prompts:review-qa TASK="observation" child`, "queue"); r["accepted"] != true {
+		t.Fatal(r)
+	}
+	waitAgentTool(t, b, id, "idle")
+	if r := message(t, a, id, "skills", "/local-review, /local-review /disabled /local-review/api", "queue"); r["accepted"] != true {
+		t.Fatal(r)
+	}
+	waitAgentTool(t, b, id, "idle")
 }
 
 func TestAgentToolRecheck(t *testing.T) {

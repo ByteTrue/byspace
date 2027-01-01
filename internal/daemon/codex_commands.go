@@ -28,9 +28,7 @@ func command(name, description, hint, kind string) result {
 	return result{"name": name, "description": description, "argumentHint": hint, "kind": kind}
 }
 
-// Only expose frontmatter from Markdown prompts inside the selected provider
-// directory. Do not follow a prompt directory or file symlink to another home.
-func promptCommands(home string) []result {
+func promptRoot(home string) *os.Root {
 	if home == "" {
 		home = os.Getenv("CODEX_HOME")
 		if home == "" {
@@ -48,12 +46,17 @@ func promptCommands(home string) []result {
 	if fi, err := os.Lstat(dir); err != nil || !fi.IsDir() {
 		return nil
 	}
-	root, e := os.OpenRoot(dir)
-	if e != nil {
+	root, _ := os.OpenRoot(dir)
+	return root
+}
+
+func promptCommands(home string) []result {
+	root := promptRoot(home)
+	if root == nil {
 		return nil
 	}
 	defer root.Close()
-	entries, e := os.ReadDir(dir)
+	entries, e := os.ReadDir(root.Name())
 	if e != nil {
 		return nil
 	}
@@ -113,18 +116,9 @@ func (a *access) sessionCommands(p *peer, agent, out result) {
 			if c.supportsGoals() {
 				commands = append(commands, command("goal", "Set, pause, resume, or clear the agent's goal", "[<objective>|pause|resume|clear]", "command"))
 			}
-			reply, err := c.request("skills/list", result{"cwds": []string{cwd}}, nil)
-			if err == nil {
-				for _, entry := range array(reply["data"]) {
-					if object(entry)["cwd"] != cwd {
-						continue
-					}
-					for _, raw := range array(object(entry)["skills"]) {
-						skill := object(raw)
-						if skill["enabled"] == true && str(skill["name"]) != "" && !slices.Contains(skillIndex, str(skill["name"])) {
-							commands = append(commands, command(str(skill["name"]), str(skill["description"]), "", "skill"))
-						}
-					}
+			for _, skill := range c.workspaceSkills(cwd) {
+				if !slices.Contains(skillIndex, str(skill["name"])) {
+					commands = append(commands, command(str(skill["name"]), str(skill["description"]), "", "skill"))
 				}
 			}
 			commands = append(commands, promptCommands(home)...)

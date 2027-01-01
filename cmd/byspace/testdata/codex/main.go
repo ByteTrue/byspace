@@ -53,7 +53,7 @@ func main() {
 			out["result"] = obj{"userAgent": "codex-cli/0.172.0-alpha.2 (Linux) originator"}
 		case "skills/list":
 			cwd, _ := os.Getwd()
-			out["result"] = obj{"data": []obj{{"cwd": cwd, "skills": []obj{{"name": "local-review", "description": "Review a sample", "enabled": true}, {"name": "disabled", "description": "Unavailable", "enabled": false}}}}}
+			out["result"] = obj{"data": []obj{{"cwd": cwd, "skills": []obj{{"name": "local-review", "path": "review/SKILL.md", "description": "Review a sample", "enabled": true}, {"name": "disabled", "description": "Unavailable", "enabled": false}}}}}
 		case "model/list":
 			model, label := "isolated", "Isolated"
 			switch filepath.Base(os.Getenv("CODEX_HOME")) {
@@ -181,6 +181,9 @@ func main() {
 			}
 
 			blocks := req.Params["input"].([]any)
+			if len(blocks) == 2 && blocks[0].(obj)["type"] == "skill" && blocks[0].(obj)["name"] == "local-review" && blocks[0].(obj)["path"] == "review/SKILL.md" && blocks[1].(obj)["text"] == "$local-review, $local-review /disabled /local-review/api" {
+				blocks = []any{obj{"text": "child observation"}}
+			}
 			if len(blocks) == 4 && blocks[0].(obj)["text"] == "review" && strings.Contains(blocks[1].(obj)["text"].(string), "Base: trunk\n\nComment 1: app/example.txt:new:1\nexplain\n@@ -1 +1 @@\n>  -  1 +two") && strings.HasPrefix(blocks[2].(obj)["text"].(string), "GitLab MR !15: Demo") && blocks[3].(obj)["text"] == "Workspace file: app/example.txt" {
 				enc.Encode(obj{"id": req.ID, "error": obj{"code": -32602, "message": "Review received"}})
 				continue

@@ -231,6 +231,7 @@ func (a *access) runAgent(run *agentRun, register bool, ready func(error)) {
 				return
 			}
 		}
+		cwd := str(s["cwd"])
 		a.mu.Unlock()
 		if proc.protocol == "" {
 			if status, e := proc.userCommand(thread, run.text, run.delegated); status != "" || e != nil {
@@ -260,7 +261,11 @@ func (a *access) runAgent(run *agentRun, register bool, ready func(error)) {
 		if run.voice != nil {
 			text = "<spoken-input>\n" + text + "\n</spoken-input>\n<instruction>This message was spoken by the user. Respond using the speak tool only. Clarify ambiguous requests before acting.</instruction>"
 		}
-		input := result{"threadId": thread, "input": promptBlocks(text, run.attachments)}
+		var skills []result
+		if proc.protocol == "" && !run.delegated && !run.scheduled && run.heartbeat == "" && run.voice == nil {
+			text, skills = proc.resolveUserText(cwd, text, len(run.attachments) == 0)
+		}
+		input := result{"threadId": thread, "input": append(skills, promptBlocks(text, run.attachments)...)}
 		if s["thinkingOptionId"] != nil {
 			input["effort"] = s["thinkingOptionId"]
 		}
