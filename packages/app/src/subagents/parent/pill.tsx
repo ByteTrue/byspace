@@ -46,13 +46,14 @@ export function ParentAgentPill({
     ],
     [isCompact, isHovered],
   );
-  const label = parent.label ?? t("subagents.parent.backToParent");
+  const title = parent.label?.trim() ? parent.label : null;
+  const label = title ?? t("subagents.parent.backToParent");
 
   return (
     <PressHighlight
       testID="composer-parent-agent-pill"
       accessibilityRole="button"
-      accessibilityLabel={t("subagents.parent.backTo", { label })}
+      accessibilityLabel={title ? t("subagents.parent.backTo", { label }) : label}
       onPress={parent.open}
       onHoverIn={handleHoverIn}
       onHoverOut={handleHoverOut}
