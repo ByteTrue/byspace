@@ -67,6 +67,17 @@ func (r *agentRun) nativeAnswer(p, response result) result {
 	switch r.client.protocol {
 	case "opencode":
 		id := str(p["request"])
+		if p["once"] == "form" {
+			path := "/api/session/" + r.client.openCode.id + "/form/" + id
+			if !allow {
+				return result{"path": path, "deleteForm": true}
+			}
+			answer := openCodeFormAnswer(array(p["fields"]), questions, raw)
+			if answer == nil {
+				return nil
+			}
+			return result{"path": path + "/reply", "body": result{"answer": answer}}
+		}
 		if p["once"] == "question" {
 			if !allow {
 				return result{"path": "/question/" + id + "/reject", "body": result{}}

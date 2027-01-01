@@ -56,11 +56,9 @@ func openCodeClient(parent context.Context, endpoint, cwd, password string, rele
 	return c
 }
 
-func (o *openCodeConnection) request(ctx context.Context, path string, body result) (*http.Response, error) {
-	method := "GET"
+func (o *openCodeConnection) requestMethod(ctx context.Context, method, path string, body result) (*http.Response, error) {
 	var data io.Reader
 	if body != nil {
-		method = "POST"
 		b, e := json.Marshal(body)
 		if e != nil {
 			return nil, e
@@ -96,9 +94,16 @@ func (o *openCodeConnection) request(ctx context.Context, path string, body resu
 }
 
 func (o *openCodeConnection) call(path string, body result, out any) error {
+	method := http.MethodGet
+	if body != nil {
+		method = http.MethodPost
+	}
+	return o.callMethod(method, path, body, out)
+}
+func (o *openCodeConnection) callMethod(method, path string, body result, out any) error {
 	ctx, cancel := context.WithTimeout(o.ctx, 15*time.Second)
 	defer cancel()
-	resp, e := o.request(ctx, path, body)
+	resp, e := o.requestMethod(ctx, method, path, body)
 	if e != nil {
 		return e
 	}
@@ -177,7 +182,7 @@ func (c *codexProcess) subscribeOpenCode() error {
 	if o.v2 {
 		path = "/api/event"
 	}
-	resp, e := o.request(o.ctx, path, nil)
+	resp, e := o.requestMethod(o.ctx, http.MethodGet, path, nil)
 	if e != nil {
 		return e
 	}
@@ -194,7 +199,11 @@ func (c *codexProcess) subscribeOpenCode() error {
 			case <-o.ctx.Done():
 				return
 			case frame := <-c.send:
-				if err := o.call(str(frame["path"]), object(frame["body"]), nil); err != nil {
+				method := "POST"
+				if frame["deleteForm"] == true {
+					method = "DELETE"
+				}
+				if err := o.callMethod(method, str(frame["path"]), object(frame["body"]), nil); err != nil {
 					c.cancel()
 					return
 				}
@@ -223,6 +232,9 @@ func (c *codexProcess) subscribeOpenCode() error {
 				p = object(event["data"])
 			}
 			id := str(p["sessionID"])
+			if o.v2 && event["type"] == "form.created" {
+				id = str(object(p["form"])["sessionID"])
+			}
 			if id == "" {
 				id = str(object(p["info"])["sessionID"])
 			}

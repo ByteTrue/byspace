@@ -267,6 +267,8 @@ func (o *openCodeConnection) promptV2(blocks []result) (result, error) {
 func (r *agentRun) acceptOpenCodeV2(method string, p result) bool {
 	o := r.client.openCode
 	switch method {
+	case "form.created":
+		return r.openCodeForm(object(p["form"]))
 	case "session.execution.succeeded":
 		return r.nativeEnd("completed")
 	case "session.execution.interrupted":

@@ -144,7 +144,7 @@ func TestOpenCodeV2Conversation(t *testing.T) {
 			w.Header().Set("Content-Type", "text/event-stream")
 			w.(http.Flusher).Flush()
 			emit := func(kind string, data record) {
-				if data["sessionID"] == nil {
+				if data["sessionID"] == nil && kind != "form.created" {
 					data["sessionID"] = "ses_local"
 				}
 				b, _ := json.Marshal(record{"type": kind, "data": data})
@@ -158,6 +158,15 @@ func TestOpenCodeV2Conversation(t *testing.T) {
 				case text := <-events:
 					emit("session.execution.succeeded", record{"sessionID": "other"})
 					switch text {
+					case "form", "decline":
+						fields := []record{
+							{"type": "string", "key": "note", "title": "Note", "required": true},
+							{"type": "multiselect", "key": "colors", "title": "Colors", "options": []record{{"value": "r", "label": "Red"}, {"value": "b", "label": "Blue"}}},
+							{"type": "boolean", "key": "confirm", "title": "Confirm"},
+						}
+						for _, sid := range []string{"other", "ses_local"} {
+							emit("form.created", record{"form": record{"sessionID": sid, "id": "form_" + sid, "title": "Review", "fields": fields}})
+						}
 					case "ask":
 						emit("permission.asked", record{"id": "perm_local", "action": "shell", "resources": []string{"fixture"}})
 					case "hold":
@@ -187,6 +196,22 @@ func TestOpenCodeV2Conversation(t *testing.T) {
 				t.Error("expected rejection")
 			}
 			events <- "denied"
+			w.WriteHeader(204)
+		case "POST /api/session/ses_local/form/form_ses_local/reply":
+			var body struct {
+				Answer struct {
+					Note    string
+					Colors  []string
+					Confirm *bool
+				}
+			}
+			if json.NewDecoder(r.Body).Decode(&body) != nil || body.Answer.Note != "yes, please" || len(body.Answer.Colors) != 2 || body.Answer.Colors[0] != "r" || body.Answer.Colors[1] != "b" || body.Answer.Confirm == nil || *body.Answer.Confirm {
+				t.Error("incorrect typed form answer")
+			}
+			events <- "answered"
+			w.WriteHeader(204)
+		case "DELETE /api/session/ses_local/form/form_ses_local":
+			events <- "declined"
 			w.WriteHeader(204)
 		case "POST /api/session/ses_local/interrupt":
 			events <- "cancelled"
@@ -223,6 +248,22 @@ func TestOpenCodeV2Conversation(t *testing.T) {
 	rows := f.ok("agent", "logs", id)["entries"].([]any)
 	if len(rows) != 4 || rows[1].(record)["item"].(record)["text"] != "Answer denied" || rows[3].(record)["item"].(record)["text"] != "Answer again" {
 		t.Fatal(rows)
+	}
+	for _, text := range []string{"form", "decline"} {
+		message(t, c, id, text, text, "queue")
+		request := awaitProvider(t, c, id, "permission")["pendingPermissions"].([]any)[0].(record)
+		if request["kind"] != "question" || len(request["input"].(record)["questions"].([]any)) != 3 {
+			t.Fatal(request)
+		}
+		response := record{"behavior": "deny"}
+		if text == "form" {
+			response = record{"behavior": "allow", "updatedInput": record{"answers": record{"Note": "yes, please", "Colors": "Red, Blue", "Confirm": "No"}}}
+		}
+		send(t, c, record{"type": "session", "message": record{"type": "agent_permission_response", "agentId": id, "requestId": request["id"], "response": response}})
+		if msg := receive(t, c)["message"].(record); msg["type"] != "agent_permission_resolved" {
+			t.Fatal(msg)
+		}
+		awaitProvider(t, c, id, "idle")
 	}
 	message(t, c, id, "third", "hold", "queue")
 	if out := rpc(t, c, record{"type": "cancel_agent_request", "agentId": id}, "cancel_agent_response"); out["error"] != nil || out["agent"].(record)["status"] != "idle" {
