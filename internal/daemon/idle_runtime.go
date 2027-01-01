@@ -38,39 +38,60 @@ func (a *access) invalidateIdle() {
 	}
 }
 
-// An edit to an unrelated provider must not drop a non-resumable
-// session. Explicit overrides and inherited base settings both matter.
+// Renaming or reordering an entry never changes a running CLI. Copies
+// inherit tool restrictions but select their own account and enabled state.
+func runtimeSettings(raw any, inherited bool) result {
+	cfg := maps.Clone(object(raw))
+	for _, key := range []string{"label", "description", "shownModels", "order"} {
+		delete(cfg, key)
+	}
+	if inherited {
+		delete(cfg, "enabled")
+		delete(cfg, "instanceSettings")
+	}
+	if len(cfg) == 0 {
+		return nil
+	}
+	return cfg
+}
+
 func (a *access) replaceInstances(next result) {
 	old := a.sessions.instances
-	changed := func(s result) bool {
-		id := str(s["provider"])
+	changes := map[string]bool{}
+	changed := func(id string) bool {
+		if v, ok := changes[id]; ok {
+			return v
+		}
 		base := str(object(old[id])["extends"])
-		return !reflect.DeepEqual(old[id], next[id]) || base != "" && !reflect.DeepEqual(old[base], next[base])
+		removed := optionalProvider(id) && old[id] != nil && next[id] == nil
+		changes[id] = removed || !reflect.DeepEqual(runtimeSettings(old[id], false), runtimeSettings(next[id], false)) ||
+			base != "" && !reflect.DeepEqual(runtimeSettings(old[base], true), runtimeSettings(next[base], true))
+		return changes[id]
 	}
 	for id, idle := range a.sessions.idle {
-		if changed(idle.agent) {
+		if changed(str(idle.agent["provider"])) {
 			a.releaseIdle(id)
 		}
 	}
 	for _, r := range a.sessions.running {
-		if changed(r.agent) {
+		if changed(str(r.agent["provider"])) {
 			r.staleRuntime = true
 		}
 	}
 	for id := range a.sessions.codexCatalogs {
-		if changed(result{"provider": id}) {
+		if changed(id) {
 			delete(a.sessions.codexCatalogs, id)
 		}
 	}
 	for key := range a.sessions.probes {
 		id, _, _ := strings.Cut(key, "\x00")
-		if changed(result{"provider": id}) {
+		if changed(id) {
 			delete(a.sessions.probes, key)
 		}
 	}
 	for key := range a.sessions.catalogs {
 		id, _, _ := strings.Cut(key, "\x00")
-		if changed(result{"provider": id}) {
+		if changed(id) {
 			delete(a.sessions.catalogs, key)
 			if a.db != nil {
 				_, _ = a.db.Exec("DELETE FROM provider_catalogs WHERE provider=?", id)

@@ -47,6 +47,7 @@ type peer struct {
 	lastInfo                   result
 	proven                     *credential
 	events                     map[string][]string
+	providerDirs               []string
 	id, clientType, version    string
 	info                       clientInfo
 	connected                  time.Time

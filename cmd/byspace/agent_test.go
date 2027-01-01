@@ -209,6 +209,51 @@ func TestCodexExplicitLogin(t *testing.T) {
 	}
 }
 
+func TestProviderDirectoryPush(t *testing.T) {
+	f, addr := codexFixture(t)
+	owner, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	sub := rpc(t, owner, record{"type": "session.events.set_subscription.request", "events": []string{"providers_snapshot_update"}}, "session.events.set_subscription.response")
+	providerEntries(t, owner)
+	cwd := filepath.ToSlash(t.TempDir())
+	rpc(t, owner, record{"type": "get_providers_snapshot_request", "cwd": cwd}, "get_providers_snapshot_response")
+	for _, step := range []struct {
+		settings record
+		model    string
+	}{
+		{record{"codexHome": record{"mode": "managed"}}, "managed-only"},
+		{record{}, "isolated"},
+	} {
+		req := record{"type": "set_daemon_config_request", "requestId": "change", "config": record{"providers": record{"codex": record{"instanceSettings": step.settings}}}}
+		send(t, owner, record{"type": "session", "message": req})
+		want := map[string]bool{"": true, cwd: true}
+		ack := false
+		owner.SetReadDeadline(time.Now().Add(5 * time.Second))
+		for !ack || len(want) > 0 {
+			msg := receive(t, owner)["message"].(record)
+			payload := msg["payload"].(record)
+			if msg["type"] == "set_daemon_config_response" {
+				ack = true
+				continue
+			}
+			path, _ := payload["cwd"].(string)
+			if msg["type"] != "providers_snapshot_update" || sub["subscriptionId"] != payload["subscriptionId"] || !want[path] {
+				t.Fatal(msg["type"], path)
+			}
+			for _, r := range payload["entries"].([]any) {
+				row := r.(record)
+				if row["provider"] != "codex" {
+					continue
+				}
+				models, _ := row["models"].([]any)
+				if len(models) != 1 || models[0].(record)["id"] != step.model {
+					t.Fatal(row)
+				}
+				delete(want, path)
+			}
+		}
+	}
+}
+
 func TestCodexInstanceCatalogs(t *testing.T) {
 	f, addr := codexFixture(t)
 	c, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])

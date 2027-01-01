@@ -88,6 +88,19 @@ func TestIdleCodexProbe(t *testing.T) {
 	}
 }
 
+func TestProviderDisplayEdits(t *testing.T) {
+	a := &access{}
+	a.sessions.instances = result{"work": result{"extends": "codex", "label": "Work"}}
+	a.sessions.codexCatalogs = map[string]*modelCatalog{"work": {}}
+	a.replaceInstances(result{
+		"work":  result{"extends": "codex", "label": "Other", "order": float64(1), "shownModels": []any{"selected"}},
+		"codex": result{"instanceSettings": result{"codexHome": result{"mode": "managed"}}},
+	})
+	if a.sessions.codexCatalogs["work"] == nil {
+		t.Fatal("presentation or base account edit evicted the selected profile")
+	}
+}
+
 func TestIdleConfigIsolation(t *testing.T) {
 	a := &access{}
 	a.sessions.instances = result{"shared": result{"extends": "copilot"}}

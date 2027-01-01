@@ -11,6 +11,41 @@ import (
 )
 
 const codexInstallURL = "https://developers.openai.com/codex/cli"
+const providerSnapshotEvent = "providers_snapshot_update"
+
+// The settings page reads the global snapshot while a model picker reads
+// the workspace snapshot. Keep recent scopes on the physical connection
+// and never forward another device's paths or private profile fields.
+func (p *peer) observeProviderDir(cwd string) {
+	if cwd == "" {
+		return
+	}
+	p.providerDirs = slices.DeleteFunc(p.providerDirs, func(dir string) bool { return dir == cwd })
+	p.providerDirs = append(p.providerDirs, cwd)
+	if len(p.providerDirs) > 8 {
+		p.providerDirs = p.providerDirs[1:]
+	}
+}
+
+func (a *access) publishProviderSnapshots() {
+	for p := range a.peers {
+		if !p.wants(providerSnapshotEvent) || !a.caller(p).can("daemon.read") {
+			continue
+		}
+		entry, _ := codexEntry()
+		for _, dir := range append([]string{""}, p.providerDirs...) {
+			rows := a.orderedProviderEntries(entry, dir, true)
+			if p.account == "owner" {
+				a.describeProfileDirectories(rows, p.private)
+			}
+			snapshot := result{"entries": rows, "generatedAt": entry["fetchedAt"]}
+			if dir != "" {
+				snapshot["cwd"] = dir
+			}
+			p.emitEvent(providerSnapshotEvent, providerSnapshotEvent, snapshot)
+		}
+	}
+}
 
 // Built-in order and documentation from packages/protocol/src/provider-manifest.ts.
 func orderProviderDisplay(entries []result) {
@@ -102,12 +137,16 @@ func (a *access) providerFrame(p *peer, raw []byte) bool {
 				out["modes"] = selected["modes"]
 			}
 		case "get_providers_snapshot_request", "refresh_providers_snapshot_request":
+			p.observeProviderDir(r.Cwd)
 			out = result{"entries": entries, "generatedAt": now}
 			if r.Cwd != "" {
 				out["cwd"] = r.Cwd
 			}
 			if r.Type == "refresh_providers_snapshot_request" {
-				p.emit("providers_snapshot_update", out)
+				if !p.wants(providerSnapshotEvent) {
+					p.emit(providerSnapshotEvent, out)
+				}
+				a.publishProviderSnapshots()
 				out = result{"acknowledged": true}
 			}
 		case "list_available_providers_request":

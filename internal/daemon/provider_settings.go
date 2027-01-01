@@ -131,7 +131,8 @@ func validProviderPatch(id string, cfg result) bool {
 	}
 	return true
 }
-func (a *access) patchProviders(patch result, private bool) (result, error) {
+func (a *access) patchProviders(p *peer, patch result) (result, error) {
+	private := p.private && p.account == "owner"
 	for key := range patch {
 		if key != "providers" && key != "removeProviders" {
 			return nil, invalid
@@ -194,9 +195,23 @@ func (a *access) patchProviders(patch result, private bool) (result, error) {
 		return nil, err
 	}
 	live.Current = doc
+	var refresh []string
+	for id, raw := range changes {
+		if object(raw)["instanceSettings"] == nil {
+			continue
+		}
+		if a.sessions.codexCatalogs[id] != nil || len(a.sessions.catalogs[id].models) > 0 {
+			refresh = append(refresh, id)
+		}
+	}
 	a.replaceInstances(saved)
 	a.settings(live.ClientSettings())
 	a.configureUsage(live)
+	if len(refresh) > 0 && p.wants(providerSnapshotEvent) {
+		a.refreshProviderCatalogs(p, refresh, "", a.publishProviderSnapshots)
+	} else {
+		a.publishProviderSnapshots()
+	}
 	return result{"config": a.clientSettings}, nil
 }
 
