@@ -19,6 +19,10 @@ type workspaceSort struct {
 	Direction string `json:"direction"`
 }
 
+func (s workspaceSort) usesCollation() bool {
+	return s.Key == "name" || s.Key == "project_id"
+}
+
 // Match only descriptor values. Never use the query to open paths or read file content.
 func workspaceMatchClass(w result, query string) int {
 	lower := cases.Lower(language.Und).String
@@ -109,7 +113,7 @@ func (k directoryPageKey) compare(other directoryPageKey, names *collate.Collato
 	for _, s := range k.Sort {
 		a, b := k.Values[s.Key], other.Values[s.Key]
 		n := strings.Compare(str(a), str(b))
-		if s.Key == "name" {
+		if s.usesCollation() {
 			n = names.CompareString(str(a), str(b))
 		}
 		if av, ok := a.(float64); ok {
@@ -235,10 +239,10 @@ func directoryPage(entries []result, sort []workspaceSort, hasQuery bool, limit 
 	for _, w := range entries {
 		rows = append(rows, ranked{w, makeKey(w)})
 	}
-	// Match the reference Windows Node en-US locale for workspace names.
+	// Match the reference Windows Node en-US locale for workspace names and project IDs.
 	var names *collate.Collator
 	for _, s := range sort {
-		if s.Key == "name" {
+		if s.usesCollation() {
 			names = collate.New(language.AmericanEnglish)
 			break
 		}
