@@ -622,11 +622,17 @@ const StoredHostProfileSchema = z.strictObject({
 });
 type StoredHostConnection = z.infer<typeof StoredHostConnectionSchema>;
 
-function normalizeStoredConnection(connection: StoredHostConnection): HostConnection | null {
+function normalizeStoredConnection(
+  connection: StoredHostConnection,
+  pageEndpoint?: string,
+): HostConnection | null {
   if (connection.type === "routed") return connection;
   if (connection.type === "directTcp") {
     try {
-      const endpoint = normalizeLoopbackToLocalhost(normalizeHostPort(connection.endpoint));
+      const saved = normalizeHostPort(connection.endpoint);
+      // Replacing a browser's own loopback address with localhost turns a
+      // same-origin WebSocket into a cross-origin request on reload.
+      const endpoint = saved === pageEndpoint ? saved : normalizeLoopbackToLocalhost(saved);
       const parsed = DirectTcpHostConnectionSchema.parse({
         id: `direct:${endpoint}`,
         type: "directTcp",
@@ -692,7 +698,7 @@ interface StoredHostRead {
   movedConnectionPassword: boolean;
 }
 
-function readStoredHost(entry: unknown): StoredHostRead | null {
+function readStoredHost(entry: unknown, pageEndpoint?: string): StoredHostRead | null {
   const result = StoredHostProfileSchema.safeParse(entry);
   if (!result.success) {
     return null;
@@ -714,7 +720,7 @@ function readStoredHost(entry: unknown): StoredHostRead | null {
     record.password ?? (legacyPassword?.type === "directTcp" ? legacyPassword.password : undefined);
 
   const connections = storedConnections
-    .map((connection) => normalizeStoredConnection(connection))
+    .map((connection) => normalizeStoredConnection(connection, pageEndpoint))
     .filter((connection): connection is HostConnection => connection !== null);
   if (connections.length === 0) {
     return null;
@@ -755,7 +761,10 @@ export interface UnreadableHostEntries {
   connectionsByServerId: Map<string, unknown[]>;
 }
 
-export function readHostRegistry(stored: unknown[]): {
+export function readHostRegistry(
+  stored: unknown[],
+  pageEndpoint?: string,
+): {
   hosts: HostProfile[];
   unreadable: UnreadableHostEntries;
   // COMPAT(connectionPassword): added in v0.9.1, remove after 2027-03-24 with stored-password migration.
@@ -765,7 +774,7 @@ export function readHostRegistry(stored: unknown[]): {
   const unreadable: UnreadableHostEntries = { hosts: [], connectionsByServerId: new Map() };
   let movedConnectionPassword = false;
   for (const entry of stored) {
-    const read = readStoredHost(entry);
+    const read = readStoredHost(entry, pageEndpoint);
     if (!read) {
       unreadable.hosts.push(entry);
       continue;

@@ -219,6 +219,27 @@ describe("normalizeStoredHostProfile", () => {
 });
 
 describe("readHostRegistry and writeHostRegistry", () => {
+  it.each(["127.0.0.1:6867", "[::1]:6867"])(
+    "keeps a saved browser endpoint on its own origin (%s)",
+    (endpoint) => {
+      const direct = { id: `direct:${endpoint}`, type: "directTcp", endpoint, useTls: false };
+      const stored = [
+        {
+          serverId: "local",
+          connections: [{ type: "directTcp", endpoint: "other.example:6867" }, direct],
+          preferredConnectionId: direct.id,
+        },
+      ];
+      const { hosts, unreadable } = readHostRegistry(stored, endpoint);
+      expect(hosts[0].connections[1]).toEqual(direct);
+      expect(hosts[0].preferredConnectionId).toBe(direct.id);
+      const restored = readHostRegistry(writeHostRegistry(hosts, unreadable), endpoint);
+      expect(restored.hosts[0].connections[1]).toEqual(direct);
+      expect(readHostRegistry(stored, "localhost:6867").hosts[0].connections[1].id).toBe(
+        "direct:localhost:6867",
+      );
+    },
+  );
   const direct: HostConnection = {
     id: "direct:lan:6767",
     type: "directTcp",

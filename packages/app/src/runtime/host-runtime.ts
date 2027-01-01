@@ -2587,7 +2587,12 @@ export class HostRuntimeStore {
         let profiles: HostProfile[] = [];
         if (stored) {
           // An entry this build can't read skips only that host or connection, and stays stored.
-          const registry = readHostRegistry(stored);
+          const page = isWeb && typeof window !== "undefined" ? window.location : undefined;
+          const pageEndpoint =
+            page && (page.protocol === "http:" || page.protocol === "https:")
+              ? `${page.hostname}:${page.port || (page.protocol === "https:" ? "443" : "80")}`
+              : undefined;
+          const registry = readHostRegistry(stored, pageEndpoint);
           this.unreadableHosts = registry.unreadable;
           // COMPAT(connectionPassword): added in v0.9.1, remove after 2027-03-24 with stored-password migration.
           if (registry.movedConnectionPassword) {
