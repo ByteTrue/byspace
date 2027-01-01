@@ -39,6 +39,11 @@ export function ProjectSuggestionList({
   const { t } = useTranslation();
   const { list } = suggestions;
   if (list.status === "unsupported") return null;
+  const nameCounts = new Map<string, number>();
+  for (const { suggestion } of list.rows) {
+    const { displayName } = suggestion;
+    nameCounts.set(displayName, (nameCounts.get(displayName) ?? 0) + 1);
+  }
   if (list.rows.length === 0 && !list.isReading) {
     return (
       <Text style={styles.statusText}>
@@ -59,6 +64,7 @@ export function ProjectSuggestionList({
             key={row.suggestion.rootPath}
             serverId={serverId}
             row={row}
+            showPathInLabel={(nameCounts.get(row.suggestion.displayName) ?? 0) > 1}
             disabled={list.isAdding}
             onToggle={list.toggle}
           />
@@ -72,11 +78,13 @@ export function ProjectSuggestionList({
 function SuggestionRow({
   serverId,
   row,
+  showPathInLabel,
   disabled,
   onToggle,
 }: {
   serverId: string;
   row: SuggestionRowModel;
+  showPathInLabel: boolean;
   disabled: boolean;
   onToggle: (suggestion: ProjectSuggestion) => void;
 }) {
@@ -124,7 +132,11 @@ function SuggestionRow({
         value={checked}
         onValueChange={handleValueChange}
         disabled={disabled}
-        accessibilityLabel={suggestion.displayName}
+        accessibilityLabel={
+          showPathInLabel
+            ? `${suggestion.displayName} (${suggestion.rootPath})`
+            : suggestion.displayName
+        }
       />
     </SettingsRow>
   );

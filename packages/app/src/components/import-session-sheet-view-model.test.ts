@@ -276,6 +276,34 @@ describe("hasMoreSessions", () => {
 });
 
 describe("resolveDirectoryLabel", () => {
+  it("distinguishes namesake projects by their shortest distinct root suffix", () => {
+    const roots = ["C:/red/Notes", "D:/blue/Notes"].map((rootPath) => ({
+      rootPath,
+      name: "Notes",
+    }));
+    const label = (path: string) => formatDirectoryLabel(resolveDirectoryLabel(path, roots));
+    expect(label("C:/red/Notes")).toBe("Notes · red/Notes");
+    expect(label("D:/blue/Notes")).toBe("Notes · blue/Notes");
+    expect(label("C:/red/Notes/src")).toBe("Notes · red/Notes/src");
+    expect(label("D:/blue/Notes/src")).toBe("Notes · blue/Notes/src");
+  });
+
+  it("uses the drive when needed and ignores duplicate spellings of one root", () => {
+    const roots = ["C:/red/Notes", "c:/RED/Notes/"].map((rootPath) => ({
+      rootPath,
+      name: "Notes",
+    }));
+    expect(resolveDirectoryLabel("C:/red/Notes/src", roots)).toEqual({
+      name: "Notes",
+      detail: "src",
+    });
+    roots.push({ rootPath: "D:/red/Notes", name: "Notes" });
+    expect(resolveDirectoryLabel("C:/red/Notes", roots)).toEqual({
+      name: "Notes",
+      detail: "C:/red/Notes",
+    });
+  });
+
   const projects = [
     { rootPath: "/home/me/paseo", name: "paseo" },
     { rootPath: "/home/me/paseo/packages/app", name: "paseo app" },

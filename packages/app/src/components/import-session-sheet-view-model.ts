@@ -172,7 +172,7 @@ export interface DirectoryLabel {
   /** The owning project's name, or the whole path when no project owns it. */
   name: string;
   /**
-   * The directory's path under its project root, absent at the root itself.
+   * Relative directory, prefixed by a distinguishing root suffix for namesake projects.
    * Worktrees of one project all resolve to the same name, so without this the
    * sheet would show several identical headings.
    */
@@ -215,7 +215,28 @@ export function resolveDirectoryLabel(
     return { name: withoutTrailingSlash(directory) };
   }
   const relative = normalized.slice(bestRoot.length + 1);
-  return relative ? { name: bestName, detail: relative } : { name: bestName };
+  // Only namesakes need a root hint. Compare whole segments so identical leaf
+  // names can be distinguished by their parent, or ultimately by the drive.
+  const parts = bestRoot.split("/");
+  const key = (part: string) => (windows ? part.toLowerCase() : part);
+  let depth = 0;
+  for (const project of projects) {
+    if (project.name !== bestName || !project.rootPath) continue;
+    const root = labelPath(project.rootPath);
+    if (key(root) === key(bestRoot)) continue;
+    const other = root.split("/");
+    let common = 0;
+    while (
+      common < Math.min(parts.length, other.length) &&
+      key(parts[parts.length - 1 - common]!) === key(other[other.length - 1 - common]!)
+    ) {
+      common++;
+    }
+    depth = Math.max(depth, common + 1);
+  }
+  const suffix = depth ? parts.slice(-depth).join("/") : "";
+  const detail = suffix && relative ? `${suffix}/${relative}` : suffix || relative;
+  return detail ? { name: bestName, detail } : { name: bestName };
 }
 
 /** The one-line form a row shows under its prompt preview. */
