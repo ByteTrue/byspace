@@ -65,3 +65,100 @@ func TestLocalProjectIconBitmap(t *testing.T) {
 		})
 	}
 }
+
+type testIconFrame struct {
+	side, bits int
+	data       []byte
+}
+
+func testBitmapFrame(n, bits int) testIconFrame {
+	stride := (n*(bits/8) + 3) &^ 3
+	b := make([]byte, 40+n*(stride+4*((n+31)/32)))
+	le := binary.LittleEndian
+	le.PutUint32(b, 40)
+	le.PutUint32(b[4:], uint32(n))
+	le.PutUint32(b[8:], uint32(2*n))
+	le.PutUint16(b[12:], 1)
+	le.PutUint16(b[14:], uint16(bits))
+	le.PutUint32(b[20:], uint32(n*stride))
+	// Bottom-up BGR gradient, opaque with a zero AND mask.
+	for y := 0; y < n; y++ {
+		for x := 0; x < n; x++ {
+			p := b[40+(n-1-y)*stride+x*(bits/8):]
+			p[0], p[1], p[2] = byte(x), byte(y), byte(n)
+			if bits == 32 {
+				p[3] = 255
+			}
+		}
+	}
+	return testIconFrame{n, bits, b}
+}
+
+func testIconDirectory(frames ...testIconFrame) []byte {
+	b := make([]byte, 6+16*len(frames))
+	b[2] = 1
+	le := binary.LittleEndian
+	le.PutUint16(b[4:], uint16(len(frames)))
+	for i, f := range frames {
+		e := b[6+16*i:]
+		e[0], e[1], e[4], e[6] = byte(f.side), byte(f.side), 1, byte(f.bits)
+		le.PutUint32(e[8:], uint32(len(f.data)))
+		le.PutUint32(e[12:], uint32(len(b)))
+		b = append(b, f.data...)
+	}
+	return b
+}
+
+func TestProjectIconBitmapFrames(t *testing.T) {
+	small, large := testBitmapFrame(16, 32), testBitmapFrame(32, 32)
+	rgb, padded := testBitmapFrame(16, 24), testBitmapFrame(17, 24)
+	pngFrame := testIconFrame{16, 8, iconPNG(t, 16, 16)}
+	for _, tc := range []struct {
+		name   string
+		frames []testIconFrame
+		size   int
+		want   testIconFrame
+	}{
+		{"twoSizes", []testIconFrame{small, large}, 5430, large},
+		{"small32", []testIconFrame{small}, 1150, small},
+		{"rgb24", []testIconFrame{rgb}, 894, rgb},
+		{"padded24", []testIconFrame{padded}, 1014, padded},
+		{"largestFirst", []testIconFrame{large, rgb}, 0, large},
+		{"preferPNG", []testIconFrame{large, pngFrame}, 0, pngFrame},
+		{"pngOnly", []testIconFrame{pngFrame}, 0, pngFrame},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := testIconDirectory(tc.frames...)
+			if tc.size != 0 && len(b) != tc.size {
+				t.Fatalf("fixture length %d", len(b))
+			}
+			t.Logf("%d bytes, sha256 %x", len(b), sha256.Sum256(b))
+			enc := base64.StdEncoding.EncodeToString
+			want, mime := enc(b), "image/x-icon"
+			if tc.want.bits == 8 {
+				want, mime = enc(tc.want.data), "image/png"
+			}
+			if v, msg := uploadedProjectIcon(enc(b)); msg != "" || v.MIME != mime || v.Data != want {
+				t.Errorf("format: %q %q", msg, v.MIME)
+			}
+			if v := automaticImage("favicon.ico", b); v == nil || v.MIME != mime || v.Data != want {
+				t.Error("automatic format or bytes differ")
+			}
+			if tc.want.bits == 8 {
+				return
+			}
+			p := bitmapIconPixels(b)
+			n := tc.want.side
+			if len(p) != 4*n*n {
+				t.Fatalf("expected %d pixels, got %d", n*n, len(p)/4)
+			}
+			for i := 0; i < n*n; i++ {
+				q := p[4*i : 4*i+4]
+				if q[0] != byte(i%n) || q[1] != byte(i/n) || q[2] != byte(n) || (tc.want.bits == 32 && q[3] != 255) {
+					t.Fatalf("pixel %d: %v", i, q)
+				}
+			}
+			t.Logf("verified %d pixels, %d bpp source", n*n, tc.want.bits)
+		})
+	}
+}

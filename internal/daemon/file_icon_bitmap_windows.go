@@ -3,6 +3,7 @@ package daemon
 import (
 	"bytes"
 	"encoding/binary"
+	"sort"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -20,28 +21,75 @@ var (
 	readIconPixels      = iconGDI.NewProc("GetDIBits")
 )
 
-// Only pass a single, fully contained 32-bit BI_RGB icon with a complete
-// DWORD-aligned AND mask to Windows. The resource height counts both planes.
+// Accept only complete, contiguous sets of square BI_RGB resources. Mixed
+// icons fall through to the existing PNG extractor before any native decode.
 func bitmapIconPixels(b []byte) []byte {
-	if len(b) < 62 || len(b) > maxProjectIconBytes || !bytes.Equal(b[:6], []byte{0, 0, 1, 0, 1, 0}) || b[6] != b[7] ||
-		!bytes.Equal(b[8:14], []byte{0, 0, 1, 0, 32, 0}) {
+	if len(b) < 6 || len(b) > maxProjectIconBytes || !bytes.Equal(b[:4], []byte{0, 0, 1, 0}) {
 		return nil
 	}
-	n := int(b[6])
-	if n == 0 {
-		n = 256
-	}
-	size := 4 * n * n
-	total := size + 4*((n+31)/32)*n
-	u := func(i int) uint32 { return binary.LittleEndian.Uint32(b[i:]) }
-	if n > maxProjectIconSide || len(b) != 62+total || u(14) != uint32(40+total) || u(18) != 22 ||
-		u(22) != 40 || u(26) != uint32(n) || u(30) != uint32(n*2) || u(34) != 1|32<<16 ||
-		u(38) != 0 || (u(42) != 0 && u(42) != uint32(size) && u(42) != uint32(total)) || u(54) != 0 || u(58) != 0 {
+	le := binary.LittleEndian
+	count := int(le.Uint16(b[4:]))
+	end := 6 + 16*count
+	// Bound native resource creation independently of the byte limit.
+	if count == 0 || count > 32 || end > len(b) {
 		return nil
 	}
+	type frame struct{ offset, size, side int }
+	frames := make([]frame, count)
+	for i := range frames {
+		e := b[6+16*i : 6+16*(i+1)]
+		bits := int(le.Uint16(e[6:]))
+		if e[0] != e[1] || e[2] != 0 || e[3] != 0 || le.Uint16(e[4:]) != 1 || (bits != 24 && bits != 32) {
+			return nil
+		}
+		n := int(e[0])
+		if n == 0 {
+			n = 256
+		}
+		// The XOR color rows and AND mask rows are separately DWORD aligned.
+		size := 4 * ((n*bits + 31) / 32) * n
+		total := size + 4*((n+31)/32)*n
+		offset := int(le.Uint32(e[12:]))
+		if n > maxProjectIconSide || offset < end || 40+total > len(b)-offset || le.Uint32(e[8:]) != uint32(40+total) {
+			return nil
+		}
+		dib := b[offset : offset+40]
+		u := func(i int) uint32 { return le.Uint32(dib[i:]) }
+		if u(0) != 40 || u(4) != uint32(n) || u(8) != uint32(2*n) || u(12) != 1|uint32(bits)<<16 ||
+			u(16) != 0 || (u(20) != 0 && u(20) != uint32(size) && u(20) != uint32(total)) || u(32) != 0 || u(36) != 0 {
+			return nil
+		}
+		frames[i] = frame{offset, 40 + total, n}
+	}
+	// Directory order need not match physical resource order.
+	sort.Slice(frames, func(i, j int) bool { return frames[i].offset < frames[j].offset })
+	for _, f := range frames {
+		if f.offset != end {
+			return nil
+		}
+		end += f.size
+	}
+	if end != len(b) {
+		return nil
+	}
+	var largest []byte
+	for _, f := range frames {
+		pixels := decodeBitmapIconResource(b[f.offset:f.offset+f.size], f.side)
+		if pixels == nil {
+			return nil
+		}
+		if len(pixels) > len(largest) {
+			largest = pixels
+		}
+	}
+	return largest
+}
 
-	// Decode in memory at native size. No file, screen or window is involved.
-	h, _, _ := createResourceIcon.Call(uintptr(unsafe.Pointer(&b[22])), uintptr(len(b)-22), 1, 0x30000, 0, 0, 0)
+func decodeBitmapIconResource(resource []byte, n int) []byte {
+	// CreateIconFromResourceEx expects DWORD alignment. ICO offsets such as
+	// 22 and 38 are unaligned, so give Windows a separate aligned allocation.
+	resource = bytes.Clone(resource)
+	h, _, _ := createResourceIcon.Call(uintptr(unsafe.Pointer(&resource[0])), uintptr(len(resource)), 1, 0x30000, 0, 0, 0)
 	if h == 0 {
 		return nil
 	}
@@ -71,7 +119,7 @@ func bitmapIconPixels(b []byte) []byte {
 	defer deleteIconDC.Call(dc)
 	// Request top-down BGRA scanlines, independent of the source orientation.
 	header := [11]int32{40, int32(n), -int32(n), 1 | 32<<16}
-	pixels := make([]byte, size)
+	pixels := make([]byte, 4*n*n)
 	lines, _, _ := readIconPixels.Call(dc, info.Color, 0, uintptr(n), uintptr(unsafe.Pointer(&pixels[0])), uintptr(unsafe.Pointer(&header[0])), 0)
 	if lines != uintptr(n) {
 		return nil
