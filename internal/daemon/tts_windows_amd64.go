@@ -26,7 +26,13 @@ func speechCommand(ctx context.Context) (*exec.Cmd, error) {
 		return nil, err
 	}
 	cmd := exec.CommandContext(ctx, exe, "__tts")
-	cmd.Env = []string{"SystemRoot=" + root}
+	// Sherpa initializes its temporary storage while loading the DLL.
+	// Keep the worker environment minimal and independent of the workspace.
+	tmp := os.TempDir()
+	if !filepath.IsAbs(tmp) {
+		return nil, errSpeechRuntime
+	}
+	cmd.Env = []string{"SystemRoot=" + root, "TEMP=" + tmp, "TMP=" + tmp}
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	return cmd, nil
 }
