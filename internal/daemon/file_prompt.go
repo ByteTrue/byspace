@@ -65,7 +65,7 @@ func (a *access) prepareAttachments(p *peer, workspace string, items, images []r
 			}
 			if v["type"] == "review" {
 				var cwd string
-				if a.db.QueryRow("SELECT cwd FROM workspaces WHERE id=? AND archived IS NULL", workspace).Scan(&cwd) != nil || cwd != v["cwd"] {
+				if a.db.QueryRow("SELECT cwd FROM workspaces WHERE id=? AND archived IS NULL", workspace).Scan(&cwd) != nil || cwd != filepath.FromSlash(str(v["cwd"])) {
 					return nil, false
 				}
 			}

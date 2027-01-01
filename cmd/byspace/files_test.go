@@ -226,7 +226,7 @@ func TestExplorerIconAndPermissions(t *testing.T) {
 	if e := os.WriteFile(filepath.Join(root, "favicon.png"), b, 0600); e != nil {
 		t.Fatal(e)
 	}
-	icon := rpc(t, reader, record{"type": "project_icon_request", "cwd": root}, "project_icon_response")
+	icon := rpc(t, reader, record{"type": "project_icon_request", "cwd": filepath.ToSlash(root)}, "project_icon_response")
 	if found, ok := icon["icon"].(record); !ok || found["data"] != png {
 		t.Fatal(icon)
 	}

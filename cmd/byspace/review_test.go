@@ -76,13 +76,18 @@ func TestReviewPrompt(t *testing.T) {
 	f := worktreeWithProvider(t, true)
 	w := f.create(record{"kind": "directory", "path": f.root})
 	line := record{"type": "add", "oldLineNumber": nil, "newLineNumber": 1, "content": "two"}
-	attachment := record{"type": "review", "mimeType": "application/paseo-review", "cwd": f.root, "mode": "base", "baseRef": "trunk", "comments": []record{{"filePath": "app/example.txt", "side": "new", "lineNumber": 1, "body": "explain", "context": record{"hunkHeader": "@@ -1 +1 @@", "targetLine": line, "lines": []record{line}}}}}
+	attachment := record{"type": "review", "mimeType": "application/paseo-review", "cwd": filepath.ToSlash(f.root), "mode": "base", "baseRef": "trunk", "comments": []record{{"filePath": "app/example.txt", "side": "new", "lineNumber": 1, "body": "explain", "context": record{"hunkHeader": "@@ -1 +1 @@", "targetLine": line, "lines": []record{line}}}}}
 	req := record{"type": "agent.create.request", "workspaceId": w["id"], "agentId": "21f332ae-77a7-4b22-bd19-780710628aa0", "config": record{"provider": "codex", "cwd": f.root, "modeId": "read-only"}, "initialPrompt": "review", "clientMessageId": "first", "attachments": []record{attachment, {"type": "forge_change_request", "mimeType": "application/paseo-forge-change-request", "forge": "gitlab", "number": 15, "title": "Demo", "url": "https://gitlab.com/demo/sample/-/merge_requests/15"}, {"type": "text", "mimeType": "text/plain", "text": "Workspace file: app/example.txt"}}}
 	got := rpc(t, f.c, req, "agent.create.response")
 	if got["error"] != nil || got["agent"].(record)["lastError"] != "Review received" {
 		t.Fatal(got)
 	}
-	t.Log(got["agent"].(record)["lastError"])
+	attachment["cwd"] = filepath.ToSlash(filepath.Join(f.root, "other"))
+	req["agentId"] = "8a044a6a-fdcc-41b4-8510-b86bbcf59886"
+	req["clientMessageId"] = "other"
+	if other := rpc(t, f.c, req, "agent.create.response"); other["error"] != "Invalid attachment" || other["agent"] != nil {
+		t.Fatal(other)
+	}
 }
 func TestReviewMerge(t *testing.T) {
 	f := newWorktreeFixture(t)

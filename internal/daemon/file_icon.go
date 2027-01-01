@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 )
@@ -23,8 +24,8 @@ func (d *directoryTx) projectIcon(r directoryRequest) (result, error) {
 	key := r.ProjectID
 	if r.Type == "project_icon_request" {
 		query = "SELECT id,root,descriptor FROM projects WHERE root=?"
-		key = r.Cwd
-		out["cwd"] = key
+		key = filepath.FromSlash(r.Cwd)
+		out["cwd"] = r.Cwd
 	} else {
 		out["projectId"] = key
 	}
