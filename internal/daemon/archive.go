@@ -7,6 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"golang.org/x/text/cases"
+	"golang.org/x/text/language"
 )
 
 func managedPath(home, id string) (string, error) {
@@ -213,7 +216,7 @@ func (d *directoryTx) archiveList(r directoryRequest) (result, error) {
 	if r.Limit < 1 || r.Limit > 200 {
 		return nil, errors.New("invalid_limit: Invalid archive limit")
 	}
-	tokens := strings.Fields(strings.ToLower(r.Query))
+	tokens := strings.Fields(cases.Lower(language.Und).String(r.Query))
 	query := `SELECT w.descriptor,w.archived,json_extract(p.descriptor,'$.projectDisplayName')
  FROM workspaces w LEFT JOIN projects p ON p.id=w.project
  WHERE w.archived IS NOT NULL AND (w.project IS NULL OR p.id IS NOT NULL)`

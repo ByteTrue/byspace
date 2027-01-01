@@ -96,7 +96,7 @@ func historyToken(token, text string, typoTolerant bool) int {
 }
 
 func historyClass(tokens []string, fields ...string) int {
-	return textFieldsClass(tokens, fields, strings.ToLower, true)
+	return textFieldsClass(tokens, fields, cases.Lower(language.Und).String, true)
 }
 
 func textFieldsClass(tokens, fields []string, lower func(string) string, typoTolerant bool) int {
