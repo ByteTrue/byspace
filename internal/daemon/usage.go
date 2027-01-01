@@ -90,7 +90,7 @@ func (a *access) configureUsage(live *config.Live) {
 			if source == "codex" {
 				dir = customDirectory(object(a.sessions.instances[id]))
 				if a.managedCodex(id) {
-					dir = toolHome(a.home, id)
+					dir = profileHome(a.home, id, object(a.sessions.instances[id]))
 				}
 			}
 			if old == nil || old.source != source || old.label != label || old.codexHome != dir {

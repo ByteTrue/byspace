@@ -2,9 +2,46 @@ package daemon
 
 import (
 	"maps"
+	"os"
 	"path/filepath"
 	"strings"
 )
+
+// Only a host-issued generation may be retired. Reusing a display ID
+// never reopens a removed account, even if an old process still has files open.
+func profileGeneration(cfg result) string {
+	if key := str(cfg["managedProfileId"]); agentUUID.MatchString(key) {
+		return "provider-" + key
+	}
+	return ""
+}
+
+func profileHome(home, id string, cfg result) string {
+	if dir := profileGeneration(cfg); dir != "" && !registeredProvider(id) {
+		return filepath.Join(home, dir, id)
+	}
+	return toolHome(home, id)
+}
+
+func retireProfiles(home string, dirs []string) error {
+	if len(dirs) == 0 {
+		return nil
+	}
+	root, err := os.OpenRoot(home)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	for _, dir := range dirs {
+		if !strings.HasPrefix(dir, "provider-") || !agentUUID.MatchString(strings.TrimPrefix(dir, "provider-")) {
+			return invalid
+		}
+		if err := root.RemoveAll(dir); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 func validProfilePath(path string) bool {
 	return filepath.IsAbs(path) && !strings.HasPrefix(filepath.ToSlash(path), "//") && filepath.Dir(filepath.Clean(path)) != filepath.Clean(path) && !strings.ContainsRune(path, 0)
@@ -76,7 +113,7 @@ func (a *access) describeProfileDirectories(entries []result, private bool) {
 		field := result{"key": key, "type": "directory", "label": "Config folder", "description": "Uses the CLI configuration (normally " + def + "). Managed and custom folders use a separate login. Set custom paths on the host desktop."}
 		s := result{"fields": []result{field}, "values": directoryValues(cfg, private), "secretStatus": result{}}
 		if private {
-			dir := toolHome(a.home, id)
+			dir := profileHome(a.home, id, cfg)
 			if base == "claude" {
 				dir = filepath.Join(dir, ".claude")
 			}

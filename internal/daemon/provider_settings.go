@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"errors"
 	"github.com/ByteTrue/byspace/internal/config"
 	"maps"
 	"slices"
@@ -143,6 +144,7 @@ func (a *access) patchProviders(p *peer, patch result) (result, error) {
 		return nil, invalid
 	}
 	var saved result
+	var retired []string
 	err := config.Edit(a.home, func(d config.Document) error {
 		prev, _ := d.Get("agents.providers")
 		saved = combineProvider(object(prev), nil)
@@ -150,6 +152,18 @@ func (a *access) patchProviders(p *peer, patch result) (result, error) {
 			id := str(item)
 			if !instanceName.MatchString(id) || changes[id] != nil || registeredProvider(id) && !optionalProvider(id) {
 				return invalid
+			}
+			if dir := profileGeneration(object(saved[id])); dir != "" {
+				for _, r := range a.sessions.running {
+					if r.agent["provider"] == id {
+						return errors.New("PROVIDER_BUSY: Stop the running agent before removing this provider")
+					}
+				}
+				catalog, usage := a.sessions.codexCatalogs[id], a.usage[id]
+				if catalog != nil && len(catalog.waiters) > 0 || a.sessions.probes[id] != nil || usage != nil && usage.cancel != nil {
+					return errors.New("PROVIDER_BUSY: Wait for the provider check to finish")
+				}
+				retired = append(retired, dir)
 			}
 			delete(saved, id)
 		}
@@ -174,12 +188,27 @@ func (a *access) patchProviders(p *peer, patch result) (result, error) {
 				}
 			}
 			base := str(cfg["extends"])
+			if previous := str(object(saved[id])["extends"]); previous != "" && base != previous && profileGeneration(cfg) != "" {
+				return errors.New("PROVIDER_CONFLICT: Remove the managed instance before changing its base provider")
+			}
 			if registeredProvider(id) {
 				if base != "" {
 					return invalid
 				}
 			} else if strings.TrimSpace(str(cfg["label"])) == "" || !registeredProvider(base) && base != "acp" || base == "acp" && len(array(cfg["command"])) == 0 {
 				return invalid
+			}
+			if (base == "codex" || base == "claude") && cfg["managedProfileId"] == nil {
+				// Existing managed directories predate ownership tracking.
+				// Keep them in place and never guess they are safe to delete.
+				key := "codexHome"
+				if base == "claude" {
+					key = "configDir"
+				}
+				before := object(object(object(saved[id])["instanceSettings"])[key])
+				if saved[id] == nil || before["mode"] != "managed" && object(object(cfg["instanceSettings"])[key])["mode"] == "managed" {
+					cfg["managedProfileId"] = newAgentID()
+				}
 			}
 			saved[id] = cfg
 		}
@@ -211,6 +240,9 @@ func (a *access) patchProviders(p *peer, patch result) (result, error) {
 		a.refreshProviderCatalogs(p, refresh, "", a.publishProviderSnapshots)
 	} else {
 		a.publishProviderSnapshots()
+	}
+	if err := retireProfiles(a.home, retired); err != nil {
+		return nil, errors.New("PROFILE_CLEANUP_FAILED: Provider removed but its managed folder could not be deleted")
 	}
 	return result{"config": a.clientSettings}, nil
 }

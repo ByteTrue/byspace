@@ -119,7 +119,7 @@ func (a *access) runCatalogProbe(ctx context.Context, job *catalogProbe, cwd str
 	}
 	dir := cwd
 	if dir == "" {
-		dir = toolHome(a.home, id)
+		dir = profileHome(a.home, id, cfg)
 	}
 	a.mu.Unlock()
 	catalog, err := probeTool(ctx, launch, dir, t.id)

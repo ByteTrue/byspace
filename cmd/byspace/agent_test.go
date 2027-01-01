@@ -209,6 +209,59 @@ func TestCodexExplicitLogin(t *testing.T) {
 	}
 }
 
+func TestRemoveManagedProfile(t *testing.T) {
+	f, addr := codexFixture(t)
+	c, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	edit := func(patch record) {
+		t.Helper()
+		rpc(t, c, record{"type": "set_daemon_config_request", "config": patch}, "set_daemon_config_response")
+	}
+	create := func() string {
+		t.Helper()
+		settings := record{"codexHome": record{"mode": "managed"}}
+		edit(record{"providers": record{"codex-lab": record{"extends": "codex", "label": "Lab", "instanceSettings": settings}}})
+		f.ok("provider", "models", "codex-lab")
+		var dir string
+		err := filepath.WalkDir(f.home, func(path string, d os.DirEntry, err error) error {
+			if err == nil && d.Name() == "started" && filepath.Base(filepath.Dir(path)) == "codex-lab" {
+				dir = filepath.Dir(path)
+			}
+			return err
+		})
+		if err != nil || dir == "" {
+			t.Fatal("managed folder missing", err)
+		}
+		return dir
+	}
+	first := create()
+	if row := providerEntries(t, c)["codex-lab"]; row["managedProfileId"] != nil || row["instanceSettings"].(record)["managedDirPath"] != nil {
+		t.Fatal("remote client received host storage details")
+	}
+	rpc(t, c, record{"type": "set_daemon_config_request", "config": record{"providers": record{"codex-lab": record{"managedProfileId": "11111111-1111-1111-1111-111111111111"}}}}, "rpc_error")
+	legacy := filepath.Join(f.home, "providers", "codex-lab")
+	if err := os.MkdirAll(legacy, 0700); err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(legacy, "keep")
+	if err := os.WriteFile(other, []byte("untracked"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(first, "private-state"), []byte("fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	edit(record{"providers": record{"codex-lab": record{"instanceSettings": record{}}}})
+	edit(record{"removeProviders": []string{"codex-lab"}})
+	if _, err := os.Stat(first); !os.IsNotExist(err) {
+		t.Fatal("managed folder survived removal", err)
+	}
+	if again := create(); again == first {
+		t.Fatal("reused retired directory")
+	}
+	if data, err := os.ReadFile(other); err != nil || string(data) != "untracked" {
+		t.Fatal("removed an unowned directory", err)
+	}
+}
+
 func TestProviderDirectoryPush(t *testing.T) {
 	f, addr := codexFixture(t)
 	owner, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])

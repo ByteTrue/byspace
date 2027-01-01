@@ -36,7 +36,7 @@ func LoginProvider(ctx context.Context, home, id string, out, stderr io.Writer) 
 	if !ok || cfg["enabled"] == false || cfg["command"] != nil || len(object(cfg["env"])) != 0 || len(argv) == 0 || !supportedToolSettings(tool.id, cfg) {
 		return errors.New("No supported interactive login for this provider")
 	}
-	dir := toolHome(home, id)
+	dir := profileHome(home, id, cfg)
 	if e = prepareToolHome(dir); e != nil {
 		return e
 	}

@@ -4,11 +4,8 @@ import (
 	"cmp"
 	"errors"
 	"maps"
-	"path/filepath"
 	"regexp"
 	"slices"
-
-	"github.com/ByteTrue/byspace/internal/local"
 )
 
 var instanceName = regexp.MustCompile("^[a-z][a-z0-9-]*$")
@@ -43,15 +40,8 @@ func (a *access) codexDir(id string) (string, error) {
 	if !a.managedCodex(id) {
 		return "", nil
 	}
-	if id == "codex" {
-		return filepath.Join(a.home, id), nil
-	}
-	root := filepath.Join(a.home, "providers")
-	if e := local.Prepare(root); e != nil {
-		return "", e
-	}
-	dir := filepath.Join(root, id)
-	return dir, local.Prepare(dir)
+	dir := profileHome(a.home, id, object(a.sessions.instances[id]))
+	return dir, prepareToolHome(dir)
 }
 
 func (a *access) managedCodex(id string) bool {

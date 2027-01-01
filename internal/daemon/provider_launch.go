@@ -53,7 +53,7 @@ func (a *access) providerLaunch(id string) (launchProvider, error) {
 	if tool.id == "muse" {
 		protocol = "MSP"
 	}
-	home := toolHome(a.home, id)
+	home := profileHome(a.home, id, cfg)
 	return func(parent context.Context, cwd string, session result) (*codexProcess, error) {
 		if e := prepareToolHome(home); e != nil {
 			return nil, e
