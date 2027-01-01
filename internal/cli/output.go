@@ -45,6 +45,7 @@ const usage = `BySpace
   byspace host add <direct|relay> <address> <serverId> <publicKey>
   byspace host update|replace <id> <direct|relay> <address> <serverId> <publicKey>
   byspace agent ls                          List active agents
+  byspace agent wait <id> [--timeout <duration>]   Wait for an agent (alias: wait)
   byspace agent inspect <id>                Show agent status and usage
   byspace agent send <id> <prompt> [--behavior interrupt|queue|steer] [--no-wait]
   byspace agent stop <id> | queue <id>
@@ -78,6 +79,9 @@ run byspace daemon config set features.webUi.enabled true and start or restart.
 `
 
 func printResult(w io.Writer, o options, out result) error {
+	if o.agentWait() {
+		return writeDirectoryRows(w, o, []listColumn{{"AGENT ID", "agentId", 12}, {"STATUS", "status", 12}, {"MESSAGE", "message", 40}}, []listRow{{out["agentId"], out["status"], out["message"]}})
+	}
 	if o.workspaceMutation() {
 		cols := workspaceColumns
 		row := workspaceListRow(out)

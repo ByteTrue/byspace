@@ -22,6 +22,13 @@ import (
 
 type result = map[string]any
 
+type commandFailure struct {
+	code, message string
+	details       any
+}
+
+func (e *commandFailure) Error() string { return e.code + ": " + e.message }
+
 func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if len(args) == 1 && args[0] == "__tts" {
 		return daemon.ServeTTS()
@@ -77,9 +84,9 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 			code, message = "COMMAND_FAILED", err.Error()
 		}
 		detail := result{"code": code, "message": message}
-		var blocked *directoryBlocked
-		if errors.As(err, &blocked) {
-			detail["details"] = blocked.details
+		var failure *commandFailure
+		if errors.As(err, &failure) {
+			detail["details"] = failure.details
 		}
 		if structured {
 			if display.format == "yaml" {
@@ -87,8 +94,8 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 				k, _ := json.Marshal(code)
 				v, _ := json.Marshal(message)
 				text := fmt.Sprintf("error:\n  code: %s\n  message: %s", k, v)
-				if blocked != nil {
-					b, _ := json.Marshal(blocked.details)
+				if failure != nil {
+					b, _ := json.Marshal(failure.details)
 					text += "\n  details: " + string(b)
 				}
 				return errors.New(text)
@@ -125,6 +132,7 @@ type options struct {
 }
 
 func parse(args []string) (options, error) {
+	var timeouts []string
 	o := options{access: map[string]string{}, setup: map[string]string{}}
 	inlineHome := false
 	for len(args) > 0 {
@@ -153,7 +161,7 @@ func parse(args []string) (options, error) {
 				continue
 			}
 		}
-		if key, value, ok := strings.Cut(a, "="); ok && (key == "--format" || key == "--home") {
+		if key, value, ok := strings.Cut(a, "="); ok && (key == "--format" || key == "--home" || key == "--timeout") {
 			inlineHome = inlineHome || key == "--home"
 			a = key
 			args = append([]string{value}, args...)
@@ -231,11 +239,7 @@ func parse(args []string) (options, error) {
 			if len(args) == 0 {
 				return o, errors.New("INVALID_TIMEOUT: expected seconds")
 			}
-			seconds, err := strconv.ParseFloat(args[0], 64)
-			o.timeout = time.Duration(seconds * float64(time.Second))
-			if err != nil || o.timeout <= 0 {
-				return o, errors.New("INVALID_TIMEOUT: expected positive seconds")
-			}
+			timeouts = append(timeouts, args[0])
 			args = args[1:]
 		case "--home", "--host":
 			if len(args) == 0 || strings.TrimSpace(args[0]) == "" {
@@ -264,10 +268,36 @@ func parse(args []string) (options, error) {
 	if len(o.args) > 0 {
 		o.cmd, o.args = o.args[0], o.args[1:]
 	}
+	if o.cmd == "wait" {
+		o.cmd, o.args = "agent", append([]string{"wait"}, o.args...)
+	}
+	waiting := o.agentWait()
+	for _, value := range timeouts {
+		if waiting {
+			o.timeout = parseWaitDuration(value)
+			if o.timeout == 0 {
+				return o, &commandFailure{"INVALID_TIMEOUT", "Invalid timeout value", "Use a positive duration such as 5m, 30s, 1h, 2h30m or 1d"}
+			}
+			continue
+		}
+		seconds, err := strconv.ParseFloat(value, 64)
+		o.timeout = time.Duration(seconds * float64(time.Second))
+		if err != nil || o.timeout <= 0 {
+			return o, errors.New("INVALID_TIMEOUT: expected positive seconds")
+		}
+	}
+	if waiting {
+		if len(o.args) < 2 || strings.TrimSpace(o.args[1]) == "" {
+			return o, &commandFailure{"MISSING_AGENT_ID", "Agent ID is required", "Usage: byspace agent wait <id>"}
+		}
+		if len(o.args) != 2 || o.noWait || o.behavior != "" || o.literal {
+			return o, errors.New("INVALID_OPTIONS: expected agent wait <id> [--timeout <duration>]")
+		}
+	}
 	if o.raw && !o.directoryList() {
 		return o, errors.New("INVALID_OPTIONS: --raw-json requires project ls or workspace ls")
 	}
-	if (inlineHome || o.listOptions != (listOptions{})) && !o.directoryList() && !o.directoryMutation() {
+	if (inlineHome || o.listOptions != (listOptions{})) && !o.directoryList() && !o.directoryMutation() && !waiting {
 		return o, errors.New("INVALID_OPTIONS: output flags require a project or workspace command")
 	}
 	if len(o.workspace) > 0 && !(o.workspaceMutation() && o.args[0] == "create") {
@@ -282,7 +312,7 @@ func parse(args []string) (options, error) {
 	if o.raw {
 		o.json = true
 	}
-	if o.json && (o.directoryList() || o.directoryMutation()) {
+	if o.json && (o.directoryList() || o.directoryMutation() || waiting) {
 		o.format = "json"
 	}
 	if o.format == "json" {
@@ -339,7 +369,7 @@ func parse(args []string) (options, error) {
 		}
 		o.home = filepath.Join(root, ".byspace")
 	}
-	if o.timeout == 0 {
+	if o.timeout == 0 && !waiting {
 		o.timeout = 15 * time.Second
 		if o.cmd == "start" || o.cmd == "onboard" || o.cmd == "restart" || (o.cmd == "agent" && len(o.args) > 0 && o.args[0] == "send" && !o.noWait) {
 			o.timeout = 10 * time.Minute
@@ -351,6 +381,9 @@ func parse(args []string) (options, error) {
 }
 
 func run(ctx context.Context, o options, stdout io.Writer) (result, error) {
+	if o.agentWait() {
+		return agentCommand(ctx, o)
+	}
 	if o.cmd == "run" && len(o.args) == 0 {
 		if err := config.Ensure(o.home); err != nil {
 			return nil, err

@@ -196,7 +196,7 @@ func workspaceCommand(ctx context.Context, o options) (result, error) {
 				fmt.Fprint(&msg, warning["message"])
 			}
 			msg.WriteString("\nNothing was changed. Re-run with --force to archive anyway.")
-			return nil, &directoryBlocked{"WORKSPACE_ARCHIVE_BLOCKED", msg.String(), result{"workspaceId": o.args[1], "warnings": warnings}}
+			return nil, &commandFailure{"WORKSPACE_ARCHIVE_BLOCKED", msg.String(), result{"workspaceId": o.args[1], "warnings": warnings}}
 		}
 		if err == nil {
 			if stamp, _ := reply["archivedAt"].(string); stamp == "" {

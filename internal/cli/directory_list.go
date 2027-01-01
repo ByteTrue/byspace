@@ -65,7 +65,12 @@ func inspectDirectoryOutput(args []string) directoryOutput {
 			d.help = true
 		case "-v", "--version":
 			d.version = true
-		case "project", "workspace":
+		case "wait":
+			if inline || (d.cmd != "" && d.cmd != "agent") {
+				return directoryOutput{}
+			}
+			d.cmd, d.action = "agent", "wait"
+		case "project", "workspace", "agent":
 			if d.cmd != "" || inline {
 				return directoryOutput{}
 			}
@@ -86,7 +91,7 @@ func inspectDirectoryOutput(args []string) directoryOutput {
 			}
 		}
 	}
-	if d.cmd == "" {
+	if d.cmd == "" || d.cmd == "agent" && d.action != "wait" {
 		return directoryOutput{}
 	}
 	if jsonFlag {
@@ -96,6 +101,9 @@ func inspectDirectoryOutput(args []string) directoryOutput {
 }
 
 func (d directoryOutput) usage() string {
+	if d.action == "wait" {
+		return "Usage: byspace agent wait <id or prefix> [--timeout <duration>]\n\nWait until idle, permission or error. Default: no limit. Use seconds or a duration such as 2m30s.\n\nOptions:\n" + directoryHelp
+	}
 	if d.cmd == "workspace" && d.action != "" {
 		return "Usage: byspace workspace " + workspaceUsage[d.action] + "\n\nOptions:\n" + directoryHelp
 	}

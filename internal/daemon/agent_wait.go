@@ -1,6 +1,9 @@
 package daemon
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 func (a *access) agentChanged(id string) {
 	if ch := a.sessions.waiting[id]; ch != nil {
@@ -24,6 +27,17 @@ func (a *access) waitForAgent(p *peer, r agentRead) {
 		expired := false
 		a.mu.Lock()
 		defer a.mu.Unlock()
+		// Resolve once so subsequent notifications track the same full ID.
+		if a.peers[p] && a.caller(p).can("workspace.read") && r.AgentID != "" && !agentUUID.MatchString(r.AgentID) {
+			var first, second string
+			err := a.db.QueryRow("SELECT min(id),max(id) FROM (SELECT id FROM agents WHERE id>=? ORDER BY id LIMIT 2)", r.AgentID).Scan(&first, &second)
+			if first == second {
+				second = ""
+			}
+			if err == nil && strings.HasPrefix(first, r.AgentID) && (first == r.AgentID || !strings.HasPrefix(second, r.AgentID)) {
+				r.AgentID = first
+			}
+		}
 		for a.peers[p] && a.caller(p).can("workspace.read") {
 			s, e := a.loadAgent(r.AgentID)
 			status, reason := "", ""

@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"os"
+	"time"
 
 	"github.com/ByteTrue/byspace/internal/daemon"
 )
@@ -18,6 +19,8 @@ func agentCommand(ctx context.Context, o options) (result, error) {
 	id := o.args[1]
 	request := result{"agentId": id, "requestId": rand.Text()}
 	switch o.args[0] {
+	case "wait":
+		request["type"] = "wait_for_finish_request"
 	case "stop":
 		request["type"] = "cancel_agent_request"
 	case "queue":
@@ -45,19 +48,25 @@ func agentCommand(ctx context.Context, o options) (result, error) {
 	return sessionCommand(ctx, o, request)
 }
 func sessionCommand(ctx context.Context, o options, request result) (result, error) {
-	status, e := daemon.Status(ctx, o.home)
+	connect := ctx
+	if o.agentWait() {
+		var cancel context.CancelFunc
+		connect, cancel = context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+	}
+	status, e := daemon.Status(connect, o.home)
 	if e != nil {
 		return nil, e
 	}
 	server, _ := status["serverId"].(string)
-	ws, e := daemon.DialDesktop(ctx, o.home, server)
+	ws, e := daemon.DialDesktop(connect, o.home, server)
 	if e != nil {
 		return nil, e
 	}
 	defer ws.Close()
 	stopClose := context.AfterFunc(ctx, func() { ws.Close() })
 	defer stopClose()
-	deadline, _ := ctx.Deadline()
+	deadline, _ := connect.Deadline()
 	ws.SetReadDeadline(deadline)
 	ws.SetWriteDeadline(deadline)
 	if e = ws.WriteJSON(result{"type": "hello", "protocolVersion": 1, "clientId": rand.Text(), "clientType": "cli"}); e != nil {
@@ -70,6 +79,9 @@ func sessionCommand(ctx context.Context, o options, request result) (result, err
 		}
 		p := frame.Message.Payload
 		if requestID != nil && p["requestId"] != requestID {
+			return p, nil
+		}
+		if _, hasFinal := p["final"]; o.agentWait() && hasFinal && p["status"] == "error" {
 			return p, nil
 		}
 		if reason, _ := p["error"].(string); reason != "" && !(o.cmd == "agent" && o.args[0] == "send" && p["status"] == "error") {
@@ -103,6 +115,14 @@ func sessionCommand(ctx context.Context, o options, request result) (result, err
 	}
 	if o.cmd == "schedule" || o.cmd == "heartbeat" {
 		return scheduleResponse(o, request, call)
+	}
+	if o.agentWait() {
+		return waitForFinish(o, request, func(req result, budget time.Duration) (result, error) {
+			end := time.Now().Add(budget)
+			ws.SetReadDeadline(end)
+			ws.SetWriteDeadline(end)
+			return call(req)
+		})
 	}
 	out, e := call(request)
 	if e != nil || o.args[0] != "send" {
