@@ -189,7 +189,9 @@ func (a *access) saveAgentState(s, item result, register bool, retireFrom int, n
 	if e = tx.QueryRow(`SELECT coalesce(max(CASE WHEN json_array_length(snapshot,'$.pendingPermissions')>0 THEN 4
  WHEN json_extract(snapshot,'$.attentionReason')='error' THEN 3
  WHEN json_extract(snapshot,'$.status')='running' OR json_extract(snapshot,'$.waitingOn')>0 THEN 2
- WHEN json_extract(snapshot,'$.attentionReason')='finished' THEN 1 ELSE 0 END),0),max(json_extract(snapshot,'$.lastUserMessageAt')) FROM agents WHERE workspace=? AND coalesce(json_extract(snapshot,'$.background'),0)=0`, s["workspaceId"]).Scan(&bucket, &recent); e != nil {
+ WHEN json_extract(snapshot,'$.attentionReason')='finished' THEN 1 ELSE 0 END),0),max(json_extract(snapshot,'$.lastUserMessageAt'))
+ FROM agents WHERE workspace=? AND json_extract(snapshot,'$.archivedAt') IS NULL
+ AND coalesce(json_extract(snapshot,'$.background'),0)=0`, s["workspaceId"]).Scan(&bucket, &recent); e != nil {
 		return e
 	}
 	state := []string{"done", "attention", "running", "failed", "needs_input"}[bucket]
