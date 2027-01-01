@@ -147,7 +147,17 @@ func (a *access) providerFrame(p *peer, raw []byte) bool {
 		out["requestId"] = r.RequestID
 		p.emit(strings.TrimSuffix(r.Type, "request")+"response", out)
 	}
-	if r.Type == "refresh_providers_snapshot_request" && len(r.Providers) > 0 {
+	if r.Type == "list_provider_models_request" && r.Provider != "" && !a.codexInstance(r.Provider) {
+		// A named request can be the first interaction on a fresh daemon.
+		// Keep passive snapshots and configured model lists free of probes.
+		_, cfg, ok := a.resolveTool(r.Provider)
+		cached := a.sessions.catalogs[a.catalogKey(r.Provider, r.Cwd)]
+		if ok && cfg["models"] == nil && len(cached.models) == 0 {
+			a.refreshTools(p, []string{r.Provider}, r.Cwd, func() { deliver(nil, nil) })
+		} else {
+			deliver(nil, nil)
+		}
+	} else if r.Type == "refresh_providers_snapshot_request" && len(r.Providers) > 0 {
 		a.refreshTools(p, r.Providers, r.Cwd, func() { deliver(a.sessions.models.entries, nil) })
 	} else if err == nil && a.codexInstance("codex") && (r.Provider == "" || a.codexInstance(r.Provider)) && (r.Type == "get_providers_snapshot_request" || r.Type == "list_provider_models_request" || r.Type == "refresh_providers_snapshot_request") {
 		a.discoverModels(p, r.Type == "refresh_providers_snapshot_request", deliver)

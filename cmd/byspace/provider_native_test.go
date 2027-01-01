@@ -2,6 +2,16 @@ package main_test
 
 import "testing"
 
+func TestNativeModelsColdStart(t *testing.T) {
+	f, _ := toolFixture(t, "opencode", "pi")
+	for _, id := range []string{"opencode", "pi"} {
+		rows, _ := f.ok("provider", "models", id)["models"].([]any)
+		if len(rows) == 0 || rows[0].(record)["id"] != "demo/fast" {
+			t.Fatal(id, rows)
+		}
+	}
+}
+
 func TestNativeProviderSelection(t *testing.T) {
 	_, c := toolFixture(t, "claude", "pi", "omp", "opencode")
 	rows := providerEntries(t, c)

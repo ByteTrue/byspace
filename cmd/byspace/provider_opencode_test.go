@@ -5,8 +5,46 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"testing"
 )
+
+func TestOpenCodeV2Models(t *testing.T) {
+	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		dir := r.URL.Query().Get("location[directory]")
+		if !filepath.IsAbs(dir) || r.Method != "GET" {
+			http.NotFound(w, r)
+			return
+		}
+		var data []record
+		switch r.URL.Path {
+		case "/api/plugin", "/api/provider":
+			data = []record{{"id": "test"}}
+		case "/api/model":
+			data = []record{{"id": "disabled", "providerID": "test", "enabled": false}, {"id": "fast", "providerID": "test", "enabled": true, "name": "Fast", "limit": record{"context": 7777}, "variants": []record{{"id": "high"}}}}
+		case "/api/agent":
+			data = []record{{"id": "build", "name": "Build"}}
+		default:
+			http.NotFound(w, r)
+			return
+		}
+		json.NewEncoder(w).Encode(record{"location": record{"directory": dir}, "data": data})
+	}))
+	defer peer.Close()
+	f := isolated(t)
+	f.ok("daemon", "config", "set", "daemon.listen", "127.0.0.1:0")
+	f.ok("daemon", "config", "set", "agents.openCodeServerURL", peer.URL)
+	f.ok("start")
+	defer f.cmd("stop").Run()
+	models, _ := f.ok("provider", "models", "opencode")["models"].([]any)
+	if len(models) != 1 {
+		t.Fatal(models)
+	}
+	m := models[0].(record)
+	if m["id"] != "test/fast" || m["contextWindowMaxTokens"] != float64(7777) || m["defaultThinkingOptionId"] != "default" {
+		t.Fatal(m)
+	}
+}
 
 func TestNativeOpenCodeExistingServer(t *testing.T) {
 	events := make(chan string, 8)

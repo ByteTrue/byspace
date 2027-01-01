@@ -182,6 +182,9 @@ func (c *codexProcess) nativeCatalog() (toolCatalog, error) {
 		out.models = append(out.models, result{"id": id, "label": label})
 	}
 	if c.openCode != nil {
+		if catalog, supported, err := c.openCode.v2Catalog(out); supported {
+			return catalog, err
+		}
 		var data result
 		if e := c.openCode.call("/provider", nil, &data); e != nil {
 			return out, e

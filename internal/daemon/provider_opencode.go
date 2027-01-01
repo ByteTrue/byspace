@@ -66,7 +66,11 @@ func (o *openCodeConnection) request(ctx context.Context, path string, body resu
 		}
 		data = bytes.NewReader(b)
 	}
-	req, e := http.NewRequestWithContext(ctx, method, o.endpoint+path+"?directory="+url.QueryEscape(o.cwd), data)
+	query := "directory="
+	if strings.HasPrefix(path, "/api/") {
+		query = "location%5Bdirectory%5D="
+	}
+	req, e := http.NewRequestWithContext(ctx, method, o.endpoint+path+"?"+query+url.QueryEscape(o.cwd), data)
 	if e != nil {
 		return nil, errors.New("Invalid OpenCode request")
 	}
