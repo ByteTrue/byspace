@@ -4,6 +4,8 @@ import (
 	"crypto/ed25519"
 	"fmt"
 	"github.com/gorilla/websocket"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -324,6 +326,13 @@ func TestConversationHistoryImport(t *testing.T) {
 		t.Fatal(recent)
 	}
 	source := recent["entries"].([]any)[0].(record)
+	if err := os.WriteFile(filepath.Join(filepath.Dir(f.home), "codex-home", "history-cwd"), []byte(s["cwd"].(string)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	all := rpc(t, a, record{"type": "fetch_recent_provider_sessions_request", "providers": []string{"codex"}, "limit": 1}, "fetch_recent_provider_sessions_response")
+	if rows := all["entries"].([]any); len(rows) != 1 || rows[0].(record)["providerHandleId"] != source["providerHandleId"] {
+		t.Fatal("missing second page or unrelated directory shown", all)
+	}
 	r := record{"type": "import_agent_request", "providerId": "codex", "providerHandleId": source["providerHandleId"], "workspaceId": s["workspaceId"], "cwd": s["cwd"]}
 	result := rpc(t, b, r, "status")
 	if result["status"] != "agent_resumed" || result["timelineSize"] != float64(2) {
@@ -342,7 +351,7 @@ func TestConversationHistoryImport(t *testing.T) {
 	}
 	rpc(t, a, record{"type": "set_daemon_config_request", "config": record{"providers": profiles}}, "set_daemon_config_response")
 	req["providers"] = []string{"codex-lab"}
-	if list := rpc(t, a, req, "fetch_recent_provider_sessions_response"); len(list["entries"].([]any)) != 1 {
+	if list := rpc(t, a, req, "fetch_recent_provider_sessions_response"); len(list["entries"].([]any)) != 1 || list["entries"].([]any)[0].(record)["providerLabel"] != "Lab" {
 		t.Fatal("unrelated Codex home lost its thread", list)
 	}
 	req["providers"] = []string{"codex-copy"}

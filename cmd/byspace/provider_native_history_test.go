@@ -61,11 +61,14 @@ func TestNativeHistory(t *testing.T) {
 			if len(listed["entries"].([]any)) != 1 || listed["entries"].([]any)[0].(record)["providerHandleId"] != handle {
 				t.Fatal(listed)
 			}
-			if provider != "opencode" {
-				all := rpc(t, c, record{"type": "fetch_recent_provider_sessions_request", "providers": []string{provider}}, "fetch_recent_provider_sessions_response")
-				if rows := all["entries"].([]any); len(rows) != 1 || rows[0].(record)["providerHandleId"] != handle || rows[0].(record)["cwd"] != cwd {
-					t.Fatal("new workspace must list only active directories", all)
+			if provider == "opencode" {
+				if err := os.WriteFile(filepath.Join(filepath.Dir(f.home), "history-cwd"), []byte(cwd), 0600); err != nil {
+					t.Fatal(err)
 				}
+			}
+			all := rpc(t, c, record{"type": "fetch_recent_provider_sessions_request", "providers": []string{provider}}, "fetch_recent_provider_sessions_response")
+			if rows := all["entries"].([]any); len(rows) != 1 || rows[0].(record)["providerHandleId"] != handle || rows[0].(record)["cwd"] != cwd {
+				t.Fatal("new workspace must list only active directories", all)
 			}
 			copyID := provider + "-copy"
 			copyCfg := record{"extends": provider, "label": "Copy", "enabled": true}

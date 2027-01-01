@@ -10,6 +10,14 @@ import (
 
 type obj = map[string]any
 
+func historyDirectory(p obj, key string) any {
+	if dir, ok := p[key]; ok {
+		return dir
+	}
+	b, _ := os.ReadFile(filepath.Join(filepath.Dir(os.Args[0]), "history-cwd"))
+	return string(b)
+}
+
 func main() {
 	name := strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe")
 	if _, err := os.Stat(filepath.Join(filepath.Dir(os.Args[0]), "expect-host-home")); err == nil && os.Getenv("HOME") != filepath.Dir(os.Args[0]) {
@@ -88,7 +96,7 @@ func main() {
 			}
 			out = obj{"entries": []obj{{"providerId": "demo", "providerName": "Demo", "configured": true, "models": []obj{{"id": "fast", "name": "Fast"}}}}}
 		case "session/list":
-			out = obj{"sessions": []obj{{"sessionId": "past", "title": "Old", "cwd": p["cwd"], "updatedAt": "2026-05-01T10:00:00Z"}, {"sessionId": "unlisted", "title": "Other workspace", "cwd": "other", "updatedAt": "2026-05-01T10:00:00Z"}}}
+			out = obj{"sessions": []obj{{"sessionId": "past", "title": "Old", "cwd": historyDirectory(p, "cwd"), "updatedAt": "2026-05-01T10:00:00Z"}, {"sessionId": "unlisted", "title": "Other workspace", "cwd": "other", "updatedAt": "2026-05-01T10:00:00Z"}}}
 		case "session/new", "session/load":
 			if p["sessionId"] == "past" {
 				for _, name := range []string{"user_message_chunk", "agent_message_chunk"} {

@@ -33,7 +33,7 @@ func serveMuse() {
 		case "model/list":
 			out = obj{"models": []obj{{"modelId": "msp-local", "providerId": "demo", "displayLabel": "Demo model", "isDefault": true, "variants": []string{"medium"}}}}
 		case "session/list":
-			out = obj{"sessions": []obj{{"sessionId": "past", "workspaceRoot": p["workspaceRoot"], "title": "Past", "updatedAt": "2026-05-01T10:00:00Z", "modelId": "fast"}}, "nextCursor": nil}
+			out = obj{"sessions": []obj{{"sessionId": "past", "workspaceRoot": historyDirectory(p, "workspaceRoot"), "title": "Past", "updatedAt": "2026-05-01T10:00:00Z", "modelId": "fast"}}, "nextCursor": nil}
 		case "session/start", "session/resume":
 			if p["sessionId"] == "past" {
 				out = obj{"viewCursor": "ok", "session": obj{"sessionId": "past", "providerId": "demo", "modelId": "fast"}, "history": obj{"mode": "full", "items": []obj{{"kind": "userMessage", "text": "Hello", "itemId": "a", "status": "completed", "revision": 1}, {"kind": "agentMessage", "text": "World", "itemId": "b", "status": "completed", "revision": 1}}}}

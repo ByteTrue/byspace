@@ -34,22 +34,30 @@ func nativeMessage(items []historyItem, role string, content any) []historyItem 
 	return append(items, historyItem{turn: turn, id: newAgentID(), text: text, kind: role + "_message"})
 }
 
-func (o *openCodeConnection) history(handle string) (result, []historyItem, error) {
+func (o *openCodeConnection) history(handle string, all bool) (result, []historyItem, error) {
+	if all && handle != "" {
+		return nil, nil, errors.New("Cannot import without an exact workspace")
+	}
 	if err := o.detectVersion(); err != nil {
 		return nil, nil, err
 	}
 	if o.v2 {
-		return o.historyV2(handle)
+		return o.historyV2(handle, all)
 	}
 	var rows []any
-	if e := o.call("/session", nil, &rows); e != nil {
+	path := "/session"
+	if all {
+		path += "?limit=500"
+	}
+	if e := o.call(path, nil, &rows); e != nil {
 		return nil, nil, e
 	}
 	var sessions []any
 	for _, raw := range rows {
 		s := object(raw)
 		id := str(s["id"])
-		if !openCodeID.MatchString(id) || s["directory"] != o.cwd || s["parentID"] != nil {
+		dir := filepath.FromSlash(str(s["directory"]))
+		if !openCodeID.MatchString(id) || dir == "" || !all && dir != o.cwd || s["parentID"] != nil || object(s["time"])["archived"] != nil {
 			continue
 		}
 		if id == handle {
@@ -69,7 +77,7 @@ func (o *openCodeConnection) history(handle string) (result, []historyItem, erro
 			return nil, items, nil
 		}
 		stamp, _ := object(s["time"])["updated"].(float64)
-		sessions = append(sessions, result{"id": id, "cwd": o.cwd, "preview": str(s["title"]), "updatedAt": stamp / 1000})
+		sessions = append(sessions, result{"id": id, "cwd": dir, "preview": str(s["title"]), "updatedAt": stamp / 1000})
 	}
 	if handle != "" {
 		return nil, nil, errors.New("OpenCode session unavailable")

@@ -30,6 +30,9 @@ func serveOpenCode() {
 		case "GET /global/health":
 			fmt.Fprint(w, `{"healthy":true,"version":"1.14.42"}`)
 		case "GET /session":
+			if dir == "" {
+				dir, _ = historyDirectory(nil, "directory").(string)
+			}
 			json.NewEncoder(w).Encode([]obj{{"id": "ses_past", "directory": dir, "title": "Previous", "time": obj{"updated": 1234567890000}}})
 		case "GET /session/ses_past/message":
 			fmt.Fprint(w, `[{"info":{"sessionID":"ses_past","role":"user"},"parts":[{"type":"text","text":"User"}]},{"info":{"sessionID":"ses_past","role":"assistant"},"parts":[{"type":"text","text":"Assistant"}]}]`)

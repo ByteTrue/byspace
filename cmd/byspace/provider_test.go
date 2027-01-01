@@ -295,12 +295,19 @@ func TestProviderMaintenance(t *testing.T) {
 }
 
 func TestProviderHistoryImport(t *testing.T) {
-	_, c := toolFixture(t, "copilot", "muse")
+	f, c := toolFixture(t, "copilot", "muse")
 	for _, provider := range []string{"copilot", "muse"} {
 		t.Run(provider, func(t *testing.T) {
 			got := toolConversation(t, c, provider, "hello")
 			a := got["agent"].(record)
 			awaitProvider(t, c, a["id"].(string), "idle")
+			if err := os.WriteFile(filepath.Join(filepath.Dir(f.home), "history-cwd"), []byte(a["cwd"].(string)), 0600); err != nil {
+				t.Fatal(err)
+			}
+			all := rpc(t, c, record{"type": "fetch_recent_provider_sessions_request", "providers": []string{provider}}, "fetch_recent_provider_sessions_response")
+			if rows := all["entries"].([]any); len(rows) != 1 || rows[0].(record)["providerHandleId"] != "past" || rows[0].(record)["cwd"] != a["cwd"] {
+				t.Fatal(all)
+			}
 			req := record{"type": "fetch_recent_provider_sessions_request", "providers": []string{provider}, "cwd": a["cwd"]}
 			listed := rpc(t, c, req, "fetch_recent_provider_sessions_response")
 			if len(listed["entries"].([]any)) != 1 || listed["entries"].([]any)[0].(record)["providerHandleId"] != "past" {

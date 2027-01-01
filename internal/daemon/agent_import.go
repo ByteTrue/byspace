@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -141,7 +140,7 @@ func (a *access) providerHistory(p *peer, r agentRead, raw []byte) {
 		}
 		fail(err.Error())
 	}
-	// Limit offline listings to the local owner on the desktop or direct loopback.
+	// Limit cross-workspace listings to the local owner on desktop or direct loopback.
 	// Imports always require the original exact workspace and launch checks.
 	localPeer := p.localConnection()
 	localList := !importing && localPeer && p.account == a.data.Accounts[0].ID && a.caller(p).can("workspace.write") && !req.NewWorkspace && thread == ""
@@ -150,7 +149,7 @@ func (a *access) providerHistory(p *peer, r agentRead, raw []byte) {
 	staticList := localList && localHistory
 	var workspace string
 	var scope map[string]bool
-	if all && staticList {
+	if all {
 		var err error
 		scope, err = a.activeHistoryDirs("")
 		if err != nil || len(scope) == 0 {
@@ -158,21 +157,6 @@ func (a *access) providerHistory(p *peer, r agentRead, raw []byte) {
 			return
 		}
 	} else if (req.NewWorkspace && (!importing || req.WorkspaceID != "")) || a.db.QueryRow("SELECT id FROM workspaces WHERE cwd=? AND archived IS NULL AND (?='' OR id=?) ORDER BY seq DESC LIMIT 1", req.Cwd, req.WorkspaceID, req.WorkspaceID).Scan(&workspace) != nil {
-		// Show all fans out by provider. A missing default CLI has no rows.
-		// Never start an installed provider without an explicit workspace.
-		if all && !configured {
-			if provider == "codex" {
-				if _, err := exec.LookPath("codex"); errors.Is(err, exec.ErrNotFound) {
-					reportListingError(missingProviderCLI("Codex"))
-					return
-				}
-			} else if custom && provider == tool.id && cfg["enabled"] != false {
-				if _, err := a.toolPath(provider, tool, cfg); emptyDefaultListing(err, configured, false) {
-					reportListingError(err)
-					return
-				}
-			}
-		}
 		fail("Select an active workspace for provider history")
 		return
 	}
@@ -195,6 +179,11 @@ func (a *access) providerHistory(p *peer, r agentRead, raw []byte) {
 			return
 		}
 	} else {
+		if configuredLabel := str(object(a.sessions.instances[provider])["label"]); configuredLabel != "" {
+			label = configuredLabel
+		} else if provider != "codex" {
+			label = provider
+		}
 		dir, err := a.codexDir(provider)
 		if err != nil {
 			fail(err.Error())
@@ -213,7 +202,12 @@ func (a *access) providerHistory(p *peer, r agentRead, raw []byte) {
 		var err error
 		var nativeHandle string
 		if !localHistory {
-			c, err = launch(ctx, req.Cwd, nil)
+			// Global metadata requests must not pick an arbitrary project to launch in.
+			dir := req.Cwd
+			if all {
+				dir = a.home
+			}
+			c, err = launch(ctx, dir, nil)
 		}
 		var items []historyItem
 		var list result
@@ -225,17 +219,13 @@ func (a *access) providerHistory(p *peer, r agentRead, raw []byte) {
 			}
 		} else if err == nil {
 			if c.openCode != nil {
-				list, items, err = c.openCode.history(thread)
+				list, items, err = c.openCode.history(thread, all)
 			} else if custom {
 				list, items, err = c.toolHistory(req.Cwd, thread)
 			} else if importing {
 				items, err = c.history(thread, req.Cwd)
 			} else {
-				limit := r.Limit
-				if limit <= 0 || limit > 200 {
-					limit = 200
-				}
-				list, err = c.request("thread/list", result{"cwd": req.Cwd, "limit": limit, "archived": false}, nil)
+				list, err = c.recentThreads(req.Cwd)
 			}
 			c.close()
 		}
@@ -250,7 +240,7 @@ func (a *access) providerHistory(p *peer, r agentRead, raw []byte) {
 		}
 		if !importing {
 			var active map[string]bool
-			if staticList {
+			if all || staticList {
 				active, err = a.activeHistoryDirs(req.Cwd)
 				if err != nil {
 					fail("Cannot verify active workspaces")
@@ -263,8 +253,8 @@ func (a *access) providerHistory(p *peer, r agentRead, raw []byte) {
 			for _, entry := range array(list["data"]) {
 				t := object(entry)
 				id := str(t["id"])
-				cwd := str(t["cwd"])
-				if (scope == nil && cwd != req.Cwd) || (staticList && !active[cwd]) {
+				cwd := filepath.FromSlash(str(t["cwd"]))
+				if (scope == nil && cwd != req.Cwd) || (scope != nil && !scope[cwd]) || (active != nil && !active[cwd]) {
 					continue
 				}
 				if id == "" || !custom && !agentUUID.MatchString(id) {

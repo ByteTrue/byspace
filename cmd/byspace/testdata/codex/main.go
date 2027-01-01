@@ -114,6 +114,18 @@ func main() {
 			continue
 		case "thread/list":
 			cwd, _ := os.Getwd()
+			if req.Params["cwd"] == nil {
+				path, _ := os.ReadFile(filepath.Join(os.Getenv("CODEX_HOME"), "history-cwd"))
+				if req.Params["sortKey"] != "updated_at" || len(path) == 0 {
+					out["result"] = obj{"data": []obj{}}
+					break
+				}
+				if req.Params["cursor"] != "older" {
+					out["result"] = obj{"data": []obj{{"id": "dd46d36d-08ef-41b3-bda7-ce6f3d324687", "cwd": string(path) + "-unknown"}}, "nextCursor": "older"}
+					break
+				}
+				cwd = string(path)
+			}
 			out["result"] = obj{"data": []obj{{"id": "0d396364-6d69-4d42-9139-5d2fc4a2899b", "cwd": cwd, "preview": "history prompt", "updatedAt": 1711000000}}}
 		case "thread/read":
 			if req.Params["threadId"] == "0d396364-6d69-4d42-9139-5d2fc4a2899b" {

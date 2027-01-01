@@ -10,9 +10,12 @@ import (
 	"time"
 )
 
-func (o *openCodeConnection) historyV2(handle string) (result, []historyItem, error) {
+func (o *openCodeConnection) historyV2(handle string, all bool) (result, []historyItem, error) {
 	var sessions []any
 	query := url.Values{"directory": {o.cwd}, "limit": {"100"}}
+	if all {
+		query.Del("directory")
+	}
 	for page := 0; page < 10; page++ {
 		var reply struct {
 			Data   []result
@@ -25,7 +28,7 @@ func (o *openCodeConnection) historyV2(handle string) (result, []historyItem, er
 			id := str(s["id"])
 			stamps := object(s["time"])
 			dir := str(object(s["location"])["directory"])
-			if !openCodeID.MatchString(id) || s["parentID"] != nil || stamps["archived"] != nil || dir == "" || filepath.Clean(dir) != filepath.Clean(o.cwd) {
+			if !openCodeID.MatchString(id) || s["parentID"] != nil || stamps["archived"] != nil || dir == "" || !all && filepath.Clean(dir) != filepath.Clean(o.cwd) {
 				continue
 			}
 			if id == handle {
@@ -33,7 +36,7 @@ func (o *openCodeConnection) historyV2(handle string) (result, []historyItem, er
 				return nil, items, err
 			}
 			stamp, _ := stamps["updated"].(float64)
-			sessions = append(sessions, result{"id": id, "cwd": o.cwd, "preview": str(s["title"]), "updatedAt": stamp / 1000})
+			sessions = append(sessions, result{"id": id, "cwd": filepath.Clean(dir), "preview": str(s["title"]), "updatedAt": stamp / 1000})
 		}
 		if reply.Cursor.Next == "" {
 			break

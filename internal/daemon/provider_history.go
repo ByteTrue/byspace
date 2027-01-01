@@ -25,7 +25,10 @@ func (c *codexProcess) toolHistory(cwd, handle string) (result, []historyItem, e
 			return nil, nil, errors.New("ACP session listing unavailable")
 		}
 	}
-	params := result{field: cwd}
+	params := result{}
+	if cwd != "" {
+		params[field] = cwd
+	}
 	if msp {
 		params["limit"], params["cursor"] = 200, nil
 	}
@@ -38,14 +41,15 @@ func (c *codexProcess) toolHistory(cwd, handle string) (result, []historyItem, e
 		for _, raw := range array(reply["sessions"]) {
 			v := object(raw)
 			id := str(v["sessionId"])
-			if v[field] != cwd || id == "" || len(id) > 1024 {
+			dir := str(v[field])
+			if dir == "" || cwd != "" && dir != cwd || id == "" || len(id) > 1024 {
 				continue
 			}
 			if handle != "" && handle == id {
 				return c.importToolSession(cwd, id)
 			}
 			when, _ := time.Parse(time.RFC3339Nano, str(v["updatedAt"]))
-			sessions = append(sessions, result{"cwd": cwd, "id": id, "preview": str(v["title"]), "updatedAt": float64(when.Unix())})
+			sessions = append(sessions, result{"cwd": dir, "id": id, "preview": str(v["title"]), "updatedAt": float64(when.Unix())})
 		}
 		if str(reply["nextCursor"]) == "" {
 			break

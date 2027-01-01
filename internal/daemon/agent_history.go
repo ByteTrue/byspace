@@ -7,6 +7,41 @@ import (
 
 type historyItem struct{ turn, kind, text, id string }
 
+// Codex caps each response at 100. Scan a bounded window before applying
+// workspace, search and ownership filters and the user's display limit.
+func (c *codexProcess) recentThreads(cwd string) (result, error) {
+	params := result{"sortKey": "updated_at", "archived": false}
+	if cwd != "" {
+		params["cwd"] = cwd
+	}
+	var rows []any
+	seen, cursors := map[string]bool{}, map[string]bool{}
+	for len(rows) < 500 {
+		params["limit"] = min(100, 500-len(rows))
+		page, err := c.request("thread/list", params, nil)
+		if err != nil {
+			return nil, err
+		}
+		before := len(rows)
+		for _, row := range array(page["data"]) {
+			id := str(object(row)["id"])
+			if id != "" && !seen[id] {
+				seen[id] = true
+				rows = append(rows, row)
+				if len(rows) == 500 {
+					break
+				}
+			}
+		}
+		next := str(page["nextCursor"])
+		if next == "" || cursors[next] || before == len(rows) {
+			break
+		}
+		cursors[next], params["cursor"] = true, next
+	}
+	return result{"data": rows}, nil
+}
+
 // Read the provider's private thread through its supported API. The client
 // cannot supply a file path or the executable for a history read.
 func (c *codexProcess) history(id, cwd string) ([]historyItem, error) {

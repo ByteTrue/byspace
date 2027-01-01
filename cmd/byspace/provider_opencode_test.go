@@ -48,6 +48,7 @@ func TestOpenCodeV2Models(t *testing.T) {
 }
 
 func TestOpenCodeV2History(t *testing.T) {
+	var active atomic.Value
 	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		switch r.URL.Path {
@@ -57,6 +58,9 @@ func TestOpenCodeV2History(t *testing.T) {
 			fmt.Fprint(w, `{"data":[{"id":"ready"}]}`)
 		case "/api/session":
 			dir := q.Get("directory")
+			if dir == "" {
+				dir = active.Load().(string)
+			}
 			json.NewEncoder(w).Encode(record{"data": []record{
 				{"id": "ses_here", "location": record{"directory": dir}, "title": "Existing", "time": record{"updated": 1700000000000}},
 				{"id": "ses_other", "location": record{"directory": dir + "-other"}},
@@ -85,6 +89,11 @@ func TestOpenCodeV2History(t *testing.T) {
 	c, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
 	w := rpc(t, c, record{"type": "workspace.create.request", "source": record{"kind": "managed_directory"}}, "workspace.create.response")["workspace"].(record)
 	cwd := w["workspaceDirectory"]
+	active.Store(cwd)
+	all := rpc(t, c, record{"type": "fetch_recent_provider_sessions_request", "providers": []string{"opencode"}}, "fetch_recent_provider_sessions_response")
+	if entries := all["entries"].([]any); len(entries) != 1 || entries[0].(record)["providerHandleId"] != "ses_here" {
+		t.Fatal(all)
+	}
 	listed := rpc(t, c, record{"type": "fetch_recent_provider_sessions_request", "providers": []string{"opencode"}, "cwd": cwd}, "fetch_recent_provider_sessions_response")
 	rows, _ := listed["entries"].([]any)
 	if len(rows) != 1 || rows[0].(record)["providerHandleId"] != "ses_here" {
