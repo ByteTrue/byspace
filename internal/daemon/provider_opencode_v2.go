@@ -352,6 +352,15 @@ func (r *agentRun) acceptOpenCodeV2(method string, p result) bool {
 			r.fail("Invalid OpenCode permission")
 			return true
 		}
+		// An explicit provider deny still stops the call before this point.
+		// For our registered bridge, the actual call goes through r.ask.
+		if name, ok := strings.CutPrefix(str(p["action"]), "byspace_"); ok && o.dispatch != "" && object(p["metadata"])["byspaceDispatch"] == o.dispatch {
+			decision := "deny"
+			if r.allowed[name] && r.permitsTool(name) {
+				decision = "allow"
+			}
+			return !r.writeNative(r.nativeAnswer(result{"request": p["id"], "once": "permission"}, result{"behavior": decision}))
+		}
 		return r.nativePermission(str(p["id"]), str(p["action"]), result{"patterns": p["resources"], "metadata": p["metadata"]}, nil, "permission")
 	case "session.tool.input.started":
 		return r.nativeTool(str(p["id"]), str(p["name"]), nil, nil, "running")

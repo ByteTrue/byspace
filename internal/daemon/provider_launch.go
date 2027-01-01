@@ -57,7 +57,7 @@ func (a *access) providerLaunchWithOptions(id string, options result) (launchPro
 		env := object(cfg["env"])
 		home := toolHome(a.home, id)
 		return func(ctx context.Context, cwd string, s result) (*codexProcess, error) {
-			return a.sessions.openCode.acquire(ctx, a.sessions.ctx, path, home, cwd, prefix, env)
+			return a.sessions.openCode.acquire(ctx, a.sessions.ctx, path, home, cwd, prefix, env, tools)
 		}, nil
 	}
 	protocol := "ACP"

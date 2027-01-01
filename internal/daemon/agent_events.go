@@ -360,6 +360,9 @@ func (r *agentRun) ask(m codexMessage) bool {
 }
 func array(v any) []any { a, _ := v.([]any); return a }
 func (r *agentRun) writeResult(id json.RawMessage, reply result) bool {
+	if r.client.openCode != nil && reply["contentItems"] != nil {
+		return r.openCodeToolResult(id, reply)
+	}
 	if r.client.protocol == "claude" && reply["contentItems"] != nil {
 		return r.claudeToolResult(id, reply)
 	}

@@ -15,6 +15,7 @@ import (
 )
 
 type codexMessage struct {
+	sessionTool             bool
 	permissionInstance      string
 	childPermissionInstance string
 	hostIdentity            string
@@ -70,6 +71,7 @@ func (c *codexProcess) close() {
 	c.cancel()
 	<-c.done
 	if oc := c.openCode; oc != nil {
+		oc.unbindTools()
 		oc.client.CloseIdleConnections()
 		if oc.release != nil {
 			oc.release()

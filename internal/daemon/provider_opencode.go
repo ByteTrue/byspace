@@ -38,11 +38,14 @@ func (a *access) externalOpenCode() (string, error) {
 }
 
 type openCodeConnection struct {
+	dispatch                    string
 	v2                          bool
 	ctx                         context.Context
 	client                      *http.Client
 	endpoint, cwd, password, id string
 	instructions                string
+	sessionTools                []result
+	binding                     string
 	release                     func()
 	promptOptions               result
 	commands                    []result
@@ -189,6 +192,9 @@ func (o *openCodeConnection) prompt(blocks []result, userBlock int) (result, err
 
 func (c *codexProcess) subscribeOpenCode() error {
 	o := c.openCode
+	if err := o.bindTools(); err != nil {
+		return err
+	}
 	path := "/event"
 	if o.v2 {
 		path = "/api/event"
@@ -202,6 +208,8 @@ func (c *codexProcess) subscribeOpenCode() error {
 		return errors.New("Expected OpenCode event stream")
 	}
 	c.done = make(chan struct{})
+	toolsDone := make(chan struct{})
+	go c.pollOpenCodeTools(toolsDone)
 	controls := make(chan struct{})
 	go func() {
 		defer close(controls)
@@ -225,6 +233,7 @@ func (c *codexProcess) subscribeOpenCode() error {
 		defer close(c.done)
 		defer func() { <-controls }()
 		defer close(c.messages)
+		defer func() { <-toolsDone }()
 		defer c.cancel()
 		defer resp.Body.Close()
 		scan := bufio.NewScanner(resp.Body)
@@ -263,6 +272,9 @@ func (c *codexProcess) subscribeOpenCode() error {
 }
 
 func (r *agentRun) acceptOpenCode(m codexMessage) bool {
+	if m.sessionTool {
+		return r.openCodeTool(m.Params)
+	}
 	o, p := r.client.openCode, m.Params
 	if o.v2 {
 		return r.acceptOpenCodeV2(m.Method, p)

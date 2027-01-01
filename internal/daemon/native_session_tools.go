@@ -39,7 +39,10 @@ func (r *agentRun) ompTool(method string, p result) bool {
 	if method == "host_tool_call" {
 		return r.nativeSessionTool(str(p["id"]), str(p["toolCallId"]), str(p["toolName"]), object(p["arguments"]))
 	}
-	target, _ := json.Marshal(str(p["targetId"]))
+	return r.cancelSessionTool(str(p["targetId"]))
+}
+func (r *agentRun) cancelSessionTool(targetID string) bool {
+	target, _ := json.Marshal(targetID)
 	for id, m := range r.pending {
 		if m.Method == "item/tool/call" && string(m.ID) == string(target) {
 			return !r.answer(nil, id, result{"behavior": "deny", "message": "Provider cancelled the request"})
