@@ -73,7 +73,7 @@ func sessionCommand(ctx context.Context, o options, request result) (result, err
 			return p, nil
 		}
 		if reason, _ := p["error"].(string); reason != "" && !(o.cmd == "agent" && o.args[0] == "send" && p["status"] == "error") {
-			if o.projectMutation() {
+			if o.directoryMutation() {
 				return p, errors.New(reason)
 			}
 			if code, _ := p["code"].(string); o.cmd == "host" && code != "" {

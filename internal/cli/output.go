@@ -54,6 +54,7 @@ const usage = `BySpace
   byspace workspace create [options]        Create a managed, local or worktree workspace
   byspace workspace rename <id> <title> | --reset
   byspace workspace setup <id>              Run an approved worktree setup
+  byspace workspace archive <id> [--force]  Archive a workspace
   byspace project ls                        List registered projects
   byspace project create [path]             Register an existing directory
   byspace project rename <id> <name> | --reset
@@ -83,6 +84,21 @@ func printResult(w io.Writer, o options, out result) error {
 		if o.args[0] == "rename" {
 			cols = []listColumn{workspaceColumns[0], {"TITLE", "title", 30}}
 			row = listRow{out["workspaceId"], out["title"]}
+		} else if o.args[0] == "archive" {
+			cols = []listColumn{workspaceColumns[0], {"STATUS", "status", 10}, {"ARCHIVED AT", "archivedAt", 26}}
+			row = listRow{out["workspaceId"], out["status"], out["archivedAt"]}
+			if o.format == "json" || o.format == "yaml" {
+				for _, key := range []string{"removedDirectory", "directoryLeftBehind"} {
+					if out[key] != nil {
+						cols = append(cols, listColumn{"", key, 0})
+						row = append(row, out[key])
+					}
+				}
+			} else {
+				left, _ := out["directoryLeftBehind"].(result)
+				cols = append(cols, listColumn{"RETAINED PATH", "path", 48}, listColumn{"REASON", "reason", 48})
+				row = append(row, left["path"], left["reason"])
+			}
 		} else if o.args[0] == "setup" {
 			cols = []listColumn{workspaceColumns[0], {"STATUS", "status", 18}}
 			row = listRow{out["workspaceId"], out["status"]}

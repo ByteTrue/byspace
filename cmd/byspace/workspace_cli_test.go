@@ -124,3 +124,65 @@ func TestWorkspaceCLISetup(t *testing.T) {
 		t.Fatal(r)
 	}
 }
+
+func TestWorkspaceArchiveCLI(t *testing.T) {
+	f, _ := startPrivate(t)
+	w := f.ok("workspace", "create")
+	id := w["workspaceId"].(string)
+	path := filepath.Join(w["cwd"].(string), "keep.txt")
+	if err := os.WriteFile(path, []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	data, err := f.cmd("workspace", "archive", id).CombinedOutput()
+	var failure struct {
+		Error struct {
+			Code, Message string
+			Details       struct {
+				WorkspaceID string
+				Warnings    []record
+			}
+		}
+	}
+	if err == nil || json.Unmarshal(data, &failure) != nil || failure.Error.Code != "WORKSPACE_ARCHIVE_BLOCKED" || !strings.Contains(failure.Error.Message, "--force") {
+		t.Fatalf("%s %v", data, err)
+	}
+	details := failure.Error.Details
+	if details.WorkspaceID != id || len(details.Warnings) != 1 || details.Warnings[0]["code"] != "directory.not_empty" {
+		t.Fatal(details)
+	}
+	if entries := f.ok("workspace", "ls")["entries"].([]any); len(entries) != 1 {
+		t.Fatal(entries)
+	}
+	out := f.ok("workspace", "archive", id, "--force")
+	retained, _ := out["directoryLeftBehind"].(record)
+	if out["workspaceId"] != id || out["status"] != "archived" || out["archivedAt"] == nil || out["removedDirectory"] != false || len(out) != 5 {
+		t.Fatal(out)
+	}
+	if retained["path"] != w["cwd"] || retained["reason"] == nil {
+		t.Fatal(out)
+	}
+	if b, err := os.ReadFile(path); err != nil || string(b) != "keep" {
+		t.Fatal(string(b), err)
+	}
+	if entries := f.ok("workspace", "ls")["entries"].([]any); len(entries) != 0 {
+		t.Fatal(entries)
+	}
+	empty := f.ok("workspace", "create")
+	if v := f.ok("workspace", "archive", empty["workspaceId"].(string)); v["removedDirectory"] != true || len(v) != 4 {
+		t.Fatal(v)
+	}
+	if data, err = f.cmd("workspace", "archive", "missing").CombinedOutput(); err == nil || !strings.Contains(string(data), "WORKSPACE_ARCHIVE_FAILED") {
+		t.Fatalf("%s %v", data, err)
+	}
+	base := t.TempDir()
+	local := f.ok("workspace", "create", "--isolation", "local", "--path", base)
+	localID := local["workspaceId"].(string)
+	quiet := exec.Command(binary, "--home", f.home, "workspace", "archive", localID, "-q")
+	quiet.Env = f.env
+	if data, err = quiet.CombinedOutput(); err != nil || strings.TrimSpace(string(data)) != localID {
+		t.Fatalf("%s %v", data, err)
+	}
+	if _, err := os.Stat(base); err != nil {
+		t.Fatal(err)
+	}
+}

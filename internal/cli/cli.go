@@ -77,7 +77,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 			code, message = "COMMAND_FAILED", err.Error()
 		}
 		detail := result{"code": code, "message": message}
-		var blocked *projectBlocked
+		var blocked *directoryBlocked
 		if errors.As(err, &blocked) {
 			detail["details"] = blocked.details
 		}
@@ -305,8 +305,8 @@ func parse(args []string) (options, error) {
 	if (o.remove || o.stdin) && (o.cmd != "set-password" || (o.remove && o.stdin)) {
 		return o, errors.New("INVALID_OPTIONS: use daemon set-password [--remove | --stdin]")
 	}
-	if o.force && o.cmd != "stop" && !(o.projectMutation() && o.args[0] == "delete") {
-		return o, errors.New("INVALID_OPTIONS: --force requires daemon stop or project delete")
+	if o.force && o.cmd != "stop" && !(o.projectMutation() && o.args[0] == "delete") && !(o.workspaceMutation() && o.args[0] == "archive") {
+		return o, errors.New("INVALID_OPTIONS: --force requires daemon stop, project delete or workspace archive")
 	}
 	if o.reset && !(o.directoryMutation() && o.args[0] == "rename") {
 		return o, errors.New("INVALID_OPTIONS: --reset requires project or workspace rename")

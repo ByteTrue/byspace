@@ -11,7 +11,8 @@ import (
 )
 
 var workspaceUsage = map[string]string{
-	"setup": "setup <workspace-id>  Run an approved worktree setup",
+	"archive": "archive <workspace-id> [--force]  Archive a workspace despite warnings with --force",
+	"setup":   "setup <workspace-id>  Run an approved worktree setup",
 	"create": `create [--title <title>] [--background | --no-background]
   --isolation <managed|local|worktree>  Default: managed
   --path <path>                        Directory or source checkout
@@ -136,7 +137,12 @@ func workspaceCommand(ctx context.Context, o options) (result, error) {
 	if o.literal {
 		return nil, errors.New("INVALID_OPTIONS: --string is not a workspace option")
 	}
-	if action == "setup" {
+	if action == "archive" {
+		if len(o.args) != 2 {
+			return nil, errors.New("INVALID_OPTIONS: " + workspaceUsage[action])
+		}
+		req["type"], req["workspaceId"], req["force"] = "archive_workspace_request", o.args[1], o.force
+	} else if action == "setup" {
 		if len(o.args) != 2 {
 			return nil, errors.New("INVALID_OPTIONS: " + workspaceUsage[action])
 		}
@@ -177,6 +183,29 @@ func workspaceCommand(ctx context.Context, o options) (result, error) {
 		}
 	}
 	reply, err := sessionCommand(ctx, o, req)
+	if action == "archive" {
+		if warnings, _ := reply["warnings"].([]any); len(warnings) > 0 {
+			var msg strings.Builder
+			msg.WriteString("Archive blocked:")
+			for _, value := range warnings {
+				warning, _ := value.(result)
+				msg.WriteString("\n  - ")
+				if plugin, ok := warning["plugin"].(result); ok {
+					fmt.Fprintf(&msg, "%v: ", plugin["name"])
+				}
+				fmt.Fprint(&msg, warning["message"])
+			}
+			msg.WriteString("\nNothing was changed. Re-run with --force to archive anyway.")
+			return nil, &directoryBlocked{"WORKSPACE_ARCHIVE_BLOCKED", msg.String(), result{"workspaceId": o.args[1], "warnings": warnings}}
+		}
+		if err == nil {
+			if stamp, _ := reply["archivedAt"].(string); stamp == "" {
+				return nil, errors.New("WORKSPACE_ARCHIVE_FAILED: Workspace archive did not return an archive timestamp")
+			}
+			reply["status"] = "archived"
+			return reply, nil
+		}
+	}
 	if err != nil {
 		return nil, fmt.Errorf("WORKSPACE_%s_FAILED: %w", strings.ToUpper(action), err)
 	}

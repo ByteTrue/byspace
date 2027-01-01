@@ -75,7 +75,7 @@ func inspectDirectoryOutput(args []string) directoryOutput {
 				return directoryOutput{}
 			}
 			d.list = true
-		case "create", "rename", "delete", "setup":
+		case "create", "rename", "delete", "setup", "archive":
 			if d.list || !(d.cmd == "project" && projectUsage[flag] != "" || d.cmd == "workspace" && workspaceUsage[flag] != "") {
 				return directoryOutput{}
 			}
@@ -113,7 +113,7 @@ func (d directoryOutput) usage() string {
 		return "Usage: byspace project [options] [command]\n\nManage projects\n\nCommands:\n  " +
 			projectUsage["create"] + "\n  ls  List projects\n  " + projectUsage["rename"] + "\n  " + projectUsage["delete"] + "\n\nOptions:\n" + directoryHelp
 	}
-	return "Usage: byspace workspace [options] [command]\n\nManage workspaces\n\nCommands:\n  create  Create a workspace\n  ls  " + description + "\n  rename  Set or reset the title\n  setup  Run an approved worktree setup\n\nOptions:\n" + directoryHelp
+	return "Usage: byspace workspace [options] [command]\n\nManage workspaces\n\nCommands:\n  create  Create a workspace\n  ls  " + description + "\n  rename  Set or reset the title\n  setup  Run an approved worktree setup\n  archive  Archive a workspace\n\nOptions:\n" + directoryHelp
 }
 
 type listOptions struct {

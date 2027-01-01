@@ -20,12 +20,13 @@ func (o options) projectMutation() bool {
 	return o.cmd == "project" && len(o.args) > 0 && projectUsage[o.args[0]] != ""
 }
 
-type projectBlocked struct {
+type directoryBlocked struct {
+	code    string
 	message string
 	details result
 }
 
-func (e *projectBlocked) Error() string { return "PROJECT_REMOVE_BLOCKED: " + e.message }
+func (e *directoryBlocked) Error() string { return e.code + ": " + e.message }
 
 func projectCommand(ctx context.Context, o options) (result, error) {
 	action, args := o.args[0], o.args[1:]
@@ -85,7 +86,7 @@ func projectCommand(ctx context.Context, o options) (result, error) {
 		if err != nil {
 			msg.WriteString("\n" + err.Error())
 		}
-		return nil, &projectBlocked{msg.String(), result{"projectId": req["projectId"], "blocked": blocked}}
+		return nil, &directoryBlocked{"PROJECT_REMOVE_BLOCKED", msg.String(), result{"projectId": req["projectId"], "blocked": blocked}}
 	}
 	if err != nil {
 		return nil, fmt.Errorf("PROJECT_%s_FAILED: %w", strings.ToUpper(action), err)
