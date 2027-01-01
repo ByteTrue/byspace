@@ -62,6 +62,7 @@ func (a *access) persistAgent(s, item result, register bool, retireFrom int) err
 type historyImport struct {
 	items        []historyItem
 	newWorkspace bool
+	entries      []result
 }
 
 func (a *access) saveAgentState(s, item result, register bool, retireFrom int, notify bool, imported *historyImport) error {
@@ -133,7 +134,7 @@ func (a *access) saveAgentState(s, item result, register bool, retireFrom int, n
 		return sql.ErrNoRows
 	}
 	if imported != nil {
-		if e = importRows(tx, s, imported.items); e != nil {
+		if e = imported.writeRows(tx, s); e != nil {
 			return e
 		}
 	}
@@ -261,6 +262,11 @@ func (a *access) saveAgentState(s, item result, register bool, retireFrom int, n
 	}
 	if entry != nil {
 		a.agentEvent(str(s["id"]), result{"type": "timeline", "provider": s["provider"], "item": item}, entry)
+	}
+	if imported != nil {
+		for _, row := range imported.entries {
+			a.agentEvent(str(s["id"]), result{"type": "timeline", "provider": s["provider"], "item": row["item"]}, row)
+		}
 	}
 	return nil
 }

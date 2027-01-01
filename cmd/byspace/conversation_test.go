@@ -345,6 +345,22 @@ func TestConversationHistoryImport(t *testing.T) {
 	if len(rows) != 2 || rows[0].(record)["item"].(record)["text"] != "history prompt" || rows[1].(record)["item"].(record)["text"] != "history reply" {
 		t.Fatal(rows)
 	}
+	marker := filepath.Join(filepath.Dir(f.home), "codex-home", "extra-turn")
+	if err := os.WriteFile(marker, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	refresh := record{"type": "refresh_agent_request", "agentId": result["agentId"]}
+	for i := 0; i < 2; i++ {
+		if got := rpc(t, a, refresh, "status"); got["timelineSize"] != float64(4) || got["historyDiverged"] != false {
+			t.Fatal(got)
+		}
+	}
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	if got := rpc(t, a, refresh, "status"); got["timelineSize"] != float64(4) || got["historyDiverged"] != true {
+		t.Fatal("shorter history overwrote existing messages", got)
+	}
 	if r := rpc(t, a, req, "fetch_recent_provider_sessions_response"); len(r["entries"].([]any)) != 0 {
 		t.Fatal(r)
 	}

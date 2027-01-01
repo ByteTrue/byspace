@@ -1,8 +1,10 @@
 package daemon
 
 import (
+	"context"
 	"errors"
 	"strings"
+	"time"
 )
 
 type historyItem struct{ turn, kind, text, id string }
@@ -120,24 +122,39 @@ func (c *codexProcess) history(id, cwd string) ([]historyItem, error) {
 		seen[cursor] = true
 	}
 }
-func (a *access) verifyHistory(id string, items []historyItem) (bool, error) {
-	rows, e := a.db.Query(`SELECT coalesce(t.turn,''),json_extract(v.entry,'$.item.text') FROM visible_rows v LEFT JOIN prompt_turns t ON v.agent=t.agent AND t.message=json_extract(v.entry,'$.item.messageId') WHERE v.agent=? AND json_extract(v.entry,'$.item.type')='user_message' ORDER BY anchor`, id)
+
+// Reconcile only the current provider segment. Preserve every existing row,
+// including local tool output and assistant messages, on a mismatch.
+func (a *access) reconcileHistory(s result, items []historyItem, codex bool) (bool, error) {
+	id := str(s["id"])
+	rows, e := a.db.Query(`SELECT coalesce(t.turn,''),json_extract(v.entry,'$.item.text') FROM visible_rows v
+ LEFT JOIN prompt_turns t ON v.agent=t.agent AND t.message=json_extract(v.entry,'$.item.messageId')
+ WHERE v.agent=? AND json_extract(v.entry,'$.item.type')='user_message'
+ AND v.anchor > (SELECT coalesce(max(anchor),0) FROM visible_rows WHERE agent=? AND json_extract(entry,'$.item.type')='provider_switch')
+ ORDER BY v.anchor`, id, id)
 	if e != nil {
 		return false, e
 	}
 	defer rows.Close()
-	for _, item := range items {
+	for i, item := range items {
 		if item.kind != "user_message" {
 			continue
 		}
 		if !rows.Next() {
-			return false, rows.Err()
+			if err := rows.Err(); err != nil {
+				return false, err
+			}
+			if err := rows.Close(); err != nil {
+				return false, err
+			}
+			return true, a.saveAgentState(s, nil, false, 0, false, &historyImport{items: items[i:]})
 		}
 		var turn, text string
 		if e = rows.Scan(&turn, &text); e != nil {
 			return false, e
 		}
-		if turn != item.turn || strings.TrimSpace(text) != strings.TrimSpace(item.text) {
+		// Native adapters synthesize turn IDs on each read. Codex persists its own.
+		if turn == "" || codex && turn != item.turn || strings.TrimSpace(text) != strings.TrimSpace(item.text) {
 			return false, nil
 		}
 	}
@@ -167,22 +184,30 @@ func (a *access) refreshAgent(p *peer, r agentRead) {
 		})
 		return
 	}
-	dir, dirErr := a.codexDir(str(s["provider"]))
-	if dirErr != nil {
-		fail(dirErr.Error())
+	provider := str(s["provider"])
+	thread := str(object(s["persistence"])["sessionId"])
+	if thread == "" || !a.activeWorkspace(s) || s["archivedAt"] != nil {
+		fail("No active provider session to reload")
 		return
 	}
+	tool, cfg, custom := a.resolveTool(provider)
+	if custom && (p.account != a.data.Accounts[0].ID || cfg["command"] != nil || len(object(cfg["env"])) > 0) {
+		fail("Provider history requires an authorized built-in tool")
+		return
+	}
+	launch, err := a.providerLaunch(provider)
+	if err != nil {
+		fail(err.Error())
+		return
+	}
+	source := historySource{provider: provider, tool: tool.id, home: a.home, config: cfg, launch: launch}
 	a.releaseIdle(id)
 	a.sessions.group.Add(1)
 	go func() {
 		defer a.sessions.group.Done()
-		thread := str(object(s["persistence"])["sessionId"])
-		proc, err := startCodex(a.sessions.ctx, dir, str(s["cwd"]), true)
-		var items []historyItem
-		if err == nil {
-			items, err = proc.history(thread, str(s["cwd"]))
-			proc.close()
-		}
+		ctx, cancel := context.WithTimeout(a.sessions.ctx, 30*time.Second)
+		defer cancel()
+		_, items, file, err := source.read(ctx, str(s["cwd"]), thread, nil, false)
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		if !a.peers[p] || !a.caller(p).can("workspace.write") {
@@ -193,11 +218,15 @@ func (a *access) refreshAgent(p *peer, r agentRead) {
 			return
 		}
 		now, e := a.loadAgent(id)
-		if e != nil || now["updatedAt"] != s["updatedAt"] || a.rewindPending(id) {
+		if e != nil || now["updatedAt"] != s["updatedAt"] || a.rewindPending(id) || a.sessions.running[id] != nil || !a.activeWorkspace(now) {
 			fail("History changed during reload")
 			return
 		}
-		verified, e := a.verifyHistory(id, items)
+		if original := str(object(s["persistence"])["nativeHandle"]); file != "" && original != "" && file != original {
+			fail("Provider transcript changed during reload")
+			return
+		}
+		verified, e := a.reconcileHistory(now, items, !custom)
 		if e != nil {
 			fail(e.Error())
 			return

@@ -133,7 +133,11 @@ func main() {
 		case "thread/read":
 			if req.Params["threadId"] == "0d396364-6d69-4d42-9139-5d2fc4a2899b" {
 				cwd, _ := os.Getwd()
-				out["result"] = obj{"thread": obj{"id": req.Params["threadId"], "cwd": cwd, "turns": []obj{{"id": "prior", "items": []obj{{"type": "userMessage", "id": "prompt", "content": []obj{{"type": "text", "text": "history prompt"}}}, {"type": "agentMessage", "id": "reply", "text": "history reply"}}}}}}
+				turns := []obj{{"id": "prior", "items": []obj{{"type": "userMessage", "id": "prompt", "content": []obj{{"type": "text", "text": "history prompt"}}}, {"type": "agentMessage", "id": "reply", "text": "history reply"}}}}
+				if _, err := os.Stat(filepath.Join(os.Getenv("CODEX_HOME"), "extra-turn")); err == nil {
+					turns = append(turns, obj{"id": "later", "items": []obj{{"type": "userMessage", "id": "prompt2", "content": []obj{{"type": "text", "text": "next prompt"}}}, {"type": "agentMessage", "id": "reply2", "text": "next reply"}}})
+				}
+				out["result"] = obj{"thread": obj{"id": req.Params["threadId"], "cwd": cwd, "turns": turns}}
 				break
 			}
 

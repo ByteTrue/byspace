@@ -18,6 +18,7 @@ func TestNativeHistory(t *testing.T) {
 	for _, provider := range []string{"pi", "omp", "claude", "opencode"} {
 		t.Run(provider, func(t *testing.T) {
 			handle := "b0d60bcf-823c-403e-b8d8-2ca5918ca320"
+			var transcript string
 			if provider != "opencode" {
 				root := filepath.Join(filepath.Dir(f.home), "."+provider, "agent", "sessions", "local")
 				if provider == "claude" {
@@ -28,6 +29,9 @@ func TestNativeHistory(t *testing.T) {
 				}
 				for _, dir := range []string{cwd, cwd + "-other"} {
 					id := handle
+					if dir == cwd {
+						transcript = filepath.Join(root, id+".jsonl")
+					}
 					if dir != cwd {
 						id = "206de4b8-ab74-42f2-a497-9b83d889366b"
 					}
@@ -128,6 +132,42 @@ func TestNativeHistory(t *testing.T) {
 			}
 			if out := rpc(t, c, imp, "status"); out["status"] != "agent_create_failed" {
 				t.Fatal(out)
+			}
+			refresh := record{"type": "refresh_agent_request", "agentId": agent["id"]}
+			if got := rpc(t, c, refresh, "status"); got["historyDiverged"] != false || got["timelineSize"] != float64(2) {
+				t.Fatal(got)
+			}
+			if transcript != "" {
+				file, err := os.OpenFile(transcript, os.O_APPEND|os.O_WRONLY, 0600)
+				if err != nil {
+					t.Fatal(err)
+				}
+				parent := "assistant"
+				for _, role := range []string{"user", "assistant"} {
+					msg := record{"role": role, "content": "external " + role}
+					row := record{"type": "message", "id": "other-" + role, "parentId": parent, "message": msg}
+					if provider == "claude" {
+						row = record{"type": role, "sessionId": handle, "cwd": cwd, "message": msg}
+					}
+					if err := json.NewEncoder(file).Encode(row); err != nil {
+						t.Fatal(err)
+					}
+					parent = "other-" + role
+				}
+				file.Close()
+				for i := 0; i < 2; i++ {
+					if got := rpc(t, c, refresh, "status"); got["historyDiverged"] != false || got["timelineSize"] != float64(4) {
+						t.Fatal(got)
+					}
+				}
+				if err := os.WriteFile(transcript, nil, 0600); err != nil {
+					t.Fatal(err)
+				}
+				rpc(t, c, refresh, "rpc_error")
+				rows := rpc(t, c, record{"type": "fetch_agent_timeline_request", "agentId": agent["id"]}, "fetch_agent_timeline_response")["entries"].([]any)
+				if len(rows) != 4 || rows[3].(record)["item"].(record)["text"] != "external assistant" {
+					t.Fatal(rows)
+				}
 			}
 		})
 	}

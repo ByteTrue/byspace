@@ -23,13 +23,17 @@ func emptyDefaultListing(err error, configured, importing bool) bool {
 
 // Registration and all imported messages commit together. Reading an existing
 // timeline never replaces it with an unrelated provider snapshot.
-func importRows(tx *sql.Tx, s result, items []historyItem) error {
+func (h *historyImport) writeRows(tx *sql.Tx, s result) error {
 	id := str(s["id"])
-	for i, msg := range items {
+	var offset int
+	if err := tx.QueryRow("SELECT coalesce(max(seq),0) FROM timeline_sequence WHERE agent=?", id).Scan(&offset); err != nil {
+		return err
+	}
+	for i, msg := range h.items {
 		if msg.id == "" || msg.turn == "" {
 			return errors.New("Provider history lacks message identity")
 		}
-		seq := i + 1
+		seq := offset + i + 1
 		item := result{"type": msg.kind, "messageId": msg.id, "text": msg.text}
 		entry := result{"item": item, "timestamp": s["updatedAt"], "provider": s["provider"], "turnId": msg.turn, "seqStart": seq, "seqEnd": seq, "sourceSeqRanges": []result{{"startSeq": seq, "endSeq": seq}}, "collapsed": []string{}}
 		b, e := json.Marshal(entry)
@@ -49,6 +53,9 @@ func importRows(tx *sql.Tx, s result, items []historyItem) error {
 		}
 		if e = projectEvent(tx, id, seq, entry); e != nil {
 			return e
+		}
+		if offset > 0 {
+			h.entries = append(h.entries, entry)
 		}
 	}
 	return nil
@@ -91,6 +98,52 @@ func (a *access) activeHistoryDirs(cwd string) (map[string]bool, error) {
 	return dirs, rows.Err()
 }
 
+type historySource struct {
+	provider, tool, home string
+	config               result
+	launch               launchProvider
+}
+
+func (h historySource) read(ctx context.Context, cwd, thread string, scope map[string]bool, importing bool) (result, []historyItem, string, error) {
+	if hasLocalTranscripts(h.tool) {
+		root, err := configuredTranscriptRoot(h.tool, h.config, profileHome(h.home, h.provider, h.config))
+		if err != nil {
+			return nil, nil, "", err
+		}
+		return localToolHistory(ctx, root, h.tool, cwd, thread, scope)
+	}
+	// Global metadata requests must not pick an arbitrary project to launch in.
+	dir := cwd
+	if scope != nil {
+		dir = h.home
+	}
+	c, err := h.launch(ctx, dir, nil)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	defer c.close()
+	var items []historyItem
+	var list result
+	switch {
+	case c.openCode != nil:
+		list, items, err = c.openCode.history(thread, scope != nil)
+	case h.tool != "":
+		list, items, err = c.toolHistory(cwd, thread)
+	case thread == "":
+		list, err = c.recentThreads(cwd)
+	default:
+		items, err = c.history(thread, cwd)
+		if importing && err == nil && len(items) > 0 {
+			var reply result
+			reply, err = c.openThread(result{"cwd": cwd, "currentModeId": "read-only", "persistence": result{"sessionId": thread}}, nil)
+			if err == nil {
+				list = result{"config": result{"title": str(object(reply["thread"])["name"]), "model": str(reply["model"]), "thinking": str(reply["reasoningEffort"])}}
+			}
+		}
+	}
+	return list, items, "", err
+}
+
 func (a *access) providerHistory(p *peer, r agentRead, raw []byte) {
 	var req struct {
 		Provider, ProviderID, SessionID, ProviderHandleID, Cwd, WorkspaceID, Since string
@@ -124,6 +177,10 @@ func (a *access) providerHistory(p *peer, r agentRead, raw []byte) {
 	}
 	if thread == "" {
 		thread = req.SessionID
+	}
+	if !importing && thread != "" {
+		fail("Unexpected session handle in listing")
+		return
 	}
 	if !importing {
 		provider = "codex"
@@ -198,44 +255,8 @@ func (a *access) providerHistory(p *peer, r agentRead, raw []byte) {
 		defer a.sessions.group.Done()
 		ctx, cancel := context.WithTimeout(a.sessions.ctx, 30*time.Second)
 		defer cancel()
-		var c *codexProcess
-		var err error
-		var nativeHandle string
-		if !localHistory {
-			// Global metadata requests must not pick an arbitrary project to launch in.
-			dir := req.Cwd
-			if all {
-				dir = a.home
-			}
-			c, err = launch(ctx, dir, nil)
-		}
-		var items []historyItem
-		var list result
-		if localHistory {
-			var root string
-			root, err = configuredTranscriptRoot(tool.id, cfg, profileHome(a.home, provider, cfg))
-			if err == nil {
-				list, items, nativeHandle, err = localToolHistory(ctx, root, tool.id, req.Cwd, thread, scope)
-			}
-		} else if err == nil {
-			if c.openCode != nil {
-				list, items, err = c.openCode.history(thread, all)
-			} else if custom {
-				list, items, err = c.toolHistory(req.Cwd, thread)
-			} else if importing {
-				items, err = c.history(thread, req.Cwd)
-				if err == nil && len(items) > 0 {
-					var reply result
-					reply, err = c.openThread(result{"cwd": req.Cwd, "currentModeId": "read-only", "persistence": result{"sessionId": thread}}, nil)
-					if err == nil {
-						list = result{"config": result{"title": str(object(reply["thread"])["name"]), "model": str(reply["model"]), "thinking": str(reply["reasoningEffort"])}}
-					}
-				}
-			} else {
-				list, err = c.recentThreads(req.Cwd)
-			}
-			c.close()
-		}
+		source := historySource{provider: provider, tool: tool.id, home: a.home, config: cfg, launch: launch}
+		list, items, nativeHandle, err := source.read(ctx, req.Cwd, thread, scope, importing)
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		if !a.peers[p] || !a.caller(p).can(permission) || custom && !a.caller(p).can("workspace.write") {
