@@ -8,7 +8,7 @@ import type { DaemonClient } from "@byspace/client/internal/daemon-client";
 import type { ProjectIconSource } from "@getpaseo/protocol/messages";
 import { getUploadMaxBytes } from "@/attachments/upload-limit";
 import { AdaptiveModalSheet, type SheetHeader } from "@/components/adaptive-modal-sheet";
-import { ProjectIconView } from "@/components/project-icon-view";
+import { projectIconInitial, ProjectIconView } from "@/components/project-icon-view";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import type { ControlSize } from "@/components/ui/control-geometry";
@@ -170,7 +170,7 @@ export function ProjectEditSheet({
             <View style={styles.iconRow}>
               <ProjectIconView
                 iconDataUri={state.previewDataUri}
-                initial={projectInitial(snapshot.projectName)}
+                initial={projectIconInitial(snapshot.projectName) || "?"}
                 projectViewKey={projectViewKey}
                 size={40}
                 textStyle={styles.previewText}
@@ -214,10 +214,6 @@ export function ProjectEditSheet({
       ) : null}
     </AdaptiveModalSheet>
   );
-}
-
-function projectInitial(projectName: string): string {
-  return projectName.trim().charAt(0).toUpperCase() || "?";
 }
 
 class ProjectEditStepError extends Error {

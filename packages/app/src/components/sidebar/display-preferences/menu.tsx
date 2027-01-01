@@ -47,10 +47,9 @@ import { HostMenuItem } from "@/components/hosts/host-menu-item";
 import { isWeb } from "@/constants/platform";
 import { useHosts } from "@/runtime/host-runtime";
 import { useSidebarDisplayModel } from "@/components/sidebar/workspaces/model";
-import { ProjectIconView } from "@/components/project-icon-view";
+import { projectIconInitial, ProjectIconView } from "@/components/project-icon-view";
 import { useProjectIcons } from "@/projects/icons";
 import { resolveSidebarProjectIconTargets } from "@/utils/sidebar-project-row-model";
-import { projectIconPlaceholderLabelFromDisplayName } from "@/utils/project-display-name";
 import type { SidebarProjectEntry } from "@/hooks/use-sidebar-workspaces-list";
 import type { Theme } from "@/styles/theme";
 import {
@@ -872,7 +871,7 @@ function ProjectFilterItem({
     () => (
       <ProjectIconView
         iconDataUri={iconDataUri}
-        initial={projectIconPlaceholderLabelFromDisplayName(label).charAt(0).toUpperCase()}
+        initial={projectIconInitial(label)}
         projectViewKey={viewKey}
         size={OPTION_ICON_SIZE}
         textStyle={styles.projectIconText}

@@ -5,6 +5,10 @@ import {
 } from "./project-display-name";
 
 describe("projectDisplayNameFromProjectId", () => {
+  it("keeps the original ID when the repository name is missing", () => {
+    expect(projectDisplayNameFromProjectId("remote:github.com/")).toBe("remote:github.com/");
+  });
+
   it("shows owner and repo for GitHub remote ids", () => {
     expect(projectDisplayNameFromProjectId("remote:github.com/ByteTrue/byspace")).toBe(
       "ByteTrue/byspace",

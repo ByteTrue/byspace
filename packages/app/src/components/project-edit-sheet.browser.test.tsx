@@ -11,10 +11,8 @@ import { ProjectEditSheet } from "./project-edit-sheet";
 
 afterEach(cleanup);
 
-it("allows editing a local project draft without a client, disables Save and cancels", async () => {
-  await i18n.changeLanguage("en");
-  const onClose = vi.fn();
-  const view = render(
+function renderDraft(projectName: string, supportsCustomIcon: boolean, onClose: () => void) {
+  return render(
     <QueryClientProvider client={new QueryClient()}>
       <I18nextProvider i18n={i18n}>
         <CoreRegistriesProvider>
@@ -25,10 +23,10 @@ it("allows editing a local project draft without a client, disables Save and can
               projectId="sample"
               projectViewKey="fixture:sample"
               client={null}
-              supportsCustomIcon={false}
+              supportsCustomIcon={supportsCustomIcon}
               onClose={onClose}
               snapshot={{
-                projectName: "Sample",
+                projectName,
                 projectCustomName: null,
                 hasCustomIcon: false,
                 currentIconDataUri: null,
@@ -39,6 +37,24 @@ it("allows editing a local project draft without a client, disables Save and can
       </I18nextProvider>
     </QueryClientProvider>,
   );
+}
+
+it.each([
+  ["🚀计划", "🚀"],
+  ["Team/Notes", "N"],
+  ["计划", "计"],
+  ["atlas", "A"],
+  ["   ", "?"],
+])("renders the project initial for %j without an image", async (name, initial) => {
+  const view = renderDraft(name, true, vi.fn());
+  await view.findByTestId("project-edit-offline-alert");
+  expect(view.getByText(initial).textContent).toBe(initial);
+});
+
+it("allows editing a local project draft without a client, disables Save and cancels", async () => {
+  await i18n.changeLanguage("en");
+  const onClose = vi.fn();
+  const view = renderDraft("Sample", false, onClose);
   await view.findByTestId("project-edit-offline-alert");
   const name = await view.findByRole("textbox");
   expect(view.queryByTestId("project-edit-choose-image")).toBeNull();
