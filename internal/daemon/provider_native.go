@@ -345,8 +345,14 @@ func (r *agentRun) acceptNative(m codexMessage) bool {
 		if p["id"] == r.client.promptID {
 			if p["command"] == "compact" {
 				if p["success"] != true {
-					r.fail("Failed to compact context")
-					return true
+					reason := strings.TrimSpace(str(p["error"]))
+					if reason == "" {
+						reason = "Provider rejected compaction"
+					}
+					if r.nativeText("[Error] Failed to compact context: "+reason, false) {
+						return true
+					}
+					return r.nativeEnd("completed")
 				}
 				if err := r.a.commitAgent(r.agent, result{"type": "compaction", "status": "completed", "trigger": "manual"}, false); err != nil {
 					r.fail(err.Error())

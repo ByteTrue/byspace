@@ -113,6 +113,7 @@ func TestPiCompactionCommands(t *testing.T) {
 			{"/autocompact off", "Auto-compaction disabled."},
 			{"/autocompact toggle", "Auto-compaction enabled."},
 			{"/autocompact invalid", "[Error] Usage: /autocompact [on|off|toggle]"},
+			{"/compact", "[Error] Failed to compact context: Nothing to compact (session too small)"},
 			{"/compact retain notes", ""},
 		} {
 			if r := message(t, c, id, tc.text, tc.text, "queue"); r["accepted"] != true {

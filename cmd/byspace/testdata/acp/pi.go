@@ -45,6 +45,10 @@ func servePi(name string) {
 			auto = m["enabled"].(bool)
 			reply(nil)
 		case "compact":
+			if m["customInstructions"] == nil {
+				enc.Encode(obj{"type": "response", "command": "compact", "id": m["id"], "success": false, "error": "Nothing to compact (session too small)"})
+				continue
+			}
 			if m["customInstructions"] != "retain notes" {
 				return
 			}
