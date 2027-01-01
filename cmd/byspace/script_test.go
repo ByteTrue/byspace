@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -324,14 +325,15 @@ func TestScriptPortHelper(t *testing.T) {
 }
 
 func TestScriptServiceArchive(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("isolated Linux socket fixture")
-	}
-	if _, e := os.Stat("/usr/bin/python3"); e != nil {
-		t.Skip("fixture requires python3")
-	}
 	f := newWorktreeFixture(t)
-	f.write("byspace.json", `{"scripts":{"demo":{"type":"service","command":"exec /usr/bin/python3 -I -S -c 'import os,socket,time; s=socket.socket(); s.bind((os.environ[\"HOST\"],int(os.environ[\"BYSPACE_PORT\"]))); s.listen(1); print(\"ready\",flush=True); time.sleep(90)'"}}}`)
+	command := "exec ./service.exe"
+	if runtime.GOOS == "windows" {
+		command = ".\\service.exe"
+	}
+	if b, err := exec.Command("go", "build", "-o", filepath.Join(f.root, "service.exe"), "./testdata/service").CombinedOutput(); err != nil {
+		t.Fatalf("%s: %v", b, err)
+	}
+	f.write("byspace.json", fmt.Sprintf(`{"scripts":{"demo":{"type":"service","command":%q}}}`, command))
 	w := f.create(record{"kind": "directory", "path": f.root})
 	f.approve("demo")
 	started := f.ok("script", "start", "demo", "--cwd", f.root)

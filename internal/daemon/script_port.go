@@ -13,7 +13,6 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/config"
@@ -230,7 +229,7 @@ func (a *access) monitorService(id string, failures int) {
 		if listener != nil {
 			listener.Close()
 		}
-		if errors.Is(e, syscall.EADDRINUSE) {
+		if errors.Is(e, addressInUse) {
 			a.serviceHealth[id] = "healthy"
 			failures = 0
 		} else {
