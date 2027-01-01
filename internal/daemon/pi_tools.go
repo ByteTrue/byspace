@@ -61,16 +61,8 @@ func (r *agentRun) piTool(id, raw string) bool {
 		CallID, Tool string
 		Arguments    result
 	}
-	thread := str(object(r.agent["persistence"])["sessionId"])
-	turn := str(object(r.agent["activeTurn"])["turnId"])
-	if id == "" || thread == "" || turn == "" || json.Unmarshal([]byte(raw), &call) != nil {
+	if id == "" || json.Unmarshal([]byte(raw), &call) != nil {
 		return !r.writeNative(result{"type": "extension_ui_response", "id": id, "cancelled": true})
 	}
-	key, _ := json.Marshal(id)
-	for _, pending := range r.pending {
-		if pending.Params["callId"] == call.CallID || string(pending.ID) == string(key) {
-			return false
-		}
-	}
-	return !r.ask(codexMessage{Method: "item/tool/call", ID: key, Params: result{"callId": call.CallID, "tool": call.Tool, "arguments": call.Arguments, "threadId": thread, "turnId": turn}})
+	return r.nativeSessionTool(id, call.CallID, call.Tool, call.Arguments)
 }

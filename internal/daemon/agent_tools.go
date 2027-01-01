@@ -131,7 +131,7 @@ func (a *access) sessionToolProvider(id string) string {
 	if a.codexInstance(id) {
 		return "codex"
 	}
-	if t, _, ok := a.resolveTool(id); ok && t.id == "pi" {
+	if t, _, ok := a.resolveTool(id); ok && (t.id == "pi" || t.id == "omp") {
 		return t.id
 	}
 	return ""

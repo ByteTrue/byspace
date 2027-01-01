@@ -117,6 +117,26 @@ func waitAgentTool(t *testing.T, c *websocket.Conn, id string, status string) re
 	}
 	return r
 }
+func TestOmpSessionTools(t *testing.T) {
+	_, c := toolFixture(t, "omp")
+	rpc(t, c, record{"type": "set_daemon_config_request", "config": record{"providers": record{"omp": record{"enabled": true}}}}, "set_daemon_config_response")
+	got := toolConversation(t, c, "omp", "profiles")
+	id := got["agent"].(record)["id"].(string)
+	answerTool(t, c, id, "allow")
+	if r := waitAgentTool(t, c, id, "idle"); !strings.Contains(r["lastMessage"].(string), "profiles") {
+		t.Fatal(r)
+	}
+	message(t, c, id, "deny", "profiles", "queue")
+	answerTool(t, c, id, "deny")
+	if r := waitAgentTool(t, c, id, "idle"); !strings.Contains(r["lastMessage"].(string), "Tool denied") {
+		t.Fatal(r)
+	}
+	message(t, c, id, "cancel", "cancel profiles", "queue")
+	awaitProvider(t, c, id, "idle")
+	if r := waitAgentTool(t, c, id, "idle"); !strings.Contains(r["lastMessage"].(string), "Tool denied") {
+		t.Fatal(r)
+	}
+}
 func TestPiSessionTools(t *testing.T) {
 	_, c := toolFixture(t, "pi")
 	got := rpc(t, c, record{"type": "agent.create.request", "config": record{"provider": "pi", "cwd": t.TempDir(), "model": "fast"}, "initialPrompt": "profiles"}, "agent.create.response")

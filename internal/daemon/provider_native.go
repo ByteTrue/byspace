@@ -331,6 +331,10 @@ func (r *agentRun) acceptNative(m codexMessage) bool {
 		return r.acceptClaude(m)
 	}
 	switch m.Method {
+	case "host_tool_call", "host_tool_cancel":
+		if r.client.protocol == "omp" {
+			return r.ompTool(m.Method, p)
+		}
 	case "tool_execution_start", "tool_execution_end":
 		status := "running"
 		if m.Method == "tool_execution_end" {

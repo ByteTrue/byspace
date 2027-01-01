@@ -26,6 +26,7 @@ func servePi(name string) {
 	}
 	file := filepath.Join(dir, "session.jsonl")
 	auto := true
+	profiles := false
 	if os.WriteFile(file, nil, 0600) != nil {
 		return
 	}
@@ -38,6 +39,29 @@ func servePi(name string) {
 			enc.Encode(obj{"type": "response", "success": true, "id": m["id"], "command": m["type"], "data": data})
 		}
 		switch m["type"] {
+		case "set_host_tools":
+			if name != "omp" {
+				return
+			}
+			profiles = false
+			for _, v := range m["tools"].([]any) {
+				d := v.(obj)
+				if d["name"] == "list_profiles" && d["loadMode"] == "essential" && d["parameters"].(obj)["type"] == "object" {
+					profiles = true
+				}
+			}
+			reply(nil)
+		case "host_tool_result":
+			if name != "omp" || m["id"] != "host-id" {
+				return
+			}
+			res := m["result"].(obj)
+			if res["isError"] != m["isError"] {
+				return
+			}
+			text := res["content"].([]any)[0].(obj)["text"]
+			enc.Encode(obj{"type": "message_update", "assistantMessageEvent": obj{"type": "text_delta", "delta": text}})
+			enc.Encode(obj{"type": "agent_end", "isTerminal": true})
 		case "get_available_models":
 			reply(obj{"models": []obj{{"id": "fast", "name": "Fast", "provider": "demo"}}})
 		case "get_state":
@@ -105,7 +129,18 @@ func servePi(name string) {
 			}
 			reply(nil)
 			switch m["message"] {
-			case "profiles":
+			case "profiles", "cancel profiles":
+				if name == "omp" {
+					if !profiles {
+						enc.Encode(obj{"type": "agent_end", "isTerminal": true})
+						continue
+					}
+					enc.Encode(obj{"type": "host_tool_call", "id": "host-id", "toolCallId": "profiles-call", "toolName": "list_profiles", "arguments": obj{}})
+					if m["message"] == "cancel profiles" {
+						enc.Encode(obj{"type": "host_tool_cancel", "targetId": "host-id", "id": "cancel-1"})
+					}
+					continue
+				}
 				b, e := os.ReadFile(arg("--extension"))
 				if e != nil || !strings.Contains(string(b), "list_profiles") || !slices.Contains(strings.Split(arg("--tools"), ","), "list_profiles") {
 					enc.Encode(obj{"type": "agent_end"})

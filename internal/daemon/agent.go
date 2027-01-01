@@ -183,6 +183,12 @@ func (a *access) runAgent(run *agentRun, register bool, ready func(error)) {
 					proc.openCode.instructions = run.instructions
 				}
 				thread, err = proc.openTool(initial)
+				if err == nil && proc.protocol == "omp" {
+					tools, _ := options["dynamicTools"].([]result)
+					if len(tools) > 0 {
+						err = proc.setOmpTools(tools)
+					}
+				}
 			}
 		}
 		a.mu.Lock()

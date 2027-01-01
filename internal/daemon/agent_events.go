@@ -360,6 +360,9 @@ func (r *agentRun) ask(m codexMessage) bool {
 }
 func array(v any) []any { a, _ := v.([]any); return a }
 func (r *agentRun) writeResult(id json.RawMessage, reply result) bool {
+	if r.client.protocol == "omp" && reply["contentItems"] != nil {
+		return r.ompToolResult(id, reply)
+	}
 	if r.client.protocol == "pi" && reply["contentItems"] != nil {
 		data, err := json.Marshal(reply)
 		if err != nil {
