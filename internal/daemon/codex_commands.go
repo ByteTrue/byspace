@@ -113,7 +113,9 @@ func (a *access) sessionCommands(p *peer, agent, draft, out result) {
 	cwd := filepath.FromSlash(str(config["cwd"]))
 	launch, e := a.providerLaunch(provider)
 	if e != nil {
-		out["error"] = e.Error()
+		if len(array(agent["providerCommands"])) == 0 {
+			out["error"] = e.Error()
+		}
 		p.emit("list_commands_response", out)
 		return
 	}
@@ -127,11 +129,11 @@ func (a *access) sessionCommands(p *peer, agent, draft, out result) {
 		if e == nil {
 			defer c.close()
 		}
-		if e == nil && c.openCode != nil {
-			if err := c.openCode.detectVersion(); err == nil {
-				commands = c.openCode.listCommands()
-			} else {
-				out["error"] = err.Error()
+		if e == nil && c.protocol != "" {
+			var fresh []result
+			fresh, e = c.discoverNativeCommands()
+			if e == nil {
+				commands = fresh
 			}
 		} else if e == nil {
 			if c.supportsGoals() {
@@ -143,7 +145,8 @@ func (a *access) sessionCommands(p *peer, agent, draft, out result) {
 				}
 			}
 			commands = append(commands, promptCommands(c.home)...)
-		} else {
+		}
+		if e != nil && len(array(agent["providerCommands"])) == 0 {
 			out["error"] = e.Error()
 		}
 		slices.SortFunc(commands, func(a, b result) int { return strings.Compare(str(a["name"]), str(b["name"])) })

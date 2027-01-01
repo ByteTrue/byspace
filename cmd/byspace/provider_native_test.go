@@ -59,15 +59,21 @@ func TestNativeCatalogRestart(t *testing.T) {
 	if rows := snapshot(); len(rows) != 1 || rows[0].(record)["label"] != "Fast" {
 		t.Fatal("lost model label after restart", rows)
 	}
-	override:=filepath.Join(filepath.Dir(f.home),"another-profile")
+	override := filepath.Join(filepath.Dir(f.home), "another-profile")
 	f.env = append(f.env, "PI_CODING_AGENT_DIR="+override)
 	if rows := snapshot(); len(rows) != 0 {
 		t.Fatal("previous profile catalog visible", rows)
 	}
-	f.ok("provider","models","pi")
-	if err:=os.MkdirAll(override,0700);err!=nil{t.Fatal(err)}
-	if err:=os.WriteFile(filepath.Join(override,"models.json"),[]byte("{}"),0600);err!=nil{t.Fatal(err)}
-	if rows:=snapshot();len(rows)!=0{t.Fatal("changed model settings retained old catalog",rows)}
+	f.ok("provider", "models", "pi")
+	if err := os.MkdirAll(override, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(override, "models.json"), []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if rows := snapshot(); len(rows) != 0 {
+		t.Fatal("changed model settings retained old catalog", rows)
+	}
 }
 
 func TestNativeModelsColdStart(t *testing.T) {
@@ -94,6 +100,29 @@ func TestNativeProviderSelection(t *testing.T) {
 	rpc(t, c, record{"type": "set_daemon_config_request", "config": record{"providers": record{"omp": record{"enabled": true}}}}, "set_daemon_config_response")
 	if row := providerEntries(t, c)["omp"]; row["enabled"] != true || row["defaultModeId"] != "ask" {
 		t.Fatal(row)
+	}
+}
+
+func TestNativeCommandDiscovery(t *testing.T) {
+	_, c := toolFixture(t, "pi", "omp", "claude", "opencode")
+	rpc(t, c, record{"type": "set_daemon_config_request", "config": record{"providers": record{"omp": record{"enabled": true}}}}, "set_daemon_config_response")
+	for _, name := range []string{"pi", "omp", "claude", "opencode"} {
+		got := toolConversation(t, c, name, "hello")["agent"].(record)
+		id := got["id"].(string)
+		awaitProvider(t, c, id, "idle")
+		for _, req := range []record{{"agentId": id}, {"agentId": "draft", "draftConfig": record{"provider": name, "cwd": got["cwd"]}}} {
+			req["type"] = "list_commands_request"
+			out := rpc(t, c, req, "list_commands_response")
+			found := false
+			for _, row := range out["commands"].([]any) {
+				if row.(record)["name"] == "example" {
+					found = true
+				}
+			}
+			if !found {
+				t.Errorf("%s %v: %v", name, req["agentId"], out)
+			}
+		}
 	}
 }
 

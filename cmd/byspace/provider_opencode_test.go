@@ -102,7 +102,7 @@ func TestOpenCodeV2History(t *testing.T) {
 
 func TestOpenCodeV2Conversation(t *testing.T) {
 	events := make(chan string, 8)
-	var changedAgent, changedModel atomic.Bool
+	var changedAgent, changedModel, updatedCommands atomic.Bool
 	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		dir := r.URL.Query().Get("location[directory]")
 		switch r.Method + " " + r.URL.Path {
@@ -184,6 +184,10 @@ func TestOpenCodeV2Conversation(t *testing.T) {
 				}
 			}
 		case "GET /api/command":
+			if updatedCommands.Load() {
+				fmt.Fprint(w, `{"data":[{"name":"check"},{"name":"new-command"}]}`)
+				return
+			}
 			fmt.Fprint(w, `{"data":[{"name":"check","description":"Inspect"},{"name":"compact"}]}`)
 		case "GET /api/skill":
 			fmt.Fprint(w, `{"data":[{"id":"check"},{"id":"review"}]}`)
@@ -273,10 +277,11 @@ func TestOpenCodeV2Conversation(t *testing.T) {
 	if len(rows) != 4 || rows[1].(record)["item"].(record)["text"] != "Answer denied" || rows[3].(record)["item"].(record)["text"] != "Answer again" {
 		t.Fatal(rows)
 	}
+	updatedCommands.Store(true)
 	for _, target := range []record{{"agentId": id}, {"agentId": "draft", "draftConfig": record{"provider": "opencode", "cwd": got["agent"].(record)["cwd"]}}} {
 		target["type"] = "list_commands_request"
 		commands := rpc(t, c, target, "list_commands_response")["commands"].([]any)
-		if len(commands) != 4 {
+		if len(commands) != 5 {
 			t.Fatal(commands)
 		}
 	}

@@ -153,6 +153,32 @@ func nativeCommands(rows []any) []result {
 	return commands
 }
 
+// Discover commands with persistence disabled. Opening a draft must not
+// create or resume a provider session.
+func (c *codexProcess) discoverNativeCommands() ([]result, error) {
+	if c.openCode != nil {
+		if err := c.openCode.detectVersion(); err != nil {
+			return nil, err
+		}
+		return c.openCode.listCommands(), nil
+	}
+	frame := result{"type": "get_commands"}
+	switch c.protocol {
+	case "omp":
+		frame["type"] = "get_available_commands"
+	case "claude":
+		frame = result{"subtype": "initialize"}
+	case "pi":
+	default:
+		return nil, errors.New("Provider command discovery unavailable")
+	}
+	data, err := c.exchange(frame)
+	if err != nil {
+		return nil, err
+	}
+	return nativeCommands(array(data["commands"])), nil
+}
+
 func (c *codexProcess) openNative(s result) (string, error) {
 	modes, _, _ := nativeModes(c.protocol)
 	mode, e := nativeMode(c.protocol, s)
@@ -165,11 +191,11 @@ func (c *codexProcess) openNative(s result) (string, error) {
 		return c.openCode.open(s)
 	}
 	if c.protocol == "claude" {
-		data, e := c.exchange(result{"subtype": "initialize"})
+		commands, e := c.discoverNativeCommands()
 		if e != nil {
 			return "", e
 		}
-		s["providerCommands"] = nativeCommands(array(data["commands"]))
+		s["providerCommands"] = commands
 		id := str(s["id"])
 		if old := object(s["persistence"]); old != nil {
 			id = str(old["sessionId"])
@@ -191,15 +217,11 @@ func (c *codexProcess) openNative(s result) (string, error) {
 		return "", errors.New("Provider returned invalid session file")
 	}
 	c.handle = file
-	command := "get_commands"
-	if c.protocol == "omp" {
-		command = "get_available_commands"
-	}
-	data, e := c.exchange(result{"type": command})
+	commands, e := c.discoverNativeCommands()
 	if e != nil {
 		return "", e
 	}
-	s["providerCommands"] = nativeCommands(array(data["commands"]))
+	s["providerCommands"] = commands
 	return id, nil
 }
 
