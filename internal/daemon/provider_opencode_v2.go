@@ -178,6 +178,18 @@ func (o *openCodeConnection) v2Catalog(out toolCatalog) (toolCatalog, bool, erro
 
 func (o *openCodeConnection) openV2(s result) (string, error) {
 	id := str(object(s["persistence"])["sessionId"])
+	agent := str(s["currentModeId"])
+	var ref result
+	if model := str(s["model"]); model != "" {
+		provider, key, ok := strings.Cut(model, "/")
+		if !ok || provider == "" || key == "" {
+			return "", errors.New("OpenCode model must be provider/model")
+		}
+		ref = result{"providerID": provider, "id": key}
+		if v := str(s["thinkingOptionId"]); v != "" && v != "default" {
+			ref["variant"] = v
+		}
+	}
 	path := "/api/session"
 	var body result
 	if id != "" {
@@ -187,24 +199,18 @@ func (o *openCodeConnection) openV2(s result) (string, error) {
 		path += "/" + id
 	} else {
 		body = result{"location": result{"directory": o.cwd}, "permissions": []result{{"action": "*", "resource": "*", "effect": "ask"}}}
-		if agent := str(s["currentModeId"]); agent != "" {
+		if agent != "" {
 			body["agent"] = agent
 		}
-		if model := str(s["model"]); model != "" {
-			provider, key, ok := strings.Cut(model, "/")
-			if !ok || provider == "" || key == "" {
-				return "", errors.New("OpenCode model must be provider/model")
-			}
-			ref := result{"providerID": provider, "id": key}
-			if v := str(s["thinkingOptionId"]); v != "" && v != "default" {
-				ref["variant"] = v
-			}
+		if ref != nil {
 			body["model"] = ref
 		}
 	}
 	var reply struct {
 		Data struct {
 			ID       string
+			Agent    string
+			Model    result
 			Location struct{ Directory string }
 		}
 	}
@@ -214,6 +220,22 @@ func (o *openCodeConnection) openV2(s result) (string, error) {
 	session := reply.Data
 	if !openCodeID.MatchString(session.ID) || id != "" && session.ID != id || filepath.Clean(session.Location.Directory) != filepath.Clean(o.cwd) {
 		return "", errors.New("OpenCode session mismatch")
+	}
+	// In v2 prompts carry no model or agent. Apply changes only after
+	// verifying the resumed session belongs to this workspace.
+	if id != "" {
+		modeChanged := agent != "" && session.Agent != agent
+		if modeChanged {
+			if err := o.call(path+"/agent", result{"agent": agent}, nil); err != nil {
+				return "", err
+			}
+		}
+		// Changing agent may also select its preferred model.
+		if ref != nil && (modeChanged || ref["providerID"] != session.Model["providerID"] || ref["id"] != session.Model["id"] || str(ref["variant"]) != str(session.Model["variant"])) {
+			if err := o.call(path+"/model", result{"model": ref}, nil); err != nil {
+				return "", err
+			}
+		}
 	}
 	o.id = session.ID
 	return o.id, nil

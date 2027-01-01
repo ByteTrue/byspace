@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 )
 
@@ -101,6 +102,7 @@ func TestOpenCodeV2History(t *testing.T) {
 
 func TestOpenCodeV2Conversation(t *testing.T) {
 	events := make(chan string, 8)
+	var changedAgent, changedModel atomic.Bool
 	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		dir := r.URL.Query().Get("location[directory]")
 		switch r.Method + " " + r.URL.Path {
@@ -121,7 +123,23 @@ func TestOpenCodeV2Conversation(t *testing.T) {
 					return
 				}
 			}
-			json.NewEncoder(w).Encode(record{"data": record{"id": "ses_local", "location": record{"directory": dir}}})
+			json.NewEncoder(w).Encode(record{"data": record{"id": "ses_local", "location": record{"directory": dir}, "agent": "build", "model": record{"providerID": "local", "id": "fast"}}})
+		case "POST /api/session/ses_local/agent":
+			var body struct{ Agent string }
+			if json.NewDecoder(r.Body).Decode(&body) != nil || body.Agent != "plan" {
+				t.Error("wrong resumed agent")
+			}
+			changedAgent.Store(true)
+			w.WriteHeader(204)
+		case "POST /api/session/ses_local/model":
+			var body struct {
+				Model struct{ ProviderID, ID, Variant string }
+			}
+			if json.NewDecoder(r.Body).Decode(&body) != nil || body.Model.ProviderID != "fixture" || body.Model.ID != "alt/fast" || body.Model.Variant != "high" {
+				t.Error("wrong resumed model")
+			}
+			changedModel.Store(true)
+			w.WriteHeader(204)
 		case "GET /api/event":
 			w.Header().Set("Content-Type", "text/event-stream")
 			w.(http.Flusher).Flush()
@@ -158,6 +176,9 @@ func TestOpenCodeV2Conversation(t *testing.T) {
 				http.Error(w, "prompt", 400)
 				return
 			}
+			if body.Text == "again" && (!changedAgent.Load() || !changedModel.Load()) {
+				t.Error("sent prompt before applying resumed settings")
+			}
 			events <- body.Text
 			fmt.Fprint(w, `{"data":{}}`)
 		case "POST /api/session/ses_local/permission/perm_local/reply":
@@ -193,6 +214,10 @@ func TestOpenCodeV2Conversation(t *testing.T) {
 		t.Fatal(msg)
 	}
 	awaitProvider(t, c, id, "idle")
+	settings := record{"modeId": "plan", "modelId": "fixture/alt/fast", "thinkingOptionId": "high"}
+	if got := rpc(t, c, record{"type": "agent.config.apply.request", "agentId": id, "config": settings}, "agent.config.apply.response"); got["accepted"] != true {
+		t.Fatal(got)
+	}
 	message(t, c, id, "second", "again", "queue")
 	awaitProvider(t, c, id, "idle")
 	rows := f.ok("agent", "logs", id)["entries"].([]any)
