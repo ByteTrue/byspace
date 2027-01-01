@@ -476,7 +476,23 @@ func (a *access) timeline(r agentRead) (result, error) {
 		}
 		return result{"epoch": epoch, "seq": n}
 	}
-	out := result{"agentId": id, "agent": s, "mergeWindow": r.MergeWindow, "entries": entries, "direction": r.Direction, "projection": r.Projection, "epoch": epoch, "reset": reset, "gap": false, "staleCursor": reset, "window": result{"minSeq": minSeq, "maxSeq": maxSeq, "nextSeq": maxSeq + 1}, "startCursor": cursor(first), "endCursor": cursor(high), "hasOlder": first > minSeq, "hasNewer": high > 0 && high < maxSeq, "totalCount": total, "error": nil}
+	hasOlder, hasNewer := first > minSeq, high > 0 && high < maxSeq
+	if r.Projection == "projected" && total > 0 {
+		switch r.Direction {
+		case "after":
+			// An extended row keeps its anchor, but the page only covers new sequences.
+			// Even an empty page at the end still has earlier history.
+			hasOlder = low > minSeq
+			if first != 0 {
+				first = max(first, low)
+			}
+		case "before":
+			if first == 0 {
+				hasNewer = true
+			}
+		}
+	}
+	out := result{"agentId": id, "agent": s, "mergeWindow": r.MergeWindow, "entries": entries, "direction": r.Direction, "projection": r.Projection, "epoch": epoch, "reset": reset, "gap": false, "staleCursor": reset, "window": result{"minSeq": minSeq, "maxSeq": maxSeq, "nextSeq": maxSeq + 1}, "startCursor": cursor(first), "endCursor": cursor(high), "hasOlder": hasOlder, "hasNewer": hasNewer, "totalCount": total, "error": nil}
 	if len(retirements) > 0 {
 		out["retirements"] = retirements
 	}
