@@ -109,8 +109,8 @@ func piProfileDir(provider, home string) (string, error) {
 
 // Keep transcript discovery and resume scoped to the same account as the CLI.
 // A workspace must not be able to redirect an import to an unrelated directory.
-func transcriptRoot(provider, instance, managed string) (string, error) {
-	if instance != provider {
+func transcriptRoot(provider string, isolated bool, managed string) (string, error) {
+	if isolated {
 		if provider == "claude" {
 			return filepath.Join(managed, ".claude", "projects"), nil
 		}

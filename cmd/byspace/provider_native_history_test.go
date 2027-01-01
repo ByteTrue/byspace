@@ -9,6 +9,9 @@ import (
 
 func TestNativeHistory(t *testing.T) {
 	f, c := toolFixture(t, "pi", "omp", "claude", "opencode")
+	if err := os.WriteFile(filepath.Join(filepath.Dir(f.home), "expect-host-home"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
 	rpc(t, c, record{"type": "set_daemon_config_request", "config": record{"providers": record{"omp": record{"enabled": true}}}}, "set_daemon_config_response")
 	w := rpc(t, c, record{"type": "workspace.create.request", "source": record{"kind": "managed_directory"}}, "workspace.create.response")["workspace"].(record)
 	cwd := w["workspaceDirectory"].(string)
@@ -57,6 +60,22 @@ func TestNativeHistory(t *testing.T) {
 			listed := rpc(t, c, req, "fetch_recent_provider_sessions_response")
 			if len(listed["entries"].([]any)) != 1 || listed["entries"].([]any)[0].(record)["providerHandleId"] != handle {
 				t.Fatal(listed)
+			}
+			copyID := provider + "-copy"
+			copyCfg := record{"extends": provider, "label": "Copy", "enabled": true}
+			rpc(t, c, record{"type": "set_daemon_config_request", "config": record{"providers": record{copyID: copyCfg}}}, "set_daemon_config_response")
+			req["providers"] = []string{copyID}
+			copyList := rpc(t, c, req, "fetch_recent_provider_sessions_response")
+			if entries := copyList["entries"].([]any); len(entries) != 1 || entries[0].(record)["providerHandleId"] != handle || entries[0].(record)["providerId"] != copyID {
+				t.Fatal("unconfigured copy lost CLI history", copyList)
+			}
+			if rows, _ := f.ok("provider", "models", copyID)["models"].([]any); len(rows) == 0 {
+				t.Fatal(copyID, "no models")
+			}
+			if provider == "opencode" || provider == "claude" {
+				if err := f.cmd("provider", "login", copyID).Run(); err != nil {
+					t.Fatal(copyID, err)
+				}
 			}
 			imp := record{"type": "import_agent_request", "providerId": provider, "workspaceId": w["id"], "cwd": cwd, "providerHandleId": "206de4b8-ab74-42f2-a497-9b83d889366b"}
 			if out := rpc(t, c, imp, "status"); out["status"] != "agent_create_failed" {

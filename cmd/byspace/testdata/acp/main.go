@@ -12,6 +12,9 @@ type obj = map[string]any
 
 func main() {
 	name := strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe")
+	if _, err := os.Stat(filepath.Join(filepath.Dir(os.Args[0]), "expect-host-home")); err == nil && os.Getenv("HOME") != filepath.Dir(os.Args[0]) {
+		os.Exit(78)
+	}
 	if len(os.Args) > 1 {
 		args := strings.Join(os.Args[1:], " ")
 		if args == "auth login" && (name == "claude" || name == "opencode") {

@@ -139,7 +139,7 @@ func (a *access) toolEntries(cwd string) []result {
 			row["defaultModeId"] = "onRequest"
 			row["modes"] = museModes
 		}
-		if providerLogin[tool.id] != nil && cfg["command"] == nil && len(object(cfg["env"])) == 0 {
+		if providerLogin[tool.id] != nil && cfg["enabled"] != false && supportedToolSettings(tool.id, cfg) && cfg["command"] == nil && len(object(cfg["env"])) == 0 {
 			row["signInCommand"] = "byspace provider login " + id
 		}
 		if modes, mode, ok := nativeModes(tool.id); ok {

@@ -25,7 +25,7 @@ type openCodeServer struct {
 	users              int
 }
 
-func (pool *openCodeServers) acquire(ctx, parent context.Context, path, home, cwd, instance string) (*codexProcess, error) {
+func (pool *openCodeServers) acquire(ctx, parent context.Context, path, home, cwd string) (*codexProcess, error) {
 	pool.mu.Lock()
 	defer pool.mu.Unlock()
 	if pool.running == nil {
@@ -42,7 +42,7 @@ func (pool *openCodeServers) acquire(ctx, parent context.Context, path, home, cw
 	}
 	if server == nil {
 		var e error
-		server, e = startOpenCode(ctx, parent, path, home, instance)
+		server, e = startOpenCode(ctx, parent, path, home)
 		if e != nil {
 			return nil, e
 		}
@@ -65,7 +65,7 @@ func (pool *openCodeServers) acquire(ctx, parent context.Context, path, home, cw
 	}), nil
 }
 
-func startOpenCode(ctx, parent context.Context, path, home, instance string) (*openCodeServer, error) {
+func startOpenCode(ctx, parent context.Context, path, home string) (*openCodeServer, error) {
 	if e := prepareToolHome(home); e != nil {
 		return nil, e
 	}
@@ -80,7 +80,7 @@ func startOpenCode(ctx, parent context.Context, path, home, instance string) (*o
 	s := &openCodeServer{endpoint: "http://" + addr, password: newAgentID(), cancel: cancel, done: make(chan struct{})}
 	cmd := exec.CommandContext(run, path, "serve", "--hostname", "127.0.0.1", "--port", port)
 	cmd.Dir = home
-	cmd.Env = append(providerEnv("opencode", instance, home), "OPENCODE_SERVER_PASSWORD="+s.password, "OPENCODE_DISABLE_AUTOUPDATE=true", "OPENCODE_DISABLE_DEFAULT_PLUGINS=true", "OPENCODE_DISABLE_PROJECT_CONFIG=true", `OPENCODE_CONFIG_CONTENT={"permission":"ask","plugin":[]}`)
+	cmd.Env = append(providerEnv("opencode", false, home), "OPENCODE_SERVER_PASSWORD="+s.password, "OPENCODE_DISABLE_AUTOUPDATE=true", "OPENCODE_DISABLE_DEFAULT_PLUGINS=true", "OPENCODE_DISABLE_PROJECT_CONFIG=true", `OPENCODE_CONFIG_CONTENT={"permission":"ask","plugin":[]}`)
 	stdout, e := cmd.StdoutPipe()
 	if e != nil {
 		cancel()

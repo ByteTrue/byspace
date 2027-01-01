@@ -71,7 +71,7 @@ func fetchUsage(ctx context.Context, home, id, instance, profile string, account
 	}
 	cmd := exec.CommandContext(ctx, command, args...)
 	cmd.Dir = dir
-	cmd.Env = append(providerEnv(id, instance, dir), "NO_COLOR=1")
+	cmd.Env = append(providerEnv(id, false, dir), "NO_COLOR=1")
 	if cmd.Err != nil {
 		return unavailable(command + " CLI not installed")
 	}

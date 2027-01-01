@@ -30,7 +30,7 @@ func (a *access) codexInstance(id string) bool {
 				return false
 			}
 		}
-		if dir := object(cfg["instanceSettings"])["codexHome"]; dir != nil && object(dir)["mode"] != "managed" {
+		if !supportedToolSettings("codex", cfg) {
 			return false
 		}
 	}

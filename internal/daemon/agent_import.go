@@ -135,7 +135,7 @@ func (a *access) providerHistory(p *peer, r agentRead, raw []byte) {
 	localPeer := p.localConnection()
 	localList := !importing && localPeer && p.account == a.data.Accounts[0].ID && a.caller(p).can("workspace.write") && !req.NewWorkspace && thread == ""
 	all := localList && req.Cwd == "" && req.WorkspaceID == "" && len(req.Providers) == 1
-	staticPi := localList && provider == "pi" && custom && tool.id == "pi"
+	staticPi := localList && custom && tool.id == "pi"
 	var workspace string
 	var scope map[string]bool
 	if all && staticPi {
@@ -208,7 +208,7 @@ func (a *access) providerHistory(p *peer, r agentRead, raw []byte) {
 		var list result
 		if localHistory {
 			var root string
-			root, err = transcriptRoot(tool.id, provider, toolHome(a.home, provider))
+			root, err = transcriptRoot(tool.id, isolatedTool(cfg), toolHome(a.home, provider))
 			if err == nil {
 				list, items, nativeHandle, err = localToolHistory(ctx, root, tool.id, req.Cwd, thread, scope)
 			}

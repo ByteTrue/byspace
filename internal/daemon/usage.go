@@ -71,7 +71,7 @@ func (a *access) configureUsage(live *config.Live) {
 				source = "codex"
 				label = "Codex"
 			} else if tool, cfg, ok := a.resolveTool(id); ok {
-				if cfg["command"] != nil || len(object(cfg["env"])) != 0 || object(a.sessions.instances[id])["enabled"] == false {
+				if cfg["command"] != nil || len(object(cfg["env"])) != 0 || !supportedToolSettings(tool.id, cfg) || cfg["enabled"] == false {
 					continue
 				}
 				source, label = tool.id, tool.label

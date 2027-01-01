@@ -33,7 +33,7 @@ func LoginProvider(ctx context.Context, home, id string, out, stderr io.Writer) 
 	}
 	tool, cfg, ok := a.resolveTool(id)
 	argv := providerLogin[tool.id]
-	if !ok || cfg["enabled"] == false || cfg["command"] != nil || len(object(cfg["env"])) != 0 || len(argv) == 0 {
+	if !ok || cfg["enabled"] == false || cfg["command"] != nil || len(object(cfg["env"])) != 0 || len(argv) == 0 || !supportedToolSettings(tool.id, cfg) {
 		return errors.New("No supported interactive login for this provider")
 	}
 	dir := toolHome(home, id)
@@ -41,7 +41,7 @@ func LoginProvider(ctx context.Context, home, id string, out, stderr io.Writer) 
 		return e
 	}
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
-	cmd.Dir, cmd.Env = dir, providerEnv(tool.id, id, dir)
+	cmd.Dir, cmd.Env = dir, providerEnv(tool.id, isolatedTool(cfg), dir)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, out, stderr
 	return cmd.Run()
 }
@@ -139,7 +139,7 @@ func (a *access) updateTool(p *peer, id string, out result) {
 		err := prepareToolHome(dir)
 		if err == nil {
 			cmd := exec.CommandContext(ctx, path, providerUpdates[id]...)
-			cmd.Dir, cmd.Env = dir, providerEnv(tool.id, id, dir)
+			cmd.Dir, cmd.Env = dir, providerEnv(tool.id, isolatedTool(cfg), dir)
 			err = cmd.Run()
 		}
 		a.mu.Lock()
@@ -186,8 +186,49 @@ func hostToolEnv(id string) []string {
 	return env
 }
 
-func providerEnv(id, instance, home string) []string {
-	if id == instance {
+func supportedToolSettings(id string, cfg result) bool {
+	settings := object(cfg["instanceSettings"])
+	if settings == nil {
+		return cfg["instanceSettings"] == nil
+	}
+	// Never fall back to the host login when another credential source,
+	// endpoint or directory has been requested.
+	for key, value := range settings {
+		if id != "claude" && id != "codex" {
+			return false
+		}
+		switch key {
+		case "credentialSource":
+			if value != "cli_login" {
+				return false
+			}
+		case "baseUrl":
+			if value != "" {
+				return false
+			}
+		case "shareStaticConfig":
+			if value != false {
+				return false
+			}
+		case "configDir", "codexHome":
+			if (key == "configDir") != (id == "claude") || object(value)["mode"] != "managed" {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// A display name or model override does not select a separate CLI account.
+// Custom executables and environment overrides stay in their private home.
+func isolatedTool(cfg result) bool {
+	return cfg["command"] != nil || len(object(cfg["env"])) != 0 || object(cfg["instanceSettings"])["configDir"] != nil
+}
+
+func providerEnv(id string, isolated bool, home string) []string {
+	if !isolated {
 		env := hostToolEnv(id)
 		switch id {
 		case "claude":

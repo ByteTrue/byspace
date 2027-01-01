@@ -46,7 +46,7 @@ func (a *access) providerLaunch(id string) (launchProvider, error) {
 		}
 		home := toolHome(a.home, id)
 		return func(ctx context.Context, cwd string, s result) (*codexProcess, error) {
-			return a.sessions.openCode.acquire(ctx, a.sessions.ctx, path, home, cwd, id)
+			return a.sessions.openCode.acquire(ctx, a.sessions.ctx, path, home, cwd)
 		}, nil
 	}
 	protocol := "ACP"
@@ -54,10 +54,7 @@ func (a *access) providerLaunch(id string) (launchProvider, error) {
 		protocol = "MSP"
 	}
 	home := toolHome(a.home, id)
-	profile := id
-	if cfg["command"] != nil || len(object(cfg["env"])) != 0 {
-		profile = ""
-	}
+	managed := isolatedTool(cfg)
 	return func(parent context.Context, cwd string, session result) (*codexProcess, error) {
 		if e := prepareToolHome(home); e != nil {
 			return nil, e
@@ -69,7 +66,7 @@ func (a *access) providerLaunch(id string) (launchProvider, error) {
 		if _, _, native := nativeModes(tool.id); native {
 			wire = tool.id
 			var e error
-			root, e = transcriptRoot(tool.id, profile, home)
+			root, e = transcriptRoot(tool.id, managed, home)
 			if e != nil {
 				cancel()
 				return nil, e
@@ -83,7 +80,7 @@ func (a *access) providerLaunch(id string) (launchProvider, error) {
 		}
 		cmd := exec.CommandContext(ctx, path, args...)
 		cmd.Dir = cwd
-		cmd.Env = providerEnv(tool.id, profile, home)
+		cmd.Env = providerEnv(tool.id, managed, home)
 		for key, value := range object(cfg["env"]) {
 			cmd.Env = append(cmd.Env, key+"="+str(value))
 		}
@@ -99,7 +96,7 @@ func (a *access) providerLaunch(id string) (launchProvider, error) {
 // a provider through the network API never writes a grant or probes arbitrary
 // paths. A change to any argument or environment value invalidates the grant.
 func (a *access) toolPath(id string, tool providerTool, cfg result) (string, error) {
-	if len(array(cfg["disallowedTools"])) != 0 || len(object(cfg["instanceSettings"])) != 0 {
+	if len(array(cfg["disallowedTools"])) != 0 || !supportedToolSettings(tool.id, cfg) {
 		return "", errors.New("Unsupported tool restriction or instance settings")
 	}
 	if tool.id == "opencode" && id == tool.id && cfg["command"] == nil && len(object(cfg["env"])) == 0 {
