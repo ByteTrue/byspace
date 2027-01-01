@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strings"
 	"time"
 )
 
@@ -141,6 +142,16 @@ func (c *codexProcess) openThread(agent, options result) (result, error) {
 	params := result{"cwd": agent["cwd"], "approvalPolicy": "on-request", "sandbox": mode, "approvalsReviewer": "user"}
 	for k, v := range options {
 		params[k] = v
+	}
+	// Codex replaces developer_instructions when a thread override is sent.
+	// Resolve the active profile for this cwd and retain only its instructions.
+	if extra := strings.TrimSpace(str(params["developerInstructions"])); extra != "" {
+		resolved, _ := c.request("config/read", result{"cwd": agent["cwd"]}, nil)
+		if configured := strings.TrimSpace(str(object(resolved["config"])["developer_instructions"])); configured != "" {
+			params["developerInstructions"] = configured + "\n\n" + extra
+		}
+	} else {
+		delete(params, "developerInstructions")
 	}
 	if agent["model"] != nil {
 		params["model"] = agent["model"]

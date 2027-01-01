@@ -16,6 +16,7 @@ const agentSchema = providerChildrenSchema + hostSchema + subscriptionSchema + r
  CREATE TABLE IF NOT EXISTS creations(owner TEXT,kind TEXT,key TEXT,fingerprint BLOB NOT NULL,snapshot TEXT NOT NULL,PRIMARY KEY(owner,kind,key));
  CREATE TABLE IF NOT EXISTS agents(id TEXT PRIMARY KEY,workspace TEXT NOT NULL REFERENCES workspaces(id),seq INTEGER NOT NULL UNIQUE,snapshot TEXT NOT NULL);
  CREATE INDEX IF NOT EXISTS agents_by_workspace ON agents(workspace);
+ CREATE TABLE IF NOT EXISTS agent_instructions(agent TEXT PRIMARY KEY REFERENCES agents(id) ON DELETE CASCADE,prompt TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS removed_agents(id TEXT PRIMARY KEY, seq INTEGER UNIQUE);
  CREATE VIEW IF NOT EXISTS agent_directory AS SELECT id,seq FROM agents UNION ALL SELECT id,seq FROM removed_agents;
  CREATE TABLE IF NOT EXISTS agent_events(agent TEXT REFERENCES agents(id),seq INTEGER,entry TEXT NOT NULL,PRIMARY KEY(agent,seq));
@@ -73,6 +74,10 @@ type historyImport struct {
 }
 
 func (a *access) saveAgentState(s, item result, register bool, retireFrom int, notify bool, imported *historyImport) error {
+	return a.writeAgentState(s, item, register, retireFrom, notify, imported, "")
+}
+
+func (a *access) writeAgentState(s, item result, register bool, retireFrom int, notify bool, imported *historyImport, profilePrompt string) error {
 	tx, e := a.db.Begin()
 	if e != nil {
 		return e
@@ -144,6 +149,13 @@ func (a *access) saveAgentState(s, item result, register bool, retireFrom int, n
 	}
 	if n, _ := res.RowsAffected(); n != 1 {
 		return sql.ErrNoRows
+	}
+	// Store only the agent's own prompt. Host preferences, Codex config and
+	// per-turn skill content are resolved again and never enter the snapshot.
+	if register && profilePrompt != "" {
+		if _, e = tx.Exec("INSERT INTO agent_instructions(agent,prompt) VALUES(?,?)", s["id"], profilePrompt); e != nil {
+			return e
+		}
 	}
 	if imported != nil {
 		if e = imported.writeRows(tx, s); e != nil {

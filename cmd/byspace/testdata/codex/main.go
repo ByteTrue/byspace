@@ -43,6 +43,7 @@ func main() {
 		}
 	}
 	var launch obj
+	var instructions string
 	var behavior string
 	dec, enc := json.NewDecoder(os.Stdin), json.NewEncoder(os.Stdout)
 	for {
@@ -79,13 +80,20 @@ func main() {
 			if req.Params["threadId"] != "test-thread" || req.Method == "thread/goal/set" && req.Params["status"] != "paused" {
 				return
 			}
+		case "config/read":
+			cwd, _ := os.Getwd()
+			if req.Params["cwd"] == cwd {
+				out["result"] = obj{"config": obj{"developer_instructions": "Configured locally."}}
+			}
 		case "thread/resume":
+			instructions, _ = req.Params["developerInstructions"].(string)
 			out["result"] = obj{"thread": obj{"id": req.Params["threadId"]}}
 			if req.Params["threadId"] == "0d396364-6d69-4d42-9139-5d2fc4a2899b" {
 				out["result"] = obj{"thread": obj{"id": req.Params["threadId"], "name": "Native Codex title"}, "model": "qa-import", "reasoningEffort": "high"}
 			}
 		case "thread/start":
 			launch = req.Params
+			instructions, _ = req.Params["developerInstructions"].(string)
 			out["result"] = obj{"thread": obj{"id": "test-thread"}}
 		case "":
 			if req.ID == float64(71) {
@@ -247,6 +255,16 @@ func main() {
 				args["turnId"] = "tools"
 				args["callId"] = "local-call"
 				enc.Encode(obj{"id": 71, "method": "item/tool/call", "params": args})
+				continue
+			}
+			if behavior == "check instructions" {
+				reply := "missing instructions"
+				if strings.HasPrefix(instructions, "Configured locally.") && strings.Contains(instructions, "Fresh host setting.") && strings.Count(instructions, "Assigned profile.") == 1 && !strings.Contains(instructions, "Old host setting.") {
+					reply = "instructions preserved"
+				}
+				enc.Encode(obj{"id": req.ID, "result": obj{"turn": obj{"id": "verify"}}})
+				enc.Encode(obj{"method": "item/agentMessage/delta", "params": obj{"itemId": "verified", "delta": reply}})
+				enc.Encode(obj{"method": "turn/completed", "params": obj{"turn": obj{"id": "verify", "status": "completed"}}})
 				continue
 			}
 			if behavior == "background" || behavior == "complete" || behavior == "long" {

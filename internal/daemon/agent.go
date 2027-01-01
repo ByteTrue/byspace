@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"maps"
 	"regexp"
@@ -83,6 +84,13 @@ func (a *access) runAgent(run *agentRun, register bool, ready func(error)) {
 	if a.sessions.ctx.Err() != nil || a.sessions.running[id] != nil {
 		ready(errors.New("Agent busy"))
 		return
+	}
+	if !register && run.systemPrompt == "" {
+		err := a.db.QueryRow("SELECT prompt FROM agent_instructions WHERE agent=?", id).Scan(&run.systemPrompt)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			ready(errors.New("Cannot load agent instructions"))
+			return
+		}
 	}
 	provider := str(run.agent["provider"])
 	run.usageGrant = a.usage[provider]
@@ -202,7 +210,7 @@ func (a *access) runAgent(run *agentRun, register bool, ready func(error)) {
 			if proc.handle != "" {
 				object(s["persistence"])["nativeHandle"] = proc.handle
 			}
-			err = a.commitAgent(s, nil, true)
+			err = a.writeAgentState(s, nil, true, 0, true, nil, run.systemPrompt)
 			if err != nil {
 				s["persistence"] = nil
 			} else if run.registered != nil {

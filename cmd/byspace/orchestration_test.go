@@ -25,6 +25,29 @@ func TestAgentPreferences(t *testing.T) {
 		}
 	}
 }
+func TestAgentProfileResume(t *testing.T) {
+	f, addr := codexFixture(t)
+	c, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	set := func(prompt string) {
+		rpc(t, c, record{"type": "set_daemon_config_request", "config": record{"appendSystemPrompt": prompt}}, "set_daemon_config_response")
+	}
+	set("Old host setting.")
+	req := record{"type": "agent.create.request", "config": record{"provider": "codex", "cwd": t.TempDir(), "systemPrompt": "Assigned profile."}, "initialPrompt": "complete"}
+	agent := rpc(t, c, req, "agent.create.response")["agent"].(record)
+	id := agent["id"].(string)
+	waitAgentTool(t, c, id, "idle")
+	if _, ok := agent["systemPrompt"]; ok {
+		t.Fatal("private instructions in public snapshot")
+	}
+	set("Fresh host setting.")
+	addr = f.ok("restart")["listen"].(string)
+	c, _ = invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	message(t, c, id, "verify", "check instructions", "queue")
+	if got := waitAgentTool(t, c, id, "idle")["lastMessage"]; got != "instructions preserved" {
+		t.Fatalf("resume: %v", got)
+	}
+}
+
 func TestAgentSkills(t *testing.T) {
 	f, addr := codexFixture(t)
 	c, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
