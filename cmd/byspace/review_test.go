@@ -151,32 +151,7 @@ func TestReviewForge(t *testing.T) {
 	if out := read(); out["status"] != nil || out["forge"] == "github" || out["githubFeaturesEnabled"] != false {
 		t.Fatal(out)
 	}
-	if runtime.GOOS == "windows" {
-		t.Skip("Isolated POSIX CLI fixture")
-	}
-	// Install stand-ins only in the disposable daemon PATH.
-	bin := filepath.Dir(f.home)
-	for _, name := range []string{"gh", "glab", "tea"} {
-		if e := os.WriteFile(filepath.Join(bin, name), []byte(`#!/bin/sh
-case "$*" in
-"api --hostname github.com repos/demo/repo/check-runs/7") echo '{"id":7,"head_sha":"abc","name":"unit","status":"completed","conclusion":"failure","output":{"summary":"Tests failed"}}' ;;
-"api --hostname github.com repos/demo/repo/issues/8/comments?per_page=100") echo '[{"id":4,"user":{"login":"demo"},"body":"Check tests","created_at":"2026-03-01T00:00:00Z"}]' ;;
-"api --hostname github.com repos/demo/repo/pulls/8/reviews?per_page=100"|"api --hostname github.com repos/demo/repo/pulls/8/comments?per_page=100") echo '[]' ;;
-"login list -o json") echo '[{"name":"local","url":"https://gitea.com"},{"name":"test","url":"https://forgejo.invalid"}]' ;;
-"pr list --repo github.com/demo/repo "*) echo '[{"number":8,"title":"Demo","url":"https://github.com/demo/repo/pull/8","state":"OPEN","baseRefName":"trunk","headRefName":"topic","headRefOid":"abc","mergeable":"MERGEABLE","statusCheckRollup":[{"name":"unit","status":"COMPLETED","conclusion":"FAILURE","detailsUrl":"https://github.com/demo/repo/actions/runs/2/job/7"}]}]' ;;
-"api --hostname gitlab.com projects/demo%2Frepo/merge_requests?"*) echo '[{"iid":8,"title":"Demo","web_url":"https://gitlab.com/demo/repo/-/merge_requests/8","state":"opened","source_branch":"topic","target_branch":"trunk","sha":"abc","head_pipeline":{"status":"success"}}]' ;;
-"api --login "*" repos/demo/repo/pulls?"*) host=gitea.com; if [ "$3" = test ];then host=forgejo.invalid;fi; echo '[{"number":8,"title":"Demo","html_url":"https://'$host'/demo/repo/pulls/8","state":"open","base":{"ref":"trunk"},"head":{"ref":"topic","sha":"abc","repo":{"full_name":"demo/repo"}}}]' ;;
-"api --login "*" repos/demo/repo/commits/abc/status") echo '{"statuses":[]}' ;;
-*) exit 1 ;;
-esac
-`), 0700); e != nil {
-			t.Fatal(e)
-		}
-	}
-	f.ok("stop")
-	f.env = append(f.env, "PATH="+bin+":"+filepath.Dir(mustGit(t)))
-	f.addr = f.ok("start")["listen"].(string)
-	f.c = f.connect()
+	f.installForge("read")
 	for brand, host := range map[string]string{"github": "github.com", "gitlab": "gitlab.com", "gitea": "gitea.com", "forgejo": "forgejo.invalid"} {
 		remote := "https://" + host + "/demo/repo.git"
 		f.git("remote", "set-url", "origin", remote)
@@ -209,6 +184,33 @@ esac
 		}
 	}
 }
+func (f *worktreeFixture) installForge(scenario string) string {
+	f.Helper()
+	bin := filepath.Dir(f.home)
+	suffix := ""
+	if runtime.GOOS == "windows" {
+		suffix = ".exe"
+	}
+	exe := filepath.Join(bin, "gh"+suffix)
+	if b, err := exec.Command("go", "build", "-o", exe, "./testdata/forge").CombinedOutput(); err != nil {
+		f.Fatalf("build offline forge: %s %v", b, err)
+	}
+	for _, n := range []string{"glab", "tea"} {
+		if err := os.Link(exe, filepath.Join(bin, n+suffix)); err != nil {
+			f.Fatal(err)
+		}
+	}
+	for name, v := range map[string]string{"scenario": scenario, "head": f.git("rev-parse", "HEAD")} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(v), 0600); err != nil {
+			f.Fatal(err)
+		}
+	}
+	f.ok("stop")
+	f.env = append(f.env, "PATH="+bin+string(os.PathListSeparator)+filepath.Dir(mustGit(f.T)))
+	f.addr = f.ok("start")["listen"].(string)
+	f.c = f.connect()
+	return bin
+}
 func mustGit(t *testing.T) string {
 	p, e := exec.LookPath("git")
 	if e != nil {
@@ -217,23 +219,16 @@ func mustGit(t *testing.T) string {
 	return p
 }
 func TestReviewAutoArchive(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("isolated POSIX forge fixture")
-	}
 	f := newWorktreeFixture(t)
 	remote := "https://github.com/demo/repo.git"
 	f.git("remote", "add", "origin", remote)
 	w := f.create(record{"kind": "worktree", "cwd": f.root, "action": "branch-off", "branchName": "topic", "refName": "trunk", "worktreeSlug": "review"})
 	dir := w["workspaceDirectory"].(string)
-	bin := filepath.Dir(f.home)
-	f.ok("stop")
-	f.env = append(f.env, "PATH="+bin+":"+filepath.Dir(mustGit(t)))
-	f.addr = f.ok("start")["listen"].(string)
-	f.c = f.connect()
+	bin := f.installForge("merged")
 	f.approveGit(dir, remote, "github", "read", "archive")
 	read := func(check, sha string) {
 		body := fmt.Sprintf(`[{"number":8,"title":"Demo","url":"https://github.com/demo/repo/pull/8","state":"MERGED","baseRefName":"trunk","headRefName":"topic","headRefOid":"%s","isCrossRepository":false,"statusCheckRollup":%s}]`, sha, check)
-		if e := os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\necho '"+body+"'\n"), 0700); e != nil {
+		if e := os.WriteFile(filepath.Join(bin, "pull.json"), []byte(body), 0600); e != nil {
 			t.Fatal(e)
 		}
 		out := f.checkout("checkout_pr_status_request", dir, nil)
@@ -265,34 +260,12 @@ func TestReviewAutoArchive(t *testing.T) {
 	t.Fatal("clean merged worktree not archived")
 }
 func TestReviewAuthorizedForgeActions(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("POSIX fixture")
-	}
 	f := newWorktreeFixture(t)
 	f.create(record{"kind": "directory", "path": f.root})
 	f.git("switch", "-c", "topic")
 	remote := "https://github.com/demo/repo.git"
 	f.git("remote", "add", "origin", remote)
-	bin := filepath.Dir(f.home)
-	head := f.git("rev-parse", "HEAD")
-	script := fmt.Sprintf(`#!/bin/sh
-case "$*" in
-"pr list --repo github.com/demo/repo "*)
- if [ -e "$HOME/created" ];then
- echo '[{"number":8,"title":"Demo","url":"https://github.com/demo/repo/pull/8","state":"OPEN","baseRefName":"trunk","headRefName":"topic","headRefOid":"%s","isCrossRepository":false,"mergeable":"MERGEABLE","statusCheckRollup":[{"name":"unit","status":"COMPLETED","conclusion":"SUCCESS"}]}]'
- else echo '[]';fi;;
-"pr create --repo github.com/demo/repo --head topic --base trunk --title Demo --body Details") echo ok > "$HOME/created";echo https://github.com/demo/repo/pull/8;;
-"pr merge 8 --repo github.com/demo/repo --squash --match-head-commit %s") exit 0;;
-*) exit 1;;
-esac
-`, head, head)
-	if e := os.WriteFile(filepath.Join(bin, "gh"), []byte(script), 0700); e != nil {
-		t.Fatal(e)
-	}
-	f.ok("stop")
-	f.env = append(f.env, "PATH="+bin+":"+filepath.Dir(mustGit(t)))
-	f.addr = f.ok("start")["listen"].(string)
-	f.c = f.connect()
+	f.installForge("actions")
 	f.approveGit(f.root, remote, "github", "read", "create", "merge")
 	got := f.checkout("checkout_pr_create_request", f.root, record{"title": "Demo", "body": "Details", "baseRef": "trunk"})
 	if got["number"] != float64(8) || got["error"] != nil {
@@ -335,21 +308,11 @@ func TestReviewSync(t *testing.T) {
 }
 
 func TestReviewRefreshDoesNotBlock(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("POSIX fixture")
-	}
 	f := newWorktreeFixture(t)
 	f.create(record{"kind": "directory", "path": f.root})
 	remote := "https://github.com/demo/repo.git"
 	f.git("remote", "add", "origin", remote)
-	bin := filepath.Dir(f.home)
-	if e := os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\necho waiting > \"$HOME/waiting\"\nwhile [ ! -e \"$HOME/release\" ];do /bin/sleep 0.05;done\necho '[]'\n"), 0700); e != nil {
-		t.Fatal(e)
-	}
-	f.ok("stop")
-	f.env = append(f.env, "PATH="+bin+":"+filepath.Dir(mustGit(t)))
-	f.addr = f.ok("start")["listen"].(string)
-	f.c = f.connect()
+	bin := f.installForge("slow")
 	f.approveGit(f.root, remote, "github", "read")
 	rpc(t, f.c, record{"type": "session.events.set_subscription.request", "events": []string{"checkout_status_update"}}, "session.events.set_subscription.response")
 	send(t, f.c, record{"type": "session", "message": record{"type": "checkout.refresh.request", "cwd": f.root, "requestId": "refresh"}})
