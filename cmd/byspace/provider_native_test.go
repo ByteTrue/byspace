@@ -6,6 +6,40 @@ import (
 	"testing"
 )
 
+func TestCopiedCatalogRestart(t *testing.T) {
+	f, c := toolFixture(t, "pi")
+	edit := record{"providers": record{"pi-work": record{"extends": "pi", "label": "Work"}}}
+	rpc(t, c, record{"type": "set_daemon_config_request", "config": edit}, "set_daemon_config_response")
+	f.ok("provider", "models", "pi-work")
+	check := func(want int) {
+		t.Helper()
+		f.ok("stop")
+		f.ok("start")
+		seen := false
+		for _, v := range f.ok("provider", "ls")["entries"].([]any) {
+			row := v.(record)
+			models, _ := row["models"].([]any)
+			switch row["provider"] {
+			case "pi-work":
+				seen = true
+				if len(models) != want || want > 0 && models[0].(record)["provider"] != "pi-work" {
+					t.Fatal("copy catalog", row)
+				}
+			case "pi":
+				if len(models) != 0 {
+					t.Fatal("copy leaked into default", row)
+				}
+			}
+		}
+		if !seen {
+			t.Fatal("copy missing")
+		}
+	}
+	check(1)
+	f.env = append(f.env, "PI_CODING_AGENT_DIR="+t.TempDir())
+	check(0)
+}
+
 func TestNativeCatalogRestart(t *testing.T) {
 	f, _ := toolFixture(t, "pi")
 	f.ok("provider", "models", "pi")

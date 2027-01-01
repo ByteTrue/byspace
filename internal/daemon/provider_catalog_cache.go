@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-// One last successful snapshot per built-in tool. Never cache workspace
+// One last successful snapshot per installed CLI instance. Never cache workspace
 // catalogs, custom commands, external endpoints, credentials or CLI output.
 const catalogSchema = `CREATE TABLE IF NOT EXISTS provider_catalogs(
  provider TEXT PRIMARY KEY, fingerprint BLOB NOT NULL, fetched INTEGER NOT NULL, catalog BLOB NOT NULL);`
@@ -24,7 +24,7 @@ type savedCatalog struct {
 
 func (a *access) catalogFingerprint(id string) []byte {
 	tool, cfg, ok := a.resolveTool(id)
-	if !ok || tool.id != id || id == "hoplite" || cfg["enabled"] == false || isolatedTool(cfg) {
+	if !ok || tool.id == "hoplite" || tool.id == "acp" || cfg["enabled"] == false || isolatedTool(cfg) {
 		return nil
 	}
 	path, err := a.toolPath(id, tool, cfg)
@@ -37,7 +37,10 @@ func (a *access) catalogFingerprint(id string) []byte {
 	}
 	h := sha256.New()
 	fmt.Fprintf(h, "1\x00%s\x00%d\x00%d", path, info.Size(), info.ModTime().UnixNano())
-	for _, entry := range hostToolEnv(id) {
+	if tool.id != id {
+		fmt.Fprintf(h, "\x00%s\x00%s\x00%s", tool.id, id, profileGeneration(cfg))
+	}
+	for _, entry := range hostToolEnv(tool.id) {
 		key, _, _ := strings.Cut(entry, "=")
 		switch key {
 		case "TEMP", "TMP", "TMPDIR", "PATH":
@@ -58,9 +61,9 @@ func (a *access) catalogFingerprint(id string) []byte {
 			}
 		}
 	}
-	switch id {
+	switch tool.id {
 	case "pi", "omp":
-		dir, err := piProfileDir(id, home)
+		dir, err := piProfileDir(tool.id, home)
 		if err != nil || !filepath.IsAbs(dir) {
 			return nil
 		}
@@ -95,8 +98,16 @@ func (a *access) saveToolCatalog(id string, c toolCatalog) {
 
 func (a *access) restoreToolCatalogs() {
 	// A cache miss never launches a provider or prevents the daemon starting.
+	ids := make([]string, 0, len(providerTools)+len(a.sessions.instances))
 	for _, tool := range providerTools {
-		id := tool.id
+		ids = append(ids, tool.id)
+	}
+	for id := range a.sessions.instances {
+		if !registeredProvider(id) {
+			ids = append(ids, id)
+		}
+	}
+	for _, id := range ids {
 		var raw []byte
 		var fingerprint []byte
 		if a.db.QueryRow("SELECT fingerprint,catalog FROM provider_catalogs WHERE provider=? AND fetched>=? AND length(catalog)<=?", id, time.Now().Add(-24*time.Hour).Unix(), 4<<20).Scan(&fingerprint, &raw) != nil {
