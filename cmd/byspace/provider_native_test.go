@@ -133,6 +133,49 @@ func TestPiCompactionCommands(t *testing.T) {
 	}
 }
 
+func TestPiSteerPreservesNewRequest(t *testing.T) {
+	_, c := toolFixture(t, "pi")
+	id := toolConversation(t, c, "pi", "hold")["agent"].(record)["id"].(string)
+	if r := message(t, c, id, "late", "late request", "steer"); r["disposition"] != "steered" {
+		t.Fatal(r)
+	}
+	pending := awaitProvider(t, c, id, "permission")["pendingPermissions"].([]any)[0].(record)
+	send(t, c, record{"type": "session", "message": record{"type": "agent_permission_response", "agentId": id, "requestId": pending["id"], "response": record{"behavior": "deny"}}})
+	if msg := receive(t, c)["message"].(record); msg["type"] != "agent_permission_resolved" {
+		t.Fatal(msg)
+	}
+	awaitProvider(t, c, id, "idle")
+}
+
+func TestNativeSteerAndDeny(t *testing.T) {
+	f, c := toolFixture(t, "pi", "omp", "claude")
+	rpc(t, c, record{"type": "set_daemon_config_request", "config": record{"providers": record{"omp": record{"enabled": true}}}}, "set_daemon_config_response")
+	for _, name := range []string{"claude", "pi", "omp"} {
+		id := toolConversation(t, c, name, "hold")["agent"].(record)["id"].(string)
+		if r := message(t, c, id, "steer", "adjust", "steer"); r["disposition"] != "steered" {
+			t.Fatal(name, r)
+		}
+		awaitProvider(t, c, id, "idle")
+		if r := message(t, c, id, "steer", "adjust", "steer"); r["disposition"] != "steered" {
+			t.Fatal(name, r)
+		}
+		logs := f.ok("agent", "logs", id)["entries"].([]any)
+		if len(logs) != 3 || logs[2].(record)["item"].(record)["text"] != "Adjusted" {
+			t.Fatal(name, logs)
+		}
+		message(t, c, id, "ask", "permission", "queue")
+		awaitProvider(t, c, id, "permission")
+		if r := message(t, c, id, "deny", "deny pending", "steer"); r["disposition"] != "steered" {
+			t.Fatal(name, r)
+		}
+		awaitProvider(t, c, id, "idle")
+		logs = f.ok("agent", "logs", id)["entries"].([]any)
+		if logs[len(logs)-1].(record)["item"].(record)["text"] != "Denied" {
+			t.Fatal(name, logs)
+		}
+	}
+}
+
 func TestNativeReplyBoundaries(t *testing.T) {
 	f, c := toolFixture(t, "pi", "omp", "claude")
 	rpc(t, c, record{"type": "set_daemon_config_request", "config": record{"providers": record{"omp": record{"enabled": true}}}}, "set_daemon_config_response")

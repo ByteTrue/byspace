@@ -58,6 +58,20 @@ func servePi(name string) {
 		case "abort":
 			reply(nil)
 			enc.Encode(obj{"type": "agent_end"})
+		case "steer":
+			if m["message"] == "late request" {
+				enc.Encode(obj{"type": "extension_ui_request", "id": "request", "method": "confirm", "title": "Continue?"})
+				reply(nil)
+				continue
+			}
+			if m["message"] != "adjust" && m["message"] != "deny pending" {
+				return
+			}
+			reply(nil)
+			if m["message"] == "adjust" {
+				enc.Encode(obj{"type": "message_update", "assistantMessageEvent": obj{"type": "text_delta", "delta": "Adjusted"}})
+				enc.Encode(obj{"type": "agent_end"})
+			}
 		case "extension_ui_response":
 			if m["id"] != "request" || name == "omp" && m["value"] != "Deny" || name == "pi" && m["confirmed"] != false {
 				return

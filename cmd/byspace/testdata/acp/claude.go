@@ -59,6 +59,17 @@ func serveClaude() {
 			}
 			text := m["message"].(obj)["content"].([]any)[0].(obj)["text"]
 			switch text {
+			case "adjust":
+				if m["priority"] != "next" || m["uuid"] == nil {
+					return
+				}
+				finish("Adjusted")
+				continue
+			case "deny pending":
+				if m["priority"] != "next" || m["uuid"] == nil {
+					return
+				}
+				continue
 			case "split":
 				for _, mid := range []string{"first", "second"} {
 					enc.Encode(obj{"type": "stream_event", "session_id": id, "event": obj{"type": "message_start", "message": obj{"id": mid}}})

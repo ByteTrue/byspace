@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -51,7 +52,14 @@ func (r *agentRun) controlTurn(text string, done func(string)) {
 		}
 	case "claude":
 		if text != "" {
-			done("Claude does not support steering")
+			frame = result{"type": "user", "session_id": params["threadId"], "uuid": newAgentID(), "priority": "next", "parent_tool_use_id": nil,
+				"message": result{"role": "user", "content": []result{{"type": "text", "text": text}}}}
+			select {
+			case r.client.send <- frame:
+				done("")
+			default:
+				done("Provider unavailable")
+			}
 			return
 		}
 		frame = result{"type": "control_request", "request_id": c.id, "request": result{"subtype": "interrupt"}}
@@ -97,10 +105,24 @@ func (r *agentRun) finishControl(reason string) {
 	}
 }
 
-// OpenCode cannot steer a command. A question dismissal also ends the
-// current execution, so start a replacement only after interruption settles.
-func (r *agentRun) replaceOpenCodeSteer(m prompt) bool {
-	if r.client == nil || r.client.openCode == nil || !r.client.openCode.v2 || len(m.Attachments) > 0 {
+// A command that requires a fresh turn must wait for interruption to settle.
+// Dismissing an OpenCode question also ends the current execution.
+func (r *agentRun) replaceNativeSteer(m prompt) bool {
+	if r.client == nil || len(m.Attachments) > 0 {
+		return false
+	}
+	switch r.client.protocol {
+	case "pi", "omp":
+		name, _ := piSlash(m.Text)
+		return len(name) > 1 && name[0] == '/' && !strings.Contains(name[1:], "/")
+	case "claude":
+		name, _ := piSlash(m.Text)
+		switch name {
+		case "/rewind", "/clear", "/compact", "/context", "/debug", "/extra-usage", "/heapdump", "/init", "/loop", "/schedule", "/usage":
+			return true
+		}
+	}
+	if r.client.openCode == nil || !r.client.openCode.v2 {
 		return false
 	}
 	_, _, cmd := r.client.openCode.commandInput(m.Text)
@@ -200,10 +222,23 @@ func (a *access) dispatchPrompt(id, owner string, m prompt, done func(string)) {
 	}
 	run := &agentRun{delegated: m.SourceAgentID != "", a: a, agent: s, text: m.Text, receipt: m.Receipt, attachments: m.Attachments, messageID: m.MessageID, owner: *acct}
 	if active := a.sessions.running[id]; active != nil {
-		if m.ActiveTurnBehavior == "steer" && !active.replaceOpenCodeSteer(m) {
+		if m.ActiveTurnBehavior == "steer" && !active.replaceNativeSteer(m) {
 			if len(m.Attachments) > 0 || m.ProviderSwitch != nil {
 				done("Steer cannot change provider context")
 				return
+			}
+			// Capture only the requests visible when the user sent the
+			// message. The provider can ask a new question before its ack.
+			var superseded []string
+			if active.client != nil {
+				switch active.client.protocol {
+				case "pi", "omp", "claude":
+					for requestID, request := range active.pending {
+						if request.Method == "provider/permission" {
+							superseded = append(superseded, requestID)
+						}
+					}
+				}
 			}
 			ack := func(reason string) {
 				if reason == "" {
@@ -211,6 +246,14 @@ func (a *access) dispatchPrompt(id, owner string, m prompt, done func(string)) {
 					if a.commitAgent(active.agent, item, false) != nil {
 						done("Steer outcome unknown")
 						return
+					}
+					// Deny only after admission. A rejected steer leaves all
+					// existing approval requests available to the user.
+					for _, requestID := range superseded {
+						if _, pending := active.pending[requestID]; pending && !active.answer(nil, requestID, result{"behavior": "deny", "message": "The user sent a message instead of approving."}) {
+							done("Steer accepted but permission dismissal failed")
+							return
+						}
 					}
 				}
 				done(reason)
