@@ -75,6 +75,20 @@ describe.each([
   });
 });
 
+it("shows a run completed by the host without reopening Schedules", async () => {
+  const { host, connection } = await connectScheduleHost("schedule-completion");
+  const { result } = connection.render(() => useSchedules());
+  await waitFor(() => expect(scheduleIds(result.current)).toEqual(["first"]));
+  host.schedules = [{ ...heartbeat("first"), status: "completed", nextRunAt: null }];
+  await waitFor(
+    () => {
+      const state = result.current.loadState;
+      expect(state.status === "loaded" && state.data[0]?.status).toBe("completed");
+    },
+    { timeout: 7_000 },
+  );
+}, 10_000);
+
 describe("useHostSchedules", () => {
   it("keeps the agent's heartbeats selectable while the host is away", async () => {
     const serverId = "schedules-pill";

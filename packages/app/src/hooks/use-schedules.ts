@@ -19,9 +19,13 @@ export interface UseSchedulesResult extends AggregatedScheduleList {
   refetch: () => void;
 }
 
-/** Every host's schedules, read again each time a screen opens. */
+/** Refresh the open screen when a host runs a schedule without a local mutation. */
 export function useSchedules(): UseSchedulesResult {
-  return useScheduleList(useHosts(), { staleTimeMs: 5_000, refetchOnMount: "always" });
+  return useScheduleList(useHosts(), {
+    staleTimeMs: 5_000,
+    refetchOnMount: "always",
+    refetchInterval: 5_000,
+  });
 }
 
 /**
@@ -43,7 +47,7 @@ export function useHostSchedules(
 
 function useScheduleList(
   hosts: ReturnType<typeof useHosts>,
-  freshness: { staleTimeMs: number; refetchOnMount: true | "always" },
+  freshness: { staleTimeMs: number; refetchOnMount: true | "always"; refetchInterval?: number },
 ): UseSchedulesResult {
   const serverIds = useMemo(() => hosts.map((host) => host.serverId), [hosts]);
   const statuses = useHostRuntimeConnectionStatuses(serverIds);
