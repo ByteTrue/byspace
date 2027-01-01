@@ -27,7 +27,8 @@ export function toHighlightSegments(
   let cursor = 0;
   for (const range of ranges) {
     const start = Math.max(range.start, cursor);
-    const end = Math.min(start + range.length, text.length);
+    // Clipping the start must not move the original end onto unrelated text.
+    const end = Math.min(range.start + range.length, text.length);
     if (end <= start) continue;
     if (start > cursor) {
       segments.push({ start: cursor, text: text.slice(cursor, start), marked: false });

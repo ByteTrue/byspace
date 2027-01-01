@@ -35,6 +35,20 @@ describe("toHighlightSegments", () => {
     expect(marked("main", [{ start: 99, length: 4 }])).toBe("main");
   });
 
+  it("does not shift overlapping or repeated marks onto unrelated suffixes", () => {
+    expect(
+      marked("billing notes", [
+        { start: 0, length: 4 },
+        { start: 2, length: 5 },
+        { start: 2, length: 5 },
+      ]),
+    ).toBe("[bill][ing] notes");
+  });
+
+  it("clips a stale range at the left edge without extending the right edge", () => {
+    expect(marked("计划 draft", [{ start: -2, length: 4 }])).toBe("[计划] draft");
+  });
+
   it("does not let overlapping ranges duplicate characters", () => {
     expect(
       marked("billing", [

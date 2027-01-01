@@ -7,8 +7,13 @@ import {
 describe("projectDisplayNameFromProjectId", () => {
   it("shows owner and repo for GitHub remote ids", () => {
     expect(projectDisplayNameFromProjectId("remote:github.com/ByteTrue/byspace")).toBe(
-      "getpaseo/paseo",
+      "ByteTrue/byspace",
     );
+  });
+
+  it("keeps a root label and drops trailing separators from local folder names", () => {
+    expect(projectDisplayNameFromProjectId("/")).toBe("/");
+    expect(projectDisplayNameFromProjectId("C:\\work\\设计\\")).toBe("设计");
   });
 
   it("shows the trailing directory name for local projects", () => {
@@ -17,6 +22,11 @@ describe("projectDisplayNameFromProjectId", () => {
 });
 
 describe("projectIconPlaceholderLabelFromDisplayName", () => {
+  it("distinguishes an absent icon label from a root folder", () => {
+    expect(projectIconPlaceholderLabelFromDisplayName("   ")).toBe("");
+    expect(projectIconPlaceholderLabelFromDisplayName(" / ")).toBe("/");
+  });
+
   it("uses repo name instead of owner for GitHub-style display names", () => {
     expect(projectIconPlaceholderLabelFromDisplayName("getpaseo/paseo")).toBe("paseo");
   });
