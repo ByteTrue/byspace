@@ -77,8 +77,9 @@ func TestScriptRun(t *testing.T) {
 }
 
 func TestScriptService(t *testing.T) {
+	command := "echo $HOST/$BYSPACE_PORT/$BYSPACE_SERVICE_WEB_PORT; read input"
 	if runtime.GOOS == "windows" {
-		t.Skip("POSIX fixture")
+		command = "echo %HOST%/%BYSPACE_PORT%/%BYSPACE_SERVICE_WEB_PORT%& pause"
 	}
 	f := newWorktreeFixture(t)
 	held, e := net.Listen("tcp", "127.0.0.1:0")
@@ -87,7 +88,7 @@ func TestScriptService(t *testing.T) {
 	}
 	defer held.Close()
 	port := held.Addr().(*net.TCPAddr).Port
-	f.write("byspace.json", fmt.Sprintf(`{"worktree":{"servicePorts":{"range":"%d-%d"}},"scripts":{"web":{"type":"service","command":"echo $HOST/$BYSPACE_PORT/$BYSPACE_SERVICE_WEB_PORT; read input"}}}`, port, port))
+	f.write("byspace.json", fmt.Sprintf(`{"worktree":{"servicePorts":{"range":"%d-%d"}},"scripts":{"web":{"type":"service","command":%q}}}`, port, port, command))
 	w := f.create(record{"kind": "directory", "path": f.root})
 	f.approve("web")
 	if e := f.cmd("script", "start", "web", "--cwd", f.root).Run(); e == nil {
@@ -99,6 +100,7 @@ func TestScriptService(t *testing.T) {
 		t.Fatal(r)
 	}
 	id := r["terminalId"].(string)
+	defer f.cmd("terminal", "kill", id).Run()
 	if output := f.ok("terminal", "capture", id); output["lines"].([]any)[0] != fmt.Sprintf("127.0.0.1/%d/%d", port, port) {
 		t.Fatal(output)
 	}
@@ -208,11 +210,12 @@ func TestScriptSetupApprovedAtCreation(t *testing.T) {
 }
 
 func TestScriptPeerPlan(t *testing.T) {
+	apiCommand, uiCommand := "echo $BYSPACE_SERVICE_UI_PORT; read x", "echo $BYSPACE_SERVICE_API_PORT; read x"
 	if runtime.GOOS == "windows" {
-		t.Skip("POSIX fixture")
+		apiCommand, uiCommand = "echo %BYSPACE_SERVICE_UI_PORT%& pause", "echo %BYSPACE_SERVICE_API_PORT%& pause"
 	}
 	f := newWorktreeFixture(t)
-	f.write("byspace.json", `{"scripts":{"api":{"type":"service","command":"echo $BYSPACE_SERVICE_UI_PORT; read x"},"ui":{"type":"service","command":"echo $BYSPACE_SERVICE_API_PORT; read x"}}}`)
+	f.write("byspace.json", fmt.Sprintf(`{"scripts":{"api":{"type":"service","command":%q},"ui":{"type":"service","command":%q}}}`, apiCommand, uiCommand))
 	f.create(record{"kind": "directory", "path": f.root})
 	f.approve("api")
 	f.approve("ui")
