@@ -306,7 +306,7 @@ func (a *access) discoverAgents(name string, args result) (result, error) {
 func (r *agentRun) providerDirectory(m codexMessage, name, provider string) bool {
 	a := r.a
 	base, _ := codexEntry()
-	rows := a.instanceEntries(base, a.sessions.models.entries, str(r.agent["cwd"]))
+	rows := a.instanceEntries(base, str(r.agent["cwd"]))
 	summaries := []result{}
 	for _, row := range rows {
 		if name == "list_models" {

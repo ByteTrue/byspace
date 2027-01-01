@@ -51,7 +51,16 @@ func main() {
 			cwd, _ := os.Getwd()
 			out["result"] = obj{"data": []obj{{"cwd": cwd, "skills": []obj{{"name": "local-review", "description": "Review a sample", "enabled": true}, {"name": "disabled", "description": "Unavailable", "enabled": false}}}}}
 		case "model/list":
-			out["result"] = obj{"data": []obj{{"id": "isolated", "model": "isolated", "displayName": "Isolated", "isDefault": true}}}
+			model, label := "isolated", "Isolated"
+			switch filepath.Base(os.Getenv("CODEX_HOME")) {
+			case "codex-lab":
+				model, label = "lab-only", "Lab only"
+			case "codex-broken":
+				return
+			case "codex":
+				model, label = "managed-only", "Managed only"
+			}
+			out["result"] = obj{"data": []obj{{"id": model, "model": model, "displayName": label, "isDefault": true}}}
 		case "initialized":
 			continue
 		case "thread/compact/start", "thread/goal/clear", "thread/goal/set":

@@ -66,13 +66,13 @@ func codexProfileLabel(id string) string {
 	return "managed-instance"
 }
 
-func (a *access) instanceEntries(base result, models []result, cwd string) []result {
-	return a.orderedProviderEntries(base, models, cwd, false)
+func (a *access) instanceEntries(base result, cwd string) []result {
+	return a.orderedProviderEntries(base, cwd, false)
 }
 
 // Keep display metadata independent of tool selection and dispatch. Apply saved
 // ordering and group derived instances after the manifest's default order.
-func (a *access) orderedProviderEntries(base result, models []result, cwd string, display bool) []result {
+func (a *access) orderedProviderEntries(base result, cwd string, display bool) []result {
 	entries := []result{}
 	parent := object(a.sessions.instances["codex"])
 	for _, id := range append([]string{"codex"}, slices.Sorted(maps.Keys(a.sessions.instances))...) {
@@ -97,7 +97,14 @@ func (a *access) orderedProviderEntries(base result, models []result, cwd string
 		} else if display && a.managedCodex(id) {
 			item["codexProfile"] = codexProfileLabel(id)
 		}
-		if choices := catalogModels(id, combineProvider(parent, cfg), models); choices != nil {
+		var discovered []result
+		if catalog := a.sessions.codexCatalogs[id]; catalog != nil && a.codexInstance(id) {
+			discovered = catalog.entries
+			if catalog.failure != "" && item["status"] == "ready" {
+				item["status"], item["error"] = "error", catalog.failure
+			}
+		}
+		if choices := catalogModels(id, combineProvider(parent, cfg), discovered); choices != nil {
 			item["models"] = choices
 		}
 		entries = append(entries, item)

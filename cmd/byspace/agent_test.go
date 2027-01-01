@@ -186,6 +186,59 @@ func TestCodexExplicitLogin(t *testing.T) {
 	}
 }
 
+func TestCodexInstanceCatalogs(t *testing.T) {
+	f, addr := codexFixture(t)
+	c, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	patch := func(config record) {
+		t.Helper()
+		out := rpc(t, c, record{"type": "set_daemon_config_request", "config": record{"providers": config}}, "set_daemon_config_response")
+		if out["error"] != nil {
+			t.Fatal(out)
+		}
+	}
+	patch(record{
+		"codex-lab":    record{"extends": "codex", "label": "Lab", "instanceSettings": record{"codexHome": record{"mode": "managed"}}},
+		"codex-broken": record{"extends": "codex", "label": "Offline"},
+	})
+	check := func(row record, id, model string) {
+		t.Helper()
+		rows, _ := row["models"].([]any)
+		if len(rows) != 1 || rows[0].(record)["id"] != model || rows[0].(record)["provider"] != id {
+			t.Fatalf("%s expected %s, got %v", id, model, row)
+		}
+	}
+	initial := providerEntries(t, c)
+	check(initial["codex"], "codex", "isolated")
+	if initial["codex-lab"]["models"] != nil {
+		t.Fatal("implicit default models on separate instance", initial["codex-lab"])
+	}
+	check(f.ok("provider", "models", "codex-lab"), "codex-lab", "lab-only")
+	check(f.ok("provider", "models", "codex"), "codex", "isolated")
+	send(t, c, record{"type": "session", "message": record{"type": "refresh_providers_snapshot_request", "requestId": "list", "providers": []string{"codex-lab", "codex-broken"}}})
+	for {
+		msg := receive(t, c)["message"].(record)
+		if msg["type"] == "refresh_providers_snapshot_response" {
+			break
+		}
+		if msg["type"] != "providers_snapshot_update" {
+			t.Fatal(msg)
+		}
+	}
+	entries := providerEntries(t, c)
+	check(entries["codex"], "codex", "isolated")
+	check(entries["codex-lab"], "codex-lab", "lab-only")
+	if bad := entries["codex-broken"]; bad["models"] != nil || bad["status"] != "error" {
+		t.Fatal(bad)
+	}
+	patch(record{"codex": record{"instanceSettings": record{"codexHome": record{"mode": "managed"}}}})
+	check(f.ok("provider", "models", "codex"), "codex", "managed-only")
+	patch(record{"codex": record{"enabled": false}})
+	check(f.ok("provider", "models", "codex-lab"), "codex-lab", "lab-only")
+	if row := providerEntries(t, c)["codex"]; row["models"] != nil {
+		t.Fatal(row)
+	}
+}
+
 func TestCodexFailedFollowUpReceipt(t *testing.T) {
 	f, addr := codexFixture(t)
 	c, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])

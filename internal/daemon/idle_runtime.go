@@ -57,6 +57,11 @@ func (a *access) replaceInstances(next result) {
 			r.staleRuntime = true
 		}
 	}
+	for id := range a.sessions.codexCatalogs {
+		if changed(result{"provider": id}) {
+			delete(a.sessions.codexCatalogs, id)
+		}
+	}
 	for key := range a.sessions.catalogs {
 		id, _, _ := strings.Cut(key, "\x00")
 		if changed(result{"provider": id}) {

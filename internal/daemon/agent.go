@@ -10,18 +10,18 @@ import (
 )
 
 type agentSessions struct {
-	idle      map[string]*idleRuntime
-	openCode  openCodeServers
-	probing   bool
-	updates   map[string]result
-	instances result
-	catalogs  map[string]toolCatalog
-	waiting   map[string]chan struct{}
-	models    modelCatalog
-	running   map[string]*agentRun
-	ctx       context.Context
-	cancel    context.CancelFunc
-	group     sync.WaitGroup
+	idle          map[string]*idleRuntime
+	openCode      openCodeServers
+	probing       bool
+	updates       map[string]result
+	instances     result
+	catalogs      map[string]toolCatalog
+	waiting       map[string]chan struct{}
+	codexCatalogs map[string]*modelCatalog
+	running       map[string]*agentRun
+	ctx           context.Context
+	cancel        context.CancelFunc
+	group         sync.WaitGroup
 }
 type agentRun struct {
 	staleRuntime    bool

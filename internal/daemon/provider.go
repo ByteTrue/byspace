@@ -71,15 +71,9 @@ func (a *access) providerFrame(p *peer, raw []byte) bool {
 	}
 	entry, err := codexEntry()
 	now := entry["fetchedAt"]
-	deliver := func(models []result, discoveryErr error) {
-		if discoveryErr != nil {
-			entry["error"], entry["status"] = discoveryErr.Error(), "error"
-			models = a.sessions.models.entries
-		} else if models != nil {
-			entry["models"] = models
-		}
+	deliver := func() {
 		display := r.Type == "get_providers_snapshot_request" || r.Type == "refresh_providers_snapshot_request"
-		entries := a.orderedProviderEntries(entry, models, r.Cwd, display)
+		entries := a.orderedProviderEntries(entry, r.Cwd, display)
 		selected := entry
 		if r.Provider != "" {
 			selected = nil
@@ -147,70 +141,118 @@ func (a *access) providerFrame(p *peer, raw []byte) bool {
 		out["requestId"] = r.RequestID
 		p.emit(strings.TrimSuffix(r.Type, "request")+"response", out)
 	}
-	if r.Type == "list_provider_models_request" && r.Provider != "" && !a.codexInstance(r.Provider) {
-		// A named request can be the first interaction on a fresh daemon.
-		// Keep passive snapshots and configured model lists free of probes.
-		_, cfg, ok := a.resolveTool(r.Provider)
-		cached := a.sessions.catalogs[a.catalogKey(r.Provider, r.Cwd)]
-		if ok && cfg["models"] == nil && len(cached.models) == 0 {
-			a.refreshTools(p, []string{r.Provider}, r.Cwd, func() { deliver(nil, nil) })
+	switch r.Type {
+	case "list_provider_models_request":
+		if err == nil && a.codexInstance(r.Provider) {
+			a.discoverModels(p, r.Provider, false, deliver)
+		} else if _, cfg, ok := a.resolveTool(r.Provider); ok && cfg["models"] == nil && len(a.sessions.catalogs[a.catalogKey(r.Provider, r.Cwd)].models) == 0 {
+			a.refreshTools(p, []string{r.Provider}, r.Cwd, deliver)
 		} else {
-			deliver(nil, nil)
+			deliver()
 		}
-	} else if r.Type == "refresh_providers_snapshot_request" && len(r.Providers) > 0 {
-		a.refreshTools(p, r.Providers, r.Cwd, func() { deliver(a.sessions.models.entries, nil) })
-	} else if err == nil && a.codexInstance("codex") && (r.Provider == "" || a.codexInstance(r.Provider)) && (r.Type == "get_providers_snapshot_request" || r.Type == "list_provider_models_request" || r.Type == "refresh_providers_snapshot_request") {
-		a.discoverModels(p, r.Type == "refresh_providers_snapshot_request", deliver)
-	} else {
-		deliver(nil, nil)
+	case "get_providers_snapshot_request", "refresh_providers_snapshot_request":
+		refresh := r.Type == "refresh_providers_snapshot_request"
+		if refresh && len(r.Providers) > 0 {
+			a.refreshProviderCatalogs(p, r.Providers, r.Cwd, deliver)
+		} else if err == nil && a.codexInstance("codex") {
+			a.discoverModels(p, "codex", refresh, deliver)
+		} else {
+			deliver()
+		}
+	default:
+		deliver()
 	}
 	return true
 }
 
-type modelCatalog struct {
-	entries []result
-	expires time.Time
-	waiters []func([]result, error)
+// Explicit picker refreshes can include both native tools and Codex profiles.
+// Probe selected profiles sequentially, without starting a CLI per account
+// when a client only wants a passive snapshot.
+func (a *access) refreshProviderCatalogs(p *peer, ids []string, cwd string, done func()) {
+	var codex, tools []string
+	for _, id := range ids {
+		if a.codexInstance(id) {
+			if !slices.Contains(codex, id) {
+				codex = append(codex, id)
+			}
+		} else {
+			tools = append(tools, id)
+		}
+	}
+	var next func()
+	next = func() {
+		if len(codex) == 0 || p.account != a.data.Accounts[0].ID || !a.caller(p).can("workspace.write") {
+			a.refreshTools(p, tools, cwd, done)
+			return
+		}
+		id := codex[0]
+		codex = codex[1:]
+		a.discoverModels(p, id, true, next)
+	}
+	next()
 }
 
-// Codex model/list is global. Concurrent Composer views share one bounded
-// discovery process, unrelated to any conversation or workspace.
-func (a *access) discoverModels(p *peer, refresh bool, deliver func([]result, error)) {
-	dir, err := a.codexDir("codex")
-	if err != nil {
-		deliver(nil, err)
-		return
-	}
-	catalog := &a.sessions.models
-	if !refresh && time.Now().Before(catalog.expires) {
-		deliver(catalog.entries, nil)
-		return
-	}
+type modelCatalog struct {
+	entries []result
+	failure string
+	expires time.Time
+	waiters []func()
+}
+
+// Only concurrent requests for the same profile share an app-server process.
+// Replacing a profile detaches its catalog, including any in-flight results.
+func (a *access) discoverModels(p *peer, id string, refresh bool, done func()) {
 	if a.sessions.ctx.Err() != nil {
 		return
 	}
-	catalog.waiters = append(catalog.waiters, func(models []result, err error) {
+	if !a.codexInstance(id) || object(a.sessions.instances[id])["models"] != nil {
+		done()
+		return
+	}
+	if a.sessions.codexCatalogs == nil {
+		a.sessions.codexCatalogs = map[string]*modelCatalog{}
+	}
+	catalog := a.sessions.codexCatalogs[id]
+	if catalog == nil {
+		catalog = &modelCatalog{}
+		a.sessions.codexCatalogs[id] = catalog
+	}
+	if !refresh && time.Now().Before(catalog.expires) {
+		done()
+		return
+	}
+	catalog.waiters = append(catalog.waiters, func() {
 		if a.peers[p] && a.caller(p).can("daemon.read") {
-			deliver(models, err)
+			done()
 		}
 	})
 	if len(catalog.waiters) > 1 {
 		return
 	}
+	dir, dirErr := a.codexDir(id)
 	a.sessions.group.Add(1)
 	go func() {
 		defer a.sessions.group.Done()
-		models, err := a.codexModels(dir)
+		var models []result
+		err := dirErr
+		if err == nil {
+			models, err = a.codexModels(dir)
+		}
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		if err == nil {
 			catalog.entries = models
+			catalog.failure = ""
 			catalog.expires = time.Now().Add(5 * time.Minute)
+		} else {
+			catalog.failure = "Catalog refresh failed for Codex"
+			catalog.expires = time.Time{}
 		}
-		for _, fn := range catalog.waiters {
-			fn(models, err)
-		}
+		waiters := catalog.waiters
 		catalog.waiters = nil
+		for _, fn := range waiters {
+			fn()
+		}
 	}()
 }
 func (a *access) codexModels(dir string) ([]result, error) {

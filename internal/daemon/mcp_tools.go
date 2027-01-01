@@ -57,7 +57,7 @@ func (a *access) externalRead(g mcpGrant, name string, args result) result {
 		if _, err := exec.LookPath("codex"); err != nil {
 			status = "unavailable"
 		}
-		entries := a.instanceEntries(result{"provider": "codex", "label": "Codex", "status": status, "modes": codexModes, "defaultModeId": "auto"}, a.sessions.models.entries, "")
+		entries := a.instanceEntries(result{"provider": "codex", "label": "Codex", "status": status, "modes": codexModes, "defaultModeId": "auto"}, "")
 		providers := []result{}
 		for _, entry := range entries {
 			row := mcpFields(entry, "provider", "label", "enabled", "status", "defaultModeId")
