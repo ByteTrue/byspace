@@ -166,6 +166,11 @@ type modelCatalog struct {
 // Codex model/list is global. Concurrent Composer views share one bounded
 // discovery process, unrelated to any conversation or workspace.
 func (a *access) discoverModels(p *peer, refresh bool, deliver func([]result, error)) {
+	dir, err := a.codexDir("codex")
+	if err != nil {
+		deliver(nil, err)
+		return
+	}
 	catalog := &a.sessions.models
 	if !refresh && time.Now().Before(catalog.expires) {
 		deliver(catalog.entries, nil)
@@ -185,7 +190,7 @@ func (a *access) discoverModels(p *peer, refresh bool, deliver func([]result, er
 	a.sessions.group.Add(1)
 	go func() {
 		defer a.sessions.group.Done()
-		models, err := a.codexModels()
+		models, err := a.codexModels(dir)
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		if err == nil {
@@ -198,8 +203,8 @@ func (a *access) discoverModels(p *peer, refresh bool, deliver func([]result, er
 		catalog.waiters = nil
 	}()
 }
-func (a *access) codexModels() ([]result, error) {
-	c, err := launchCodex(a.sessions.ctx, a.home, a.home)
+func (a *access) codexModels(dir string) ([]result, error) {
+	c, err := startCodex(a.sessions.ctx, dir, a.home, false)
 	if err != nil {
 		return nil, err
 	}

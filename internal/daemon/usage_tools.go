@@ -14,13 +14,12 @@ import (
 	"time"
 )
 
-// Only installed tools can own sign-in. Each runs in its own BySpace profile,
-// without the daemon's login environment or a workspace-controlled launch.
-func fetchUsage(ctx context.Context, home, id, instance string, accountID *string) []result {
+// Use the same profile as the provider's session and login commands.
+func fetchUsage(ctx context.Context, home, id, instance, profile string, accountID *string) []result {
 	unavailable := func(reason string) []result { return []result{usageRow(id, "", "", noQuota(reason))} }
 	failed := func(reason string) []result { return []result{usageFailure(id, reason)} }
 	if id == "codex" {
-		c, err := startCodex(ctx, toolHome(home, instance), home, false)
+		c, err := startCodex(ctx, profile, home, false)
 		if err != nil {
 			return failed("Codex app-server unavailable")
 		}
@@ -32,7 +31,7 @@ func fetchUsage(ctx context.Context, home, id, instance string, accountID *strin
 		account := object(info["account"])
 		if account == nil {
 			if instance == "codex" {
-				return unavailable("Not signed in to Codex in this BySpace profile. A separate Codex CLI login may use another profile. To sign in interactively on this host, use byspace provider login codex with the same BySpace home.")
+				return unavailable("Not signed in to Codex. Run byspace provider login codex on this host.")
 			}
 			return unavailable("Not signed in to Codex in this BySpace provider profile.")
 		}
@@ -66,13 +65,13 @@ func fetchUsage(ctx context.Context, home, id, instance string, accountID *strin
 	default:
 		return []result{usageRow(id, "", "", DecodeUsageResponse(id, 0, nil))}
 	}
-	dir := toolHome(home, instance)
+	dir := profile
 	if err := prepareToolHome(dir); err != nil {
 		return failed("Usage profile unavailable")
 	}
 	cmd := exec.CommandContext(ctx, command, args...)
 	cmd.Dir = dir
-	cmd.Env = append(providerEnv(id, dir), "NO_COLOR=1")
+	cmd.Env = append(providerEnv(id, instance, dir), "NO_COLOR=1")
 	if cmd.Err != nil {
 		return unavailable(command + " CLI not installed")
 	}

@@ -46,7 +46,7 @@ func (a *access) providerLaunch(id string) (launchProvider, error) {
 		}
 		home := toolHome(a.home, id)
 		return func(ctx context.Context, cwd string, s result) (*codexProcess, error) {
-			return a.sessions.openCode.acquire(ctx, a.sessions.ctx, path, home, cwd)
+			return a.sessions.openCode.acquire(ctx, a.sessions.ctx, path, home, cwd, id)
 		}, nil
 	}
 	protocol := "ACP"
@@ -54,16 +54,27 @@ func (a *access) providerLaunch(id string) (launchProvider, error) {
 		protocol = "MSP"
 	}
 	home := toolHome(a.home, id)
+	profile := id
+	if cfg["command"] != nil || len(object(cfg["env"])) != 0 {
+		profile = ""
+	}
 	return func(parent context.Context, cwd string, session result) (*codexProcess, error) {
 		if e := prepareToolHome(home); e != nil {
 			return nil, e
 		}
 		ctx, cancel := context.WithCancel(parent)
+		root := home
 		args := tool.argv[1:]
 		wire := protocol
 		if _, _, native := nativeModes(tool.id); native {
 			wire = tool.id
-			extra, e := nativeArgs(tool.id, home, session)
+			var e error
+			root, e = transcriptRoot(tool.id, profile, home)
+			if e != nil {
+				cancel()
+				return nil, e
+			}
+			extra, e := nativeArgs(tool.id, root, session)
 			if e != nil {
 				cancel()
 				return nil, e
@@ -72,13 +83,13 @@ func (a *access) providerLaunch(id string) (launchProvider, error) {
 		}
 		cmd := exec.CommandContext(ctx, path, args...)
 		cmd.Dir = cwd
-		cmd.Env = providerEnv(tool.id, home)
+		cmd.Env = providerEnv(tool.id, profile, home)
 		for key, value := range object(cfg["env"]) {
 			cmd.Env = append(cmd.Env, key+"="+str(value))
 		}
 		c, e := startStdio(ctx, cancel, cmd, wire)
 		if e == nil {
-			c.adapter, c.home = tool.id, home
+			c.adapter, c.home = tool.id, root
 		}
 		return c, e
 	}, nil

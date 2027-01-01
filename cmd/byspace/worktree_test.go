@@ -266,7 +266,7 @@ func testWorktreeCopyRollback(t *testing.T, linked bool) {
 		t.Fatal(reply, after)
 	}
 	req := record{"type": "workspace.create.request", "idempotencyKey": "copy-failed", "source": record{"kind": "worktree", "cwd": f.root, "worktreeSlug": "unsafe"}, "agent": record{"config": record{"provider": "codex"}, "initialPrompt": "test"}}
-	marker := filepath.Join(f.home, "codex", "started")
+	marker := filepath.Join(filepath.Dir(f.home), ".codex", "started")
 	for range 2 {
 		r := rpc(t, f.c, req, "workspace.create.response")
 		if r["errorCode"] != "worktree_copy_failed" || r["agent"] != nil || r["creation"].(record)["failedStage"] != "workspace" {

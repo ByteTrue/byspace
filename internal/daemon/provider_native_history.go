@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -69,6 +71,80 @@ func (o *openCodeConnection) history(handle string) (result, []historyItem, erro
 	return result{"data": sessions}, nil, nil
 }
 
+var ompProfileName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+
+// Keep transcript discovery and resume scoped to the same account as the CLI.
+// A workspace must not be able to redirect an import to an unrelated directory.
+func transcriptRoot(provider, instance, managed string) (string, error) {
+	if instance != provider {
+		if provider == "claude" {
+			return filepath.Join(managed, ".claude", "projects"), nil
+		}
+		return filepath.Join(managed, "."+provider, "agent", "sessions"), nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	resolve := func(p string) (string, error) {
+		if p == "~" {
+			return home, nil
+		}
+		if strings.HasPrefix(p, "~/") {
+			return filepath.Join(home, p[2:]), nil
+		}
+		return filepath.Abs(p)
+	}
+	if provider == "claude" {
+		dir := os.Getenv("CLAUDE_CONFIG_DIR")
+		if dir == "" {
+			dir = filepath.Join(home, ".claude")
+		}
+		return resolve(filepath.Join(dir, "projects"))
+	}
+	if dir := os.Getenv("PI_CODING_AGENT_SESSION_DIR"); dir != "" {
+		return resolve(dir)
+	}
+	agent := os.Getenv("PI_CODING_AGENT_DIR")
+	if provider == "omp" {
+		profile, ok := os.LookupEnv("OMP_PROFILE")
+		if !ok {
+			profile = os.Getenv("PI_PROFILE")
+		}
+		profile = strings.TrimSpace(profile)
+		root := filepath.Join(home, ".omp")
+		if cfg := os.Getenv("PI_CONFIG_DIR"); cfg != "" {
+			root = filepath.Join(home, cfg)
+		}
+		if profile != "" && profile != "default" {
+			if !ompProfileName.MatchString(profile) || strings.HasSuffix(profile, ".") || !filepath.IsLocal(profile) {
+				return "", errors.New("Invalid OMP profile")
+			}
+			agent = filepath.Join(root, "profiles", profile, "agent")
+		} else if agent == "" {
+			agent = filepath.Join(root, "agent")
+		}
+	}
+	if agent == "" {
+		agent = filepath.Join(home, "."+provider, "agent")
+	}
+	agent, err = resolve(agent)
+	if err != nil {
+		return "", err
+	}
+	settings := filepath.Join(agent, "settings.json")
+	if info, e := os.Stat(settings); e == nil && info.Mode().IsRegular() {
+		if f, e := os.Open(settings); e == nil {
+			defer f.Close()
+			var cfg struct{ SessionDir string }
+			if json.NewDecoder(io.LimitReader(f, 1<<20)).Decode(&cfg) == nil && strings.TrimSpace(cfg.SessionDir) != "" {
+				return resolve(cfg.SessionDir)
+			}
+		}
+	}
+	return filepath.Join(agent, "sessions"), nil
+}
+
 // Scan only the provider's private transcript tree. Client handles are
 // identities matched against validated records, never paths to open.
 // Show all passes a snapshot of active directory keys to the same bounded scan.
@@ -76,14 +152,8 @@ func localToolHistory(ctx context.Context, home, provider, cwd, handle string, s
 	if scope != nil && (provider != "pi" || handle != "" || cwd != "") {
 		return nil, nil, "", errors.New("Invalid history scope")
 	}
-	if provider == "pi" {
-		if st, err := os.Lstat(home); err == nil && !st.IsDir() {
-			return nil, nil, "", errors.New("Provider history inaccessible")
-		}
-	}
-	base := filepath.Join("."+provider, "agent", "sessions")
-	if provider == "claude" {
-		base = filepath.Join(".claude", "projects")
+	if st, err := os.Lstat(home); err == nil && !st.IsDir() {
+		return nil, nil, "", errors.New("Provider history inaccessible")
 	}
 	root, e := os.OpenRoot(home)
 	if errors.Is(e, fs.ErrNotExist) {
@@ -98,7 +168,7 @@ func localToolHistory(ctx context.Context, home, provider, cwd, handle string, s
 	file := ""
 	remaining := int64(128 << 20)
 	n := 0
-	e = fs.WalkDir(root.FS(), filepath.ToSlash(base), func(path string, d fs.DirEntry, e error) error {
+	e = fs.WalkDir(root.FS(), ".", func(path string, d fs.DirEntry, e error) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}

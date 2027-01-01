@@ -14,7 +14,7 @@ type obj = map[string]any
 
 func main() {
 	if len(os.Args) == 2 && os.Args[1] == "login" {
-		if os.Getenv("CODEX_HOME") != os.Getenv("HOME") || filepath.Base(os.Getenv("HOME")) != "codex" {
+		if os.Getenv("CODEX_HOME") != filepath.Join(os.Getenv("HOME"), "codex-home") {
 			os.Exit(1)
 		}
 		fmt.Println("isolated login")
@@ -22,7 +22,11 @@ func main() {
 	}
 	if len(os.Args) == 2 && os.Args[1] == "app-server" {
 		b, _ := os.ReadFile(filepath.Join("config", "local.sample"))
-		if err := os.WriteFile(filepath.Join(os.Getenv("CODEX_HOME"), "started"), b, 0600); err != nil {
+		dir := os.Getenv("CODEX_HOME")
+		if dir == "" {
+			dir = filepath.Join(os.Getenv("HOME"), ".codex")
+		}
+		if os.MkdirAll(dir, 0700) != nil || os.WriteFile(filepath.Join(dir, "started"), b, 0600) != nil {
 			os.Exit(1)
 		}
 	}

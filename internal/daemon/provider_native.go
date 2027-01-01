@@ -29,7 +29,7 @@ func nativeArgs(id, home string, s result) ([]string, error) {
 	args := []string{}
 	switch id {
 	case "claude":
-		args = []string{"--print", "--output-format", "stream-json", "--verbose", "--input-format", "stream-json", "--permission-prompt-tool=stdio", "--include-partial-messages", "--strict-mcp-config", "--setting-sources=", "--permission-mode", mode}
+		args = []string{"--print", "--output-format", "stream-json", "--verbose", "--input-format", "stream-json", "--permission-prompt-tool=stdio", "--include-partial-messages", "--strict-mcp-config", "--setting-sources=user", "--permission-mode", mode}
 		if old := object(s["persistence"]); old != nil {
 			if !agentUUID.MatchString(str(old["sessionId"])) {
 				return nil, errors.New("Invalid Claude session ID")

@@ -207,7 +207,11 @@ func (a *access) providerHistory(p *peer, r agentRead, raw []byte) {
 		var items []historyItem
 		var list result
 		if localHistory {
-			list, items, nativeHandle, err = localToolHistory(ctx, toolHome(a.home, provider), tool.id, req.Cwd, thread, scope)
+			var root string
+			root, err = transcriptRoot(tool.id, provider, toolHome(a.home, provider))
+			if err == nil {
+				list, items, nativeHandle, err = localToolHistory(ctx, root, tool.id, req.Cwd, thread, scope)
+			}
 		} else if err == nil {
 			if c.openCode != nil {
 				list, items, err = c.openCode.history(thread)

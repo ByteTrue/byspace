@@ -27,7 +27,7 @@ func TestPiImportTitle(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, cwd := range []string{"local", "other"} {
-		list, _, _, err := localToolHistory(context.Background(), home, "pi", cwd, "", nil)
+		list, _, _, err := localToolHistory(context.Background(), filepath.Dir(dir), "pi", cwd, "", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -72,7 +72,7 @@ func TestPiListingScope(t *testing.T) {
 	if err != nil || len(scope) != 2 || !scope["current"] || !scope["other"] {
 		t.Fatal(scope, err)
 	}
-	list, items, file, err := localToolHistory(context.Background(), home, "pi", "", "", scope)
+	list, items, file, err := localToolHistory(context.Background(), filepath.Dir(dir), "pi", "", "", scope)
 	if err != nil || len(array(list["data"])) != 2 || len(items) != 0 || file != "" {
 		t.Fatal(list, err)
 	}
@@ -82,10 +82,10 @@ func TestPiListingScope(t *testing.T) {
 			t.Fatal(row)
 		}
 	}
-	if _, _, _, err = localToolHistory(context.Background(), home, "pi", "", "current", scope); err == nil {
+	if _, _, _, err = localToolHistory(context.Background(), filepath.Dir(dir), "pi", "", "current", scope); err == nil {
 		t.Fatal("scope accepted for import")
 	}
-	if _, _, _, err = localToolHistory(context.Background(), home, "claude", "", "", scope); err == nil {
+	if _, _, _, err = localToolHistory(context.Background(), filepath.Dir(dir), "claude", "", "", scope); err == nil {
 		t.Fatal("scope accepted for another provider")
 	}
 	if _, err = db.Exec("UPDATE workspaces SET archived='2026' WHERE cwd='other'"); err != nil {

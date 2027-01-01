@@ -19,7 +19,11 @@ func servePi(name string) {
 		return
 	}
 	enc, dec := json.NewEncoder(os.Stdout), json.NewDecoder(os.Stdin)
-	file := filepath.Join(os.Getenv("HOME"), "session.jsonl")
+	dir := filepath.Join(os.Getenv("HOME"), "."+name, "agent", "sessions")
+	if os.MkdirAll(dir, 0700) != nil {
+		return
+	}
+	file := filepath.Join(dir, "session.jsonl")
 	if os.WriteFile(file, nil, 0600) != nil {
 		return
 	}

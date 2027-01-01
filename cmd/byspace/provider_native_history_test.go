@@ -16,9 +16,9 @@ func TestNativeHistory(t *testing.T) {
 		t.Run(provider, func(t *testing.T) {
 			handle := "b0d60bcf-823c-403e-b8d8-2ca5918ca320"
 			if provider != "opencode" {
-				root := filepath.Join(f.home, provider, "."+provider, "agent", "sessions", "local")
+				root := filepath.Join(filepath.Dir(f.home), "."+provider, "agent", "sessions", "local")
 				if provider == "claude" {
-					root = filepath.Join(f.home, provider, ".claude", "projects", "local")
+					root = filepath.Join(filepath.Dir(f.home), ".claude", "projects", "local")
 				}
 				if err := os.MkdirAll(root, 0700); err != nil {
 					t.Fatal(err)

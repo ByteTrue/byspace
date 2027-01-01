@@ -13,7 +13,7 @@ import (
 
 var instanceName = regexp.MustCompile("^[a-z][a-z0-9-]*$")
 
-// Only explicitly configured, managed Codex instances are available here.
+// The default Codex CLI uses its existing profile unless a managed home is selected.
 // A command, custom home or environment requires the provider configuration
 // workflow. Never silently use the default account in place of an override.
 func (a *access) codexInstance(id string) bool {
@@ -41,6 +41,9 @@ func (a *access) codexDir(id string) (string, error) {
 		return "", errors.New("Unsupported Codex provider configuration")
 	}
 	if id == "codex" {
+		if !a.managedCodex(id) {
+			return "", nil
+		}
 		return filepath.Join(a.home, id), nil
 	}
 	root := filepath.Join(a.home, "providers")
@@ -49,6 +52,10 @@ func (a *access) codexDir(id string) (string, error) {
 	}
 	dir := filepath.Join(root, id)
 	return dir, local.Prepare(dir)
+}
+
+func (a *access) managedCodex(id string) bool {
+	return id != "codex" || object(object(a.sessions.instances[id])["instanceSettings"])["codexHome"] != nil
 }
 
 // Only describe the profile class. Never send a home path or login state.
@@ -87,7 +94,7 @@ func (a *access) orderedProviderEntries(base result, models []result, cwd string
 		}
 		if !a.codexInstance(id) {
 			item["status"], item["error"] = "unavailable", "Disabled or unsupported Codex configuration"
-		} else if display {
+		} else if display && a.managedCodex(id) {
 			item["codexProfile"] = codexProfileLabel(id)
 		}
 		if choices := catalogModels(id, combineProvider(parent, cfg), models); choices != nil {

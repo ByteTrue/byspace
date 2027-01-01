@@ -198,13 +198,17 @@ func (a *access) readUsage(s *usageSource, force bool, reply func([]result)) {
 	if len(s.waiters) > 1 {
 		return
 	}
+	profile := toolHome(a.home, s.instance)
+	if id == "codex" && !a.managedCodex(s.instance) {
+		profile = ""
+	}
 	ctx, cancel := context.WithTimeout(a.sessions.ctx, 5*time.Second)
 	s.cancel = cancel
 	a.sessions.group.Add(1)
 	go func() {
 		defer a.sessions.group.Done()
 		var accountID string
-		rows := fetchUsage(ctx, a.home, id, s.instance, &accountID)
+		rows := fetchUsage(ctx, a.home, id, s.instance, profile, &accountID)
 		if ctx.Err() == context.DeadlineExceeded {
 			rows = []result{usageFailure(id, "Usage request timed out")}
 		}

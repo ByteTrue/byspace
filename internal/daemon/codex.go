@@ -6,11 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/ByteTrue/byspace/internal/config"
 	"github.com/ByteTrue/byspace/internal/local"
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"time"
 )
 
@@ -42,9 +42,6 @@ type codexProcess struct {
 func object(v any) result { x, _ := v.(result); return x }
 func str(v any) string    { x, _ := v.(string); return x }
 
-func launchCodex(parent context.Context, home, cwd string) (*codexProcess, error) {
-	return startCodex(parent, filepath.Join(home, "codex"), cwd, false)
-}
 func startCodex(parent context.Context, dir, cwd string, history bool) (*codexProcess, error) {
 	ctx, cancel := context.WithCancel(parent)
 	cmd, err := codexCommand(ctx, dir, cwd, "app-server")
@@ -156,7 +153,7 @@ func (c *codexProcess) thread(agent, options result) (string, error) {
 
 func codexCommand(ctx context.Context, dir, cwd, action string) (*exec.Cmd, error) {
 	// Resolve only the installed provider. The workspace never supplies executable,
-	// arguments, environment, or an inherited login from the daemon's parent.
+	// arguments or the host profile selection.
 	cmd := exec.CommandContext(ctx, "codex", action)
 	if errors.Is(cmd.Err, exec.ErrNotFound) {
 		return nil, missingProviderCLI("Codex")
@@ -166,16 +163,14 @@ func codexCommand(ctx context.Context, dir, cwd, action string) (*exec.Cmd, erro
 	}
 	cmd.Dir = cwd
 
-	if err := local.Prepare(dir); err != nil {
-		return nil, err
-	}
-	cmd.Env = []string{"HOME=" + dir, "USERPROFILE=" + dir, "CODEX_HOME=" + dir}
-	for _, k := range []string{"PATH", "SYSTEMROOT", "TEMP", "TMP", "TMPDIR"} {
-		if v := os.Getenv(k); v != "" {
-			cmd.Env = append(cmd.Env, k+"="+v)
+	if dir != "" {
+		if err := local.Prepare(dir); err != nil {
+			return nil, err
 		}
+		cmd.Env = append(toolEnv(dir), "CODEX_HOME="+dir)
+	} else {
+		cmd.Env = hostToolEnv("codex")
 	}
-
 	return cmd, nil
 }
 
@@ -184,7 +179,18 @@ func LoginCodex(ctx context.Context, home string, out, stderr io.Writer) error {
 	if err := local.Prepare(home); err != nil {
 		return err
 	}
-	cmd, err := codexCommand(ctx, filepath.Join(home, "codex"), home, "login")
+	d, err := config.Read(home)
+	if err != nil {
+		return err
+	}
+	providers, _ := d.Get("agents.providers")
+	a := access{home: home}
+	a.sessions.instances = object(providers)
+	dir, err := a.codexDir("codex")
+	if err != nil {
+		return err
+	}
+	cmd, err := codexCommand(ctx, dir, home, "login")
 	if err != nil {
 		return err
 	}

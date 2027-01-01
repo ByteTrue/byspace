@@ -1,6 +1,7 @@
 package main_test
 
 import (
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -164,7 +165,15 @@ func TestCodexLostResponseAndSecondDevice(t *testing.T) {
 func TestCodexModelChoices(t *testing.T) {
 	f, addr := codexFixture(t)
 	c, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
-	snap := rpc(t, c, record{"type": "get_providers_snapshot_request"}, "get_providers_snapshot_response")["entries"].([]any)[0].(record)
+	var snap record
+	for _, entry := range rpc(t, c, record{"type": "get_providers_snapshot_request"}, "get_providers_snapshot_response")["entries"].([]any) {
+		if entry.(record)["provider"] == "codex" {
+			snap = entry.(record)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(f.home), "codex-home", "started")); err != nil || snap["codexProfile"] != nil {
+		t.Fatal("expected installed Codex profile", err, snap)
+	}
 	if snap["status"] != "ready" || snap["models"] == nil || snap["models"].([]any)[0].(record)["id"] != "isolated" || snap["defaultModeId"] != "auto" {
 		t.Fatal(snap)
 	}

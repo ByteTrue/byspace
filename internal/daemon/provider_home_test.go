@@ -1,0 +1,78 @@
+package daemon
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+)
+
+func TestInstalledProviderProfiles(t *testing.T) {
+	home, managed := t.TempDir(), t.TempDir()
+	for _, key := range []string{"HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_STATE_HOME"} {
+		t.Setenv(key, home)
+	}
+	t.Setenv("UNRELATED_BYSPACE_TEST", "private")
+	t.Setenv("OMP_PROFILE", "default")
+	for _, tool := range providerTools {
+		env := providerEnv(tool.id, tool.id, managed)
+		for _, key := range []string{"HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_STATE_HOME"} {
+			if !slices.Contains(env, key+"="+home) {
+				t.Errorf("%s lost %s", tool.id, key)
+			}
+		}
+		if slices.Contains(env, "UNRELATED_BYSPACE_TEST=private") {
+			t.Fatalf("%s inherited unrelated environment", tool.id)
+		}
+		if !slices.Contains(providerEnv(tool.id, "separate", managed), "HOME="+managed) {
+			t.Fatal(tool.id)
+		}
+	}
+	for id, key := range map[string]string{"codex": "CODEX_HOME", "claude": "CLAUDE_CONFIG_DIR", "pi": "PI_CODING_AGENT_DIR", "omp": "PI_CODING_AGENT_DIR", "opencode": "OPENCODE_CONFIG_DIR"} {
+		override := t.TempDir()
+		t.Setenv(key, override)
+		if !slices.Contains(hostToolEnv(id), key+"="+override) {
+			t.Fatal(key)
+		}
+		if id == "pi" || id == "omp" || id == "claude" {
+			t.Setenv("PI_CODING_AGENT_SESSION_DIR", "")
+			leaf := "sessions"
+			if id == "claude" {
+				leaf = "projects"
+			}
+			if dir, err := transcriptRoot(id, id, managed); err != nil || dir != filepath.Join(override, leaf) {
+				t.Fatal(id, err)
+			}
+		}
+	}
+	a := &access{home: managed}
+	t.Setenv("OMP_PROFILE", "work")
+	t.Setenv("PI_CONFIG_DIR", ".custom")
+	agent := filepath.Join(home, ".custom", "profiles", "work", "agent")
+	if dir, err := transcriptRoot("omp", "omp", managed); err != nil || dir != filepath.Join(agent, "sessions") {
+		t.Fatal("OMP profile ignored", err)
+	}
+	if err := os.MkdirAll(agent, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(agent, "settings.json"), []byte(`{"sessionDir":"~/history"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if dir, err := transcriptRoot("omp", "omp", managed); err != nil || dir != filepath.Join(home, "history") {
+		t.Fatal("session directory ignored", err)
+	}
+	t.Setenv("PI_CODING_AGENT_SESSION_DIR", managed)
+	if dir, err := transcriptRoot("omp", "omp", managed); err != nil || dir != managed {
+		t.Fatal("explicit session override ignored", err)
+	}
+	if args, err := nativeArgs("claude", managed, nil); err != nil || !slices.Contains(args, "--setting-sources=user") {
+		t.Fatal("Claude discovery ignores user settings")
+	}
+	if dir, err := a.codexDir("codex"); err != nil || dir != "" {
+		t.Fatal("default must leave directory selection to Codex")
+	}
+	a.sessions.instances = result{"codex": result{"instanceSettings": result{"codexHome": result{"mode": "managed"}}}}
+	if dir, err := a.codexDir("codex"); err != nil || dir != filepath.Join(managed, "codex") {
+		t.Fatal("managed directory ignored")
+	}
+}
