@@ -2,26 +2,115 @@ package daemon
 
 import (
 	"errors"
+	"fmt"
+	"net/url"
+	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 )
 
+func (o *openCodeConnection) historyV2(handle string) (result, []historyItem, error) {
+	var sessions []any
+	query := url.Values{"directory": {o.cwd}, "limit": {"100"}}
+	for page := 0; page < 10; page++ {
+		var reply struct {
+			Data   []result
+			Cursor struct{ Next string }
+		}
+		if err := o.call("/api/session?"+query.Encode(), nil, &reply); err != nil {
+			return nil, nil, err
+		}
+		for _, s := range reply.Data {
+			id := str(s["id"])
+			stamps := object(s["time"])
+			dir := str(object(s["location"])["directory"])
+			if !openCodeID.MatchString(id) || s["parentID"] != nil || stamps["archived"] != nil || dir == "" || filepath.Clean(dir) != filepath.Clean(o.cwd) {
+				continue
+			}
+			if id == handle {
+				items, err := o.messagesV2(id)
+				return nil, items, err
+			}
+			stamp, _ := stamps["updated"].(float64)
+			sessions = append(sessions, result{"id": id, "cwd": o.cwd, "preview": str(s["title"]), "updatedAt": stamp / 1000})
+		}
+		if reply.Cursor.Next == "" {
+			break
+		}
+		query = url.Values{"cursor": {reply.Cursor.Next}, "limit": {"100"}}
+	}
+	if handle != "" {
+		return nil, nil, errors.New("OpenCode session unavailable")
+	}
+	return result{"data": sessions}, nil, nil
+}
+
+func (o *openCodeConnection) messagesV2(id string) ([]historyItem, error) {
+	var items []historyItem
+	query := url.Values{"order": {"asc"}, "limit": {"200"}}
+	for page := 0; page < 32; page++ {
+		var reply struct {
+			Data   []result
+			Cursor struct{ Next string }
+		}
+		if err := o.call("/api/session/"+id+"/message?"+query.Encode(), nil, &reply); err != nil {
+			return nil, err
+		}
+		for _, m := range reply.Data {
+			switch m["type"] {
+			case "user":
+				items = nativeMessage(items, "user", m["text"])
+			case "assistant":
+				items = nativeMessage(items, "assistant", m["content"])
+			}
+		}
+		if reply.Cursor.Next == "" {
+			return items, nil
+		}
+		query = url.Values{"cursor": {reply.Cursor.Next}, "limit": {"200"}}
+	}
+	return nil, errors.New("OpenCode history limit exceeded")
+}
+
 // v2 exposes a location-scoped snapshot. Wait for the initial plugin list
 // before reading models, since the first snapshot can otherwise be empty.
-func (o *openCodeConnection) v2Catalog(out toolCatalog) (toolCatalog, bool, error) {
-	var plugins struct{ Data []result }
-	if err := o.call("/api/plugin", nil, &plugins); err != nil || plugins.Data == nil {
-		return out, false, nil
+func (o *openCodeConnection) detectVersion() error {
+	var health struct{ Version string }
+	if o.call("/global/health", nil, &health) == nil && strings.HasPrefix(health.Version, "1.") {
+		return nil
 	}
+	var plugins struct{ Data []result }
+	if err := o.call("/api/plugin", nil, &plugins); err != nil {
+		return err
+	}
+	if plugins.Data == nil {
+		return errors.New("Invalid OpenCode plugin inventory")
+	}
+	o.v2 = true
+	deadline := time.NewTimer(15 * time.Second)
+	defer deadline.Stop()
 	for len(plugins.Data) == 0 {
 		select {
 		case <-o.ctx.Done():
-			return out, true, o.ctx.Err()
+			return o.ctx.Err()
+		case <-deadline.C:
+			return errors.New("OpenCode location did not become ready")
 		case <-time.After(150 * time.Millisecond):
 		}
 		if err := o.call("/api/plugin", nil, &plugins); err != nil {
-			return out, true, err
+			return err
 		}
+	}
+	return nil
+}
+
+func (o *openCodeConnection) v2Catalog(out toolCatalog) (toolCatalog, bool, error) {
+	if err := o.detectVersion(); err != nil {
+		return out, true, err
+	}
+	if !o.v2 {
+		return out, false, nil
 	}
 	get := func(path string) ([]result, error) {
 		var reply struct{ Data []result }
@@ -85,4 +174,112 @@ func (o *openCodeConnection) v2Catalog(out toolCatalog) (toolCatalog, bool, erro
 		out.failure = "OpenCode reported no enabled models for this profile."
 	}
 	return out, true, nil
+}
+
+func (o *openCodeConnection) openV2(s result) (string, error) {
+	id := str(object(s["persistence"])["sessionId"])
+	path := "/api/session"
+	var body result
+	if id != "" {
+		if !openCodeID.MatchString(id) {
+			return "", errors.New("Invalid OpenCode session ID")
+		}
+		path += "/" + id
+	} else {
+		body = result{"location": result{"directory": o.cwd}, "permissions": []result{{"action": "*", "resource": "*", "effect": "ask"}}}
+		if agent := str(s["currentModeId"]); agent != "" {
+			body["agent"] = agent
+		}
+		if model := str(s["model"]); model != "" {
+			provider, key, ok := strings.Cut(model, "/")
+			if !ok || provider == "" || key == "" {
+				return "", errors.New("OpenCode model must be provider/model")
+			}
+			ref := result{"providerID": provider, "id": key}
+			if v := str(s["thinkingOptionId"]); v != "" && v != "default" {
+				ref["variant"] = v
+			}
+			body["model"] = ref
+		}
+	}
+	var reply struct {
+		Data struct {
+			ID       string
+			Location struct{ Directory string }
+		}
+	}
+	if err := o.call(path, body, &reply); err != nil {
+		return "", err
+	}
+	session := reply.Data
+	if !openCodeID.MatchString(session.ID) || id != "" && session.ID != id || filepath.Clean(session.Location.Directory) != filepath.Clean(o.cwd) {
+		return "", errors.New("OpenCode session mismatch")
+	}
+	o.id = session.ID
+	return o.id, nil
+}
+
+func (o *openCodeConnection) promptV2(blocks []result) (result, error) {
+	var texts []string
+	var files []result
+	for _, b := range blocks {
+		switch b["type"] {
+		case "text":
+			texts = append(texts, str(b["text"]))
+		case "image":
+			files = append(files, result{"uri": "data:" + str(b["mimeType"]) + ";base64," + str(b["data"])})
+		default:
+			return nil, errors.New("Unsupported OpenCode prompt block")
+		}
+	}
+	body := result{"text": strings.Join(texts, "\n")}
+	if len(files) > 0 {
+		body["files"] = files
+	}
+	if err := o.call("/api/session/"+o.id+"/prompt", body, nil); err != nil {
+		return nil, err
+	}
+	return result{"turn": result{"id": newAgentID()}}, nil
+}
+
+func (r *agentRun) acceptOpenCodeV2(method string, p result) bool {
+	o := r.client.openCode
+	switch method {
+	case "session.execution.succeeded":
+		return r.nativeEnd("completed")
+	case "session.execution.interrupted":
+		return r.nativeEnd("interrupted")
+	case "session.execution.failed":
+		r.fail("OpenCode session failed")
+		return true
+	case "session.text.delta", "session.text.ended", "session.reasoning.delta", "session.reasoning.ended":
+		key := fmt.Sprint(p["assistantMessageID"], ":", p["ordinal"])
+		text := str(p["delta"])
+		if strings.HasSuffix(method, ".ended") {
+			full := str(p["text"])
+			if !strings.HasPrefix(full, o.parts[key]) {
+				return false
+			}
+			text = full[len(o.parts[key]):]
+		}
+		if text != "" {
+			o.parts[key] += text
+			return r.nativeText(text, strings.HasPrefix(method, "session.reasoning."))
+		}
+	case "permission.asked":
+		if !openCodeID.MatchString(str(p["id"])) {
+			r.fail("Invalid OpenCode permission")
+			return true
+		}
+		return r.nativePermission(str(p["id"]), str(p["action"]), result{"patterns": p["resources"], "metadata": p["metadata"]}, nil, "permission")
+	case "session.tool.input.started":
+		return r.nativeTool(str(p["id"]), str(p["name"]), nil, nil, "running")
+	case "session.tool.called":
+		return r.nativeTool(str(p["id"]), "", p["input"], nil, "running")
+	case "session.tool.success":
+		return r.nativeTool(str(p["id"]), "", nil, p["content"], "completed")
+	case "session.tool.failed", "session.tool.error":
+		return r.nativeTool(str(p["id"]), "", nil, p["error"], "failed")
+	}
+	return false
 }

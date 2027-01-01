@@ -35,6 +35,12 @@ func nativeMessage(items []historyItem, role string, content any) []historyItem 
 }
 
 func (o *openCodeConnection) history(handle string) (result, []historyItem, error) {
+	if err := o.detectVersion(); err != nil {
+		return nil, nil, err
+	}
+	if o.v2 {
+		return o.historyV2(handle)
+	}
 	var rows []any
 	if e := o.call("/session", nil, &rows); e != nil {
 		return nil, nil, e

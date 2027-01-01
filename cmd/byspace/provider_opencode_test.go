@@ -46,6 +46,165 @@ func TestOpenCodeV2Models(t *testing.T) {
 	}
 }
 
+func TestOpenCodeV2History(t *testing.T) {
+	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		switch r.URL.Path {
+		case "/global/health":
+			http.NotFound(w, r)
+		case "/api/plugin":
+			fmt.Fprint(w, `{"data":[{"id":"ready"}]}`)
+		case "/api/session":
+			dir := q.Get("directory")
+			json.NewEncoder(w).Encode(record{"data": []record{
+				{"id": "ses_here", "location": record{"directory": dir}, "title": "Existing", "time": record{"updated": 1700000000000}},
+				{"id": "ses_other", "location": record{"directory": dir + "-other"}},
+				{"id": "ses_closed", "location": record{"directory": dir}, "time": record{"archived": 1700000000000}},
+				{"id": "ses_child", "location": record{"directory": dir}, "parentID": "ses_here"},
+			}})
+		case "/api/session/ses_here/message":
+			if q.Get("cursor") == "next" {
+				fmt.Fprint(w, `{"data":[{"type":"assistant","content":[{"type":"text","text":"answer"}]}]}`)
+				return
+			}
+			if q.Get("order") != "asc" {
+				t.Error("wrong history order")
+			}
+			fmt.Fprint(w, `{"data":[{"type":"user","text":"question"}],"cursor":{"next":"next"}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer peer.Close()
+	f := isolated(t)
+	f.ok("daemon", "config", "set", "daemon.listen", "127.0.0.1:0")
+	f.ok("daemon", "config", "set", "agents.openCodeServerURL", peer.URL)
+	addr := f.ok("start")["listen"].(string)
+	defer f.cmd("stop").Run()
+	c, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	w := rpc(t, c, record{"type": "workspace.create.request", "source": record{"kind": "managed_directory"}}, "workspace.create.response")["workspace"].(record)
+	cwd := w["workspaceDirectory"]
+	listed := rpc(t, c, record{"type": "fetch_recent_provider_sessions_request", "providers": []string{"opencode"}, "cwd": cwd}, "fetch_recent_provider_sessions_response")
+	rows, _ := listed["entries"].([]any)
+	if len(rows) != 1 || rows[0].(record)["providerHandleId"] != "ses_here" {
+		t.Fatal(listed)
+	}
+	req := record{"type": "import_agent_request", "providerId": "opencode", "workspaceId": w["id"], "cwd": cwd, "providerHandleId": "ses_other"}
+	if out := rpc(t, c, req, "status"); out["status"] != "agent_create_failed" {
+		t.Fatal(out)
+	}
+	req["providerHandleId"] = "ses_here"
+	if out := rpc(t, c, req, "status"); out["status"] != "agent_resumed" || out["timelineSize"] != float64(2) {
+		t.Fatal(out)
+	}
+}
+
+func TestOpenCodeV2Conversation(t *testing.T) {
+	events := make(chan string, 8)
+	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		dir := r.URL.Query().Get("location[directory]")
+		switch r.Method + " " + r.URL.Path {
+		case "GET /global/health":
+			http.NotFound(w, r)
+		case "GET /api/plugin":
+			fmt.Fprint(w, `{"data":[{"id":"ready"}]}`)
+		case "POST /api/session", "GET /api/session/ses_local":
+			if r.Method == "POST" {
+				var req struct {
+					Model       struct{ ProviderID, ID string }
+					Location    struct{ Directory string }
+					Permissions []struct{ Effect string }
+				}
+				if json.NewDecoder(r.Body).Decode(&req) != nil || req.Model.ProviderID != "local" || req.Model.ID != "fast" || req.Location.Directory != dir || dir == "" || len(req.Permissions) != 1 || req.Permissions[0].Effect != "ask" {
+					t.Error("bad session request")
+					http.Error(w, "bad", 400)
+					return
+				}
+			}
+			json.NewEncoder(w).Encode(record{"data": record{"id": "ses_local", "location": record{"directory": dir}}})
+		case "GET /api/event":
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.(http.Flusher).Flush()
+			emit := func(kind string, data record) {
+				if data["sessionID"] == nil {
+					data["sessionID"] = "ses_local"
+				}
+				b, _ := json.Marshal(record{"type": kind, "data": data})
+				fmt.Fprintf(w, "data: %s\n\n", b)
+				w.(http.Flusher).Flush()
+			}
+			for {
+				select {
+				case <-r.Context().Done():
+					return
+				case text := <-events:
+					emit("session.execution.succeeded", record{"sessionID": "other"})
+					switch text {
+					case "ask":
+						emit("permission.asked", record{"id": "perm_local", "action": "shell", "resources": []string{"fixture"}})
+					case "hold":
+					case "cancelled":
+						emit("session.execution.interrupted", record{})
+					default:
+						emit("session.text.delta", record{"assistantMessageID": "reply", "ordinal": 0, "delta": "Answer "})
+						emit("session.text.ended", record{"assistantMessageID": "reply", "ordinal": 0, "text": "Answer " + text})
+						emit("session.execution.succeeded", record{})
+					}
+				}
+			}
+		case "POST /api/session/ses_local/prompt":
+			var body struct{ Text string }
+			if json.NewDecoder(r.Body).Decode(&body) != nil || body.Text == "" {
+				http.Error(w, "prompt", 400)
+				return
+			}
+			events <- body.Text
+			fmt.Fprint(w, `{"data":{}}`)
+		case "POST /api/session/ses_local/permission/perm_local/reply":
+			var reply struct{ Decision string }
+			if json.NewDecoder(r.Body).Decode(&reply) != nil || reply.Decision != "reject" {
+				t.Error("expected rejection")
+			}
+			events <- "denied"
+			w.WriteHeader(204)
+		case "POST /api/session/ses_local/interrupt":
+			events <- "cancelled"
+			fmt.Fprint(w, `{"interrupted":true}`)
+		default:
+			t.Error(r.Method, r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer peer.Close()
+	f := isolated(t)
+	f.ok("daemon", "config", "set", "daemon.listen", "127.0.0.1:0")
+	f.ok("daemon", "config", "set", "agents.openCodeServerURL", peer.URL)
+	addr := f.ok("start")["listen"].(string)
+	defer f.cmd("stop").Run()
+	c, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	got := rpc(t, c, record{"type": "workspace.create.request", "source": record{"kind": "managed_directory"}, "idempotencyKey": "v2", "agent": record{"config": record{"provider": "opencode", "model": "local/fast", "cwd": ""}, "initialPrompt": "ask", "clientMessageId": "first"}}, "workspace.create.response")
+	if got["agent"] == nil {
+		t.Fatal(got)
+	}
+	id := got["agent"].(record)["id"].(string)
+	pending := awaitProvider(t, c, id, "permission")["pendingPermissions"].([]any)[0].(record)
+	send(t, c, record{"type": "session", "message": record{"type": "agent_permission_response", "agentId": id, "requestId": pending["id"], "response": record{"behavior": "deny"}}})
+	if msg := receive(t, c)["message"].(record); msg["type"] != "agent_permission_resolved" {
+		t.Fatal(msg)
+	}
+	awaitProvider(t, c, id, "idle")
+	message(t, c, id, "second", "again", "queue")
+	awaitProvider(t, c, id, "idle")
+	rows := f.ok("agent", "logs", id)["entries"].([]any)
+	if len(rows) != 4 || rows[1].(record)["item"].(record)["text"] != "Answer denied" || rows[3].(record)["item"].(record)["text"] != "Answer again" {
+		t.Fatal(rows)
+	}
+	message(t, c, id, "third", "hold", "queue")
+	if out := rpc(t, c, record{"type": "cancel_agent_request", "agentId": id}, "cancel_agent_response"); out["error"] != nil || out["agent"].(record)["status"] != "idle" {
+		t.Fatal(out)
+	}
+}
+
 func TestNativeOpenCodeExistingServer(t *testing.T) {
 	events := make(chan string, 8)
 	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

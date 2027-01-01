@@ -38,6 +38,7 @@ func (a *access) externalOpenCode() (string, error) {
 }
 
 type openCodeConnection struct {
+	v2                          bool
 	ctx                         context.Context
 	client                      *http.Client
 	endpoint, cwd, password, id string
@@ -70,7 +71,10 @@ func (o *openCodeConnection) request(ctx context.Context, path string, body resu
 	if strings.HasPrefix(path, "/api/") {
 		query = "location%5Bdirectory%5D="
 	}
-	req, e := http.NewRequestWithContext(ctx, method, o.endpoint+path+"?"+query+url.QueryEscape(o.cwd), data)
+	if !strings.Contains(path, "?") {
+		path += "?" + query + url.QueryEscape(o.cwd)
+	}
+	req, e := http.NewRequestWithContext(ctx, method, o.endpoint+path, data)
 	if e != nil {
 		return nil, errors.New("Invalid OpenCode request")
 	}
@@ -105,6 +109,12 @@ func (o *openCodeConnection) call(path string, body result, out any) error {
 	return nil
 }
 func (o *openCodeConnection) open(s result) (string, error) {
+	if err := o.detectVersion(); err != nil {
+		return "", err
+	}
+	if o.v2 {
+		return o.openV2(s)
+	}
 	id := str(object(s["persistence"])["sessionId"])
 	path := "/session"
 	var body result
@@ -145,6 +155,9 @@ func (o *openCodeConnection) open(s result) (string, error) {
 	return o.id, nil
 }
 func (o *openCodeConnection) prompt(blocks []result) (result, error) {
+	if o.v2 {
+		return o.promptV2(blocks)
+	}
 	for i, b := range blocks {
 		if b["type"] == "image" {
 			mime := str(b["mimeType"])
@@ -160,7 +173,11 @@ func (o *openCodeConnection) prompt(blocks []result) (result, error) {
 
 func (c *codexProcess) subscribeOpenCode() error {
 	o := c.openCode
-	resp, e := o.request(o.ctx, "/event", nil)
+	path := "/event"
+	if o.v2 {
+		path = "/api/event"
+	}
+	resp, e := o.request(o.ctx, path, nil)
 	if e != nil {
 		return e
 	}
@@ -202,6 +219,9 @@ func (c *codexProcess) subscribeOpenCode() error {
 				return
 			}
 			p := object(event["properties"])
+			if o.v2 {
+				p = object(event["data"])
+			}
 			id := str(p["sessionID"])
 			if id == "" {
 				id = str(object(p["info"])["sessionID"])
@@ -221,6 +241,9 @@ func (c *codexProcess) subscribeOpenCode() error {
 
 func (r *agentRun) acceptOpenCode(m codexMessage) bool {
 	o, p := r.client.openCode, m.Params
+	if o.v2 {
+		return r.acceptOpenCodeV2(m.Method, p)
+	}
 	switch m.Method {
 	case "permission.asked", "question.asked":
 		if !openCodeID.MatchString(str(p["id"])) {

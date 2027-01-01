@@ -39,6 +39,9 @@ func (r *agentRun) controlTurn(text string, done func(string)) {
 			return
 		}
 		frame = result{"path": "/session/" + r.client.openCode.id + "/abort", "body": result{}}
+		if r.client.openCode.v2 {
+			frame["path"] = "/api/session/" + r.client.openCode.id + "/interrupt"
+		}
 	case "pi", "omp":
 		frame = result{"id": c.id, "type": "abort"}
 		if text != "" {

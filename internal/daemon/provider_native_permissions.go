@@ -102,6 +102,9 @@ func (r *agentRun) nativeAnswer(p, response result) result {
 		if allow {
 			choice = "once"
 		}
+		if o := r.client.openCode; o != nil && o.v2 {
+			return result{"path": "/api/session/" + o.id + "/permission/" + id + "/reply", "body": result{"decision": choice}}
+		}
 		return result{"path": "/permission/" + id + "/reply", "body": result{"reply": choice}}
 	case "claude":
 		choice := result{"behavior": "deny", "message": "Denied by user"}
