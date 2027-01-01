@@ -53,8 +53,13 @@ function describeAge(date: Date, now: Date): Age {
     return { kind: "elapsed", value: `${Math.floor(elapsedMs / DAY_MS)}d`, resolution: "day" };
   }
 
-  const month = getShortMonthFormatter().format(date);
-  return { kind: "date", value: `${month} ${date.getDate()}`, resolution: "static" };
+  const local = localWallTime(date);
+  const month = getShortMonthFormatter().format(local);
+  return {
+    kind: "date",
+    value: `${month} ${local.getUTCDate()}`,
+    resolution: "static",
+  };
 }
 
 /**
@@ -103,17 +108,20 @@ export function localCalendarDaysBetween(earlier: Date, later: Date): number {
   return (calendarDay(later) - calendarDay(earlier)) / DAY_MS;
 }
 
-// Cached Intl formatters. Explicitly carrying `hourCycle` from the resolved
-// options is what makes the runtime respect the user's OS-level 12h/24h
-// preference rather than the locale's default cycle.
+// Intl captures its zone at construction. Project the local fields of the displayed
+// instant onto UTC so cached formatters never retain a previous device zone.
+// Use setUTCFullYear to preserve years 0-99.
+function localWallTime(date: Date): Date {
+  const local = new Date(0);
+  local.setUTCFullYear(date.getFullYear(), date.getMonth(), date.getDate());
+  local.setUTCHours(date.getHours(), date.getMinutes(), date.getSeconds(), date.getMilliseconds());
+  return local;
+}
+
 let cachedTimeFormatter: Intl.DateTimeFormat | null = null;
-let cachedTimeOffset: number | undefined;
 function getTimeFormatter(): Intl.DateTimeFormat {
-  // Intl captures the zone at construction. A running app can change zones
-  // while quota countdowns continue to use the device's current local date.
-  const offset = new Date().getTimezoneOffset();
-  if (cachedTimeFormatter && cachedTimeOffset === offset) return cachedTimeFormatter;
-  cachedTimeOffset = offset;
+  if (cachedTimeFormatter) return cachedTimeFormatter;
+  // Keep the device's 12h/24h preference.
   const resolved = new Intl.DateTimeFormat(undefined, {
     hour: "numeric",
     minute: "2-digit",
@@ -122,19 +130,26 @@ function getTimeFormatter(): Intl.DateTimeFormat {
     hour: "numeric",
     minute: "2-digit",
     hourCycle: resolved.hourCycle,
+    timeZone: "UTC",
   });
   return cachedTimeFormatter;
 }
 
 let cachedShortMonthFormatter: Intl.DateTimeFormat | null = null;
 function getShortMonthFormatter(): Intl.DateTimeFormat {
-  cachedShortMonthFormatter ??= new Intl.DateTimeFormat("en-US", { month: "short" });
+  cachedShortMonthFormatter ??= new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    timeZone: "UTC",
+  });
   return cachedShortMonthFormatter;
 }
 
 let cachedWeekdayFormatter: Intl.DateTimeFormat | null = null;
 function getWeekdayFormatter(): Intl.DateTimeFormat {
-  cachedWeekdayFormatter ??= new Intl.DateTimeFormat(undefined, { weekday: "long" });
+  cachedWeekdayFormatter ??= new Intl.DateTimeFormat(undefined, {
+    weekday: "long",
+    timeZone: "UTC",
+  });
   return cachedWeekdayFormatter;
 }
 
@@ -144,13 +159,14 @@ function getDateFormatter(): Intl.DateTimeFormat {
     day: "numeric",
     month: "short",
     year: "numeric",
+    timeZone: "UTC",
   });
   return cachedDateFormatter;
 }
 
 /** A clock time in the device's 12h/24h preference: "3:00 PM" or "15:00". */
 export function formatTimeOfDay(date: Date): string {
-  return getTimeFormatter().format(date);
+  return getTimeFormatter().format(localWallTime(date));
 }
 
 /**
@@ -160,7 +176,8 @@ export function formatTimeOfDay(date: Date): string {
  * - Older, including today's weekday last week: "14 May 2026, 10:11 PM"
  */
 export function formatMessageTimestamp(date: Date, now: Date = new Date()): string {
-  const time = formatTimeOfDay(date);
+  const local = localWallTime(date);
+  const time = getTimeFormatter().format(local);
   const daysAgo = localCalendarDaysBetween(date, now);
 
   if (daysAgo === 0) {
@@ -168,11 +185,11 @@ export function formatMessageTimestamp(date: Date, now: Date = new Date()): stri
   }
 
   if (daysAgo > 0 && daysAgo < 7) {
-    const weekday = getWeekdayFormatter().format(date);
+    const weekday = getWeekdayFormatter().format(local);
     return `${weekday} ${time}`;
   }
 
-  const dateLabel = getDateFormatter().format(date);
+  const dateLabel = getDateFormatter().format(local);
   return `${dateLabel}, ${time}`;
 }
 
