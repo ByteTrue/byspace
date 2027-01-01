@@ -91,11 +91,13 @@ func (d *directoryTx) storeWorkspace(w result, archive any) error {
 	return nil
 }
 
-// ECMAScript trim includes the byte order mark but excludes NEXT LINE.
-func trimWorkspaceTitle(s string) string {
-	return strings.TrimFunc(s, func(r rune) bool {
-		return r == '\ufeff' || (r != '\u0085' && unicode.IsSpace(r))
-	})
+// ECMAScript trim and /\s/ include the byte order mark but exclude NEXT LINE.
+func isECMAScriptSpace(r rune) bool {
+	return r == '\ufeff' || (r != '\u0085' && unicode.IsSpace(r))
+}
+
+func trimDisplayName(s string) string {
+	return strings.TrimFunc(s, isECMAScriptSpace)
 }
 
 func (d *directoryTx) workspace(r directoryRequest) (result, error) {
@@ -136,13 +138,13 @@ func (d *directoryTx) workspace(r directoryRequest) (result, error) {
 	out := result{"workspaceId": r.WorkspaceID, "accepted": true, "error": nil}
 	switch r.Type {
 	case "workspace.title.set.request":
-		title := trimWorkspaceTitle(r.Title)
+		title := trimDisplayName(r.Title)
 		w["title"], out["title"] = nullable(title), nullable(title)
 		if title == "" {
 			title = filepath.Base(w["workspaceDirectory"].(string))
 			if w["projectId"] == nil {
 				title = "New workspace"
-			} else if branch := trimWorkspaceTitle(str(w["branch"])); branch != "" && !strings.EqualFold(branch, "HEAD") {
+			} else if branch := trimDisplayName(str(w["branch"])); branch != "" && !strings.EqualFold(branch, "HEAD") {
 				title = branch
 			}
 		}

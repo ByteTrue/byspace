@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
-	"strings"
 )
 
 func (d *directoryTx) renameProject(r directoryRequest) (result, error) {
@@ -28,9 +27,11 @@ func (d *directoryTx) renameProject(r directoryRequest) (result, error) {
 		return nil, err
 	}
 	display := filepath.Base(str(project["projectRootPath"]))
-	if name != nil && strings.TrimSpace(*name) != "" {
-		display = strings.TrimSpace(*name)
-		out["customName"] = display
+	if name != nil {
+		if trimmed := trimDisplayName(*name); trimmed != "" {
+			display = trimmed
+			out["customName"] = trimmed
+		}
 	}
 	project["projectDisplayName"], project["projectCustomName"] = display, out["customName"]
 	if err = d.updateProject(project); err != nil {

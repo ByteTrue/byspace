@@ -11,7 +11,9 @@ import (
 	"golang.org/x/text/language"
 )
 
-func normalizeLabel(value string) string { return strings.Join(strings.Fields(value), " ") }
+func normalizeLabel(value string) string {
+	return strings.Join(strings.FieldsFunc(value, isECMAScriptSpace), " ")
+}
 
 // Match workspaceLabelKey's locale-independent JavaScript toLowerCase, including
 // contextual final sigma and the two-code-point lowercase of capital dotted I.
