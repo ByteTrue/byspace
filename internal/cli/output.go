@@ -50,7 +50,9 @@ const usage = `BySpace
   byspace agent stop <id> | queue <id>
   byspace agent withdraw <id> <message-id> | promote <id> <message-id> [--behavior interrupt|steer]
   byspace agent logs <id>                   Show the latest timeline page
-  byspace workspace ls                      List active workspaces
+  byspace workspace ls [--background]       List active workspaces
+  byspace workspace create [options]        Create a managed, local or worktree workspace
+  byspace workspace rename <id> <title> | --reset
   byspace project ls                        List registered projects
   byspace project create [path]             Register an existing directory
   byspace project rename <id> <name> | --reset
@@ -74,6 +76,15 @@ run byspace daemon config set features.webUi.enabled true and start or restart.
 `
 
 func printResult(w io.Writer, o options, out result) error {
+	if o.workspaceMutation() {
+		cols := workspaceColumns
+		row := workspaceListRow(out)
+		if o.args[0] == "rename" {
+			cols = []listColumn{workspaceColumns[0], {"TITLE", "title", 30}}
+			row = listRow{out["workspaceId"], out["title"]}
+		}
+		return writeDirectoryRows(w, o, cols, []listRow{row})
+	}
 	if o.projectMutation() {
 		return writeProjectResult(w, o, out)
 	}

@@ -1,0 +1,88 @@
+package main_test
+
+import (
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestWorkspaceBackgroundVisibility(t *testing.T) {
+	f := newWorktreeFixture(t)
+	created := rpc(t, f.c, record{"type": "workspace.create.request", "source": record{"kind": "managed_directory"}, "background": true}, "workspace.create.response")["workspace"].(record)
+	if created["background"] != true {
+		t.Fatal(created)
+	}
+	if entries := f.ok("workspace", "ls")["entries"].([]any); len(entries) != 0 {
+		t.Fatal(entries)
+	}
+}
+
+func TestWorkspaceCLI(t *testing.T) {
+	f, _ := startPrivate(t)
+	w := f.ok("workspace", "create", "--title", "Hidden", "--background")
+	if w["isolation"] != "managed" || w["background"] != true || w["name"] != "Hidden" || w["project"] != "No project" || len(w) != 7 {
+		t.Fatal(w)
+	}
+	id := w["workspaceId"].(string)
+	if info, err := os.Stat(w["cwd"].(string)); err != nil || !info.IsDir() {
+		t.Fatal(err)
+	}
+	if entries := f.ok("workspace", "ls")["entries"].([]any); len(entries) != 0 {
+		t.Fatal(entries)
+	}
+	got, err := f.cmd("workspace", "ls", "--background").CombinedOutput()
+	var rows []record
+	if err != nil || json.Unmarshal(got, &rows) != nil || len(rows) != 1 || rows[0]["workspaceId"] != id || rows[0]["background"] != true {
+		t.Fatalf("%s %v", got, err)
+	}
+	table := exec.Command(binary, "--home", f.home, "workspace", "ls", "--background")
+	table.Env = f.env
+	if b, err := table.CombinedOutput(); err != nil || !strings.Contains(string(b), "BACKGROUND") || !strings.HasSuffix(strings.TrimSpace(string(b)), "yes") {
+		t.Fatalf("%s %v", b, err)
+	}
+	if v := f.ok("workspace", "rename", id, "  Client A  "); v["title"] != "Client A" || v["workspaceId"] != id || len(v) != 2 {
+		t.Fatal(v)
+	}
+	if v := f.ok("workspace", "rename", id, "--reset"); v["title"] != nil || len(v) != 2 {
+		t.Fatal(v)
+	}
+	base := t.TempDir()
+	p := f.ok("project", "create", base)
+	cmd := f.cmd("workspace", "create", "--isolation=local", "--project", p["projectId"].(string), "--path", ".", "--no-background")
+	cmd.Dir = base
+	got, err = cmd.CombinedOutput()
+	var local record
+	if err != nil || json.Unmarshal(got, &local) != nil || local["cwd"] != base || local["isolation"] != "local" || local["background"] != false || local["project"] != p["name"] {
+		t.Fatalf("%s %v", got, err)
+	}
+}
+
+func TestWorkspaceCLIWorktree(t *testing.T) {
+	f := newWorktreeFixture(t)
+	p := f.ok("project", "create", f.root)
+	w := f.ok("workspace", "create", "--project", p["projectId"].(string), "--isolation", "worktree", "--new-branch", "feature/test", "--base", "refs/heads/trunk", "--worktree-slug", "feature")
+	if w["isolation"] != "worktree" || w["name"] != "feature/test" || filepath.Base(w["cwd"].(string)) != "feature" {
+		t.Fatal(w)
+	}
+	f.git("branch", "existing")
+	other := f.ok("workspace", "create", "--path", f.root, "--isolation", "worktree", "--mode", "checkout-branch", "--branch", "existing", "--worktree-slug", "checkout")
+	if other["name"] != "existing" || other["cwd"] == w["cwd"] {
+		t.Fatal(other)
+	}
+}
+
+func TestWorkspaceCLIInvalid(t *testing.T) {
+	f, _ := startPrivate(t)
+	for _, args := range [][]string{{"--path", "."}, {"--isolation", "managed", "--project", "id"}, {"--isolation", "local", "--branch", "other"}, {"--isolation", "worktree", "--mode", "checkout-branch"}, {"--isolation", "worktree", "--mode", "checkout-pr", "--pr-number", "0"}, {"--isolation", "worktree", "--mode", "branch-off", "--branch", "foo"}} {
+		b, err := f.cmd(append([]string{"workspace", "create"}, args...)...).CombinedOutput()
+		if err == nil || !strings.Contains(string(b), "WORKSPACE_CREATE_FAILED") {
+			t.Fatalf("%v: %s %v", args, b, err)
+		}
+	}
+	if entries := f.ok("workspace", "ls")["entries"].([]any); len(entries) != 0 {
+		t.Fatal(entries)
+	}
+}

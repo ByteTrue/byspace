@@ -114,6 +114,7 @@ type options struct {
 	stdin, remove   bool
 	force           bool
 	reset           bool
+	workspace       map[string]string
 	access          map[string]string
 	setup           map[string]string
 	literal         bool
@@ -132,6 +133,25 @@ func parse(args []string) (options, error) {
 		if len(o.args) > 0 && (o.args[0] == "schedule" || o.args[0] == "heartbeat") && a != "--home" && a != "--host" && a != "--timeout" && a != "--json" {
 			o.args = append(o.args, a)
 			continue
+		}
+		if len(o.args) > 0 && o.args[0] == "workspace" {
+			key, value, inline := strings.Cut(a, "=")
+			takesValue := workspaceValueFlag(key)
+			if takesValue || key == "--background" || key == "--no-background" {
+				if takesValue && !inline {
+					if len(args) == 0 || strings.HasPrefix(args[0], "-") {
+						return o, fmt.Errorf("INVALID_OPTIONS: %s requires a value", key)
+					}
+					value, args = args[0], args[1:]
+				} else if !takesValue && inline {
+					return o, fmt.Errorf("INVALID_OPTIONS: %s takes no value", key)
+				}
+				if o.workspace == nil {
+					o.workspace = map[string]string{}
+				}
+				o.workspace[key] = value
+				continue
+			}
 		}
 		if key, value, ok := strings.Cut(a, "="); ok && (key == "--format" || key == "--home") {
 			inlineHome = inlineHome || key == "--home"
@@ -247,8 +267,14 @@ func parse(args []string) (options, error) {
 	if o.raw && !o.directoryList() {
 		return o, errors.New("INVALID_OPTIONS: --raw-json requires project ls or workspace ls")
 	}
-	if (inlineHome || o.listOptions != (listOptions{})) && !o.directoryList() && !o.projectMutation() {
-		return o, errors.New("INVALID_OPTIONS: output flags require a project command or workspace ls")
+	if (inlineHome || o.listOptions != (listOptions{})) && !o.directoryList() && !o.directoryMutation() {
+		return o, errors.New("INVALID_OPTIONS: output flags require a project or workspace command")
+	}
+	if len(o.workspace) > 0 && !(o.workspaceMutation() && o.args[0] == "create") {
+		_, background := o.workspace["--background"]
+		if !o.directoryList() || o.raw || !background || len(o.workspace) != 1 {
+			return o, errors.New("INVALID_OPTIONS: invalid workspace options")
+		}
 	}
 	if o.raw && (o.json || o.listOptions != (listOptions{raw: true})) {
 		return o, errors.New("INVALID_OPTIONS: --raw-json cannot be combined with output flags")
@@ -256,7 +282,7 @@ func parse(args []string) (options, error) {
 	if o.raw {
 		o.json = true
 	}
-	if o.json && (o.directoryList() || o.projectMutation()) {
+	if o.json && (o.directoryList() || o.directoryMutation()) {
 		o.format = "json"
 	}
 	if o.format == "json" {
@@ -282,8 +308,8 @@ func parse(args []string) (options, error) {
 	if o.force && o.cmd != "stop" && !(o.projectMutation() && o.args[0] == "delete") {
 		return o, errors.New("INVALID_OPTIONS: --force requires daemon stop or project delete")
 	}
-	if o.reset && !(o.projectMutation() && o.args[0] == "rename") {
-		return o, errors.New("INVALID_OPTIONS: --reset requires project rename")
+	if o.reset && !(o.directoryMutation() && o.args[0] == "rename") {
+		return o, errors.New("INVALID_OPTIONS: --reset requires project or workspace rename")
 	}
 	if o.cmd == "run" && !nested {
 		return o, errors.New("INVALID_OPTIONS: use byspace daemon run for foreground deployment")
@@ -374,6 +400,9 @@ func run(ctx context.Context, o options, stdout io.Writer) (result, error) {
 	}
 	if o.projectMutation() {
 		return projectCommand(ctx, o)
+	}
+	if o.workspaceMutation() {
+		return workspaceCommand(ctx, o)
 	}
 	if o.directoryList() && !o.raw {
 		return readDirectoryList(ctx, o, daemon.Access)

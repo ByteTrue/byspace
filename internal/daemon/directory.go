@@ -23,6 +23,8 @@ type directoryRequest struct {
 	Providers           []string
 	Since               string
 	IncludeBackground   bool
+	Background          *bool
+	CallerAgentID       string
 	BaseRef             string
 	CustomName          json.RawMessage
 	autoMergedURL       string

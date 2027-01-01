@@ -162,3 +162,33 @@ func TestLocalWorkspaceUnreadPersistence(t *testing.T) {
 		t.Fatal(got, e)
 	}
 }
+
+func TestWorkspaceBackgroundInheritance(t *testing.T) {
+	a, _ := attentionFixture(t)
+	seedAttention(t, a, "agent", "2026-01-01", result{"background": true})
+	seedAttention(t, a, "foreground", "2026-01-01", nil)
+	tx, err := a.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	d := &directoryTx{Tx: tx}
+	check := func(caller string, requested *bool, want bool) {
+		t.Helper()
+		got, err := d.workspaceBackground(directoryRequest{CallerAgentID: caller, Background: requested})
+		if err != nil || got != want {
+			t.Fatalf("caller %s got %v: %v", caller, got, err)
+		}
+	}
+	visible, hidden := false, true
+	check("agent", nil, true)
+	check("agent", &visible, false)
+	check("foreground", nil, false)
+	check("foreground", &hidden, true)
+	check("absent", nil, false)
+	if _, err := tx.Exec(`UPDATE workspaces SET descriptor='{"background":true}' WHERE id='w'`); err != nil {
+		t.Fatal(err)
+	}
+	check("foreground", nil, true)
+	check("foreground", &visible, false)
+}

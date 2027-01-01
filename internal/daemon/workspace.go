@@ -168,6 +168,24 @@ func (d *directoryTx) workspace(r directoryRequest) (result, error) {
 	return out, d.storeWorkspace(w, nil)
 }
 
+func (d *directoryTx) workspaceBackground(r directoryRequest) (bool, error) {
+	if r.Background != nil {
+		return *r.Background, nil
+	}
+	if r.CallerAgentID == "" {
+		return false, nil
+	}
+	// An explicit false overrides both the agent and its workspace.
+	var hidden bool
+	err := d.QueryRow(`SELECT coalesce(json_extract(a.snapshot,'$.background'),0)
+ OR coalesce(json_extract(w.descriptor,'$.background'),0)
+ FROM agents a LEFT JOIN workspaces w ON w.id=a.workspace WHERE a.id=?`, r.CallerAgentID).Scan(&hidden)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return hidden, err
+}
+
 func (d *directoryTx) createWorkspace(r directoryRequest) (result, error) {
 	out := result{"workspace": nil, "error": nil, "setupTerminalId": nil}
 	if len(r.Agent) > 0 {
@@ -196,6 +214,13 @@ func (d *directoryTx) createWorkspace(r directoryRequest) (result, error) {
 	name := filepath.Base(path)
 	now := nowISO()
 	w := result{"id": id, "projectId": nil, "projectDisplayName": nil, "projectKind": nil, "projectRootPath": nil, "workspaceKind": "directory", "title": nullable(title), "status": "done", "statusEnteredAt": now, "lastUserMessageAt": nil, "activityAt": now, "createdAt": now, "labels": []string{}, "pinnedAt": nil, "branch": nil}
+	background, err := d.workspaceBackground(r)
+	if err != nil {
+		return nil, err
+	}
+	if background {
+		w["background"] = true
+	}
 	switch r.Source.Kind {
 	case "directory":
 		if !isDir(path) {

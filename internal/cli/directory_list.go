@@ -41,6 +41,12 @@ func inspectDirectoryOutput(args []string) directoryOutput {
 	var jsonFlag bool
 	for i := 0; i < len(args); i++ {
 		flag, value, inline := strings.Cut(args[i], "=")
+		if d.cmd == "workspace" && workspaceValueFlag(flag) {
+			if !inline {
+				i++
+			}
+			continue
+		}
 		if d.action != "" && !strings.HasPrefix(flag, "-") {
 			continue
 		}
@@ -70,7 +76,7 @@ func inspectDirectoryOutput(args []string) directoryOutput {
 			}
 			d.list = true
 		case "create", "rename", "delete":
-			if d.cmd != "project" || d.list {
+			if (d.cmd != "project" && !(d.cmd == "workspace" && flag != "delete")) || d.list {
 				return directoryOutput{}
 			}
 			d.action = flag
@@ -90,12 +96,15 @@ func inspectDirectoryOutput(args []string) directoryOutput {
 }
 
 func (d directoryOutput) usage() string {
+	if d.cmd == "workspace" && d.action != "" {
+		return "Usage: byspace workspace " + workspaceUsage[d.action] + "\n\nOptions:\n" + directoryHelp
+	}
 	if d.action != "" {
 		return "Usage: byspace project " + projectUsage[d.action] + "\n\nOptions:\n" + directoryHelp
 	}
 	description := "List projects"
 	if d.cmd == "workspace" {
-		description = "List active workspaces"
+		description = "List active workspaces (--background includes hidden workspaces)"
 	}
 	if d.list {
 		return "Usage: byspace " + d.cmd + " ls [options]\n\n" + description + "\n\nOptions:\n" + listHelp
@@ -104,7 +113,7 @@ func (d directoryOutput) usage() string {
 		return "Usage: byspace project [options] [command]\n\nManage projects\n\nCommands:\n  " +
 			projectUsage["create"] + "\n  ls  List projects\n  " + projectUsage["rename"] + "\n  " + projectUsage["delete"] + "\n\nOptions:\n" + directoryHelp
 	}
-	return "Usage: byspace " + d.cmd + " [options] [command]\n\nManage " + d.cmd + "s\n\nCommands:\n  ls  " + description + "\n\nOptions:\n" + listHelp
+	return "Usage: byspace workspace [options] [command]\n\nManage workspaces\n\nCommands:\n  create  Create a workspace\n  ls  " + description + "\n  rename  Set or reset the title\n\nOptions:\n" + directoryHelp
 }
 
 type listOptions struct {
@@ -157,6 +166,7 @@ func readDirectoryList(ctx context.Context, o options, read listReader) (result,
 	key, projectRow := "projects", projectListRow
 	if o.cmd == "workspace" {
 		req.Type = "fetch_workspaces_request"
+		_, req.IncludeBackground = o.workspace["--background"]
 		key, projectRow = "entries", workspaceListRow
 	}
 	rows := []listRow{}
@@ -211,6 +221,10 @@ func writeDirectoryList(w io.Writer, o options, rows []listRow) error {
 	cols := projectColumns
 	if o.cmd == "workspace" {
 		cols = workspaceColumns
+		if _, ok := o.workspace["--background"]; ok && !o.json && o.format != "yaml" {
+			cols = append([]listColumn(nil), workspaceColumns...)
+			cols[len(cols)-1] = listColumn{"BACKGROUND", "background", 8}
+		}
 	}
 	return writeDirectoryRows(w, o, cols, rows)
 }
@@ -298,7 +312,7 @@ func writeListTable(w io.Writer, cols []listColumn, rows []listRow, headers, bol
 		if col.title == "" {
 			continue
 		}
-		widths[j] = col.width
+		widths[j] = max(col.width, width(col.title))
 		for _, row := range rows {
 			widths[j] = max(widths[j], width(displayCell(row[j])))
 		}
@@ -312,6 +326,12 @@ func writeListTable(w io.Writer, cols []listColumn, rows []listRow, headers, bol
 			s := col.title
 			if row != nil {
 				s = displayCell(row[j])
+				if col.key == "background" {
+					s = ""
+					if row[j] == true {
+						s = "yes"
+					}
+				}
 			}
 			cells = append(cells, s+strings.Repeat(" ", widths[j]-width(s)))
 		}

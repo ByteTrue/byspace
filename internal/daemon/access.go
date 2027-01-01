@@ -35,6 +35,7 @@ func Preset(role string) []string {
 
 type AccessRequest struct {
 	ListRows                                          bool   `json:",omitempty"`
+	IncludeBackground                                 bool   `json:",omitempty"`
 	WorkspaceListCursor                               string `json:",omitempty"`
 	Reason                                            string
 	KillTerminals                                     bool
@@ -240,6 +241,7 @@ func (a *access) owner(r AccessRequest) result {
 	} else if r.Type == "project.list.request" || r.Type == "fetch_workspaces_request" {
 		q := directoryRequest{Type: r.Type, listRows: r.ListRows}
 		if r.ListRows && r.Type == "fetch_workspaces_request" {
+			q.Filter.IncludeBackground = r.IncludeBackground
 			q.Page.Limit = 200
 			q.Page.Cursor = r.WorkspaceListCursor
 		}
