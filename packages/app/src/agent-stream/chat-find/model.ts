@@ -152,6 +152,7 @@ export class ChatFindModel {
     this.searchedRewindSeq = this.rewindSeq;
     try {
       let cursor: number | undefined;
+      const seen = new Set<string>();
       do {
         const result = await tagged("connection", this.operations.search(this.state.query, cursor));
         if (signal.aborted) return;
@@ -159,14 +160,18 @@ export class ChatFindModel {
         const searchChanged = this.resultEpoch !== null && result.epoch !== this.resultEpoch;
         if (historyChanged || searchChanged) throw new ChatFindFailureError("historyChanged");
         this.resultEpoch = result.epoch;
-        this.locations.push(
-          ...result.locations.map((location) => ({
+        for (const location of result.locations) {
+          // An overlapping page repeats the same estimate, not additional occurrences.
+          const key = `${location.role}:${location.seq}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          this.locations.push({
             seq: location.seq,
             role: location.role,
             // COMPAT(timelineSearchCount): hosts before v0.9.0 send no count; remove after 2027-09-22.
             count: location.count ?? 1,
-          })),
-        );
+          });
+        }
         cursor = result.nextCursor ?? undefined;
       } while (cursor !== undefined);
       await this.navigate(0, 1, signal);

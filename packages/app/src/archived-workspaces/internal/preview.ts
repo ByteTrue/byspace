@@ -36,8 +36,9 @@ export function holdLatestArchivedWorkspaces(input: {
   let current = stillArchived(taken);
   const stop = useSessionStore.subscribe((state, previous) => {
     if (state.sessions === previous.sessions) return;
-    const next = stillArchived(taken);
-    if (next.length === current.length && next.every((row, index) => row === current[index])) {
+    // Once a row leaves, only a fresh preview can include its new archive entry.
+    const next = stillArchived(current);
+    if (next.length === current.length) {
       return;
     }
     current = next;

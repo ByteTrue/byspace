@@ -447,3 +447,50 @@ it("counts one match per message from a host that reports no counts", async () =
     model.close();
   }
 });
+
+it.each([
+  { pages: "disjoint", second: [3] },
+  { pages: "overlapping", second: [2, 3] },
+])("keeps unique message counts and navigation order across $pages pages", async ({ second }) => {
+  const cursors: Array<number | undefined> = [];
+  const model = new ChatFindModel({
+    async search(_query, cursor) {
+      cursors.push(cursor);
+      const first = cursor === undefined;
+      return {
+        ...response((first ? [1, 2] : second).map((seq) => ({ seq, role: "assistant", count: 1 }))),
+        nextCursor: first ? 2 : null,
+      };
+    },
+    async load() {
+      throw new Error("All three messages are already visible");
+    },
+    async reveal() {
+      return { count: 1, occurrence: 0 };
+    },
+    clear() {},
+  });
+  async function position(seq: number) {
+    await expect.poll(() => model.getSnapshot().phase).toBe("ready");
+    expect(model.getSnapshot()).toMatchObject({
+      selectedItemId: `row-${seq}`,
+      occurrence: seq - 1,
+      count: 3,
+    });
+  }
+  try {
+    model.updateHistory("epoch", [message(1), message(2), message(3)], null);
+    model.open();
+    model.setQuery("target");
+    await position(1);
+    for (const seq of [2, 3, 1]) {
+      model.next();
+      await position(seq);
+    }
+    model.previous();
+    await position(3);
+    expect(cursors).toEqual([undefined, 2]);
+  } finally {
+    model.close();
+  }
+});
