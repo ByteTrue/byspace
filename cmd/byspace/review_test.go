@@ -361,13 +361,36 @@ func TestReviewBoundaries(t *testing.T) {
 		t.Skip(err)
 	}
 	f.write("blob.bin", "\x00\x01\x02")
-	f.write("large.txt", strings.Repeat("x", 600<<10))
+	f.write("large.txt", strings.Repeat("x", (1<<20)+1))
 	d := f.checkout("checkout.diff.get.request", f.root, record{"compare": record{"mode": "uncommitted"}})
-	if strings.Contains(fmt.Sprint(d), "unselected content") || d["diffTooLarge"] != true || len(d["files"].([]any)) != 2 {
-		t.Fatal(d)
+	files := d["files"].([]any)
+	if strings.Contains(fmt.Sprint(d), "unselected content") || d["error"] != nil || d["diffTooLarge"] != true || len(files) != 2 {
+		t.Fatalf("boundary check: error=%v large=%v files=%d", d["error"], d["diffTooLarge"], len(files))
 	}
-	if d["files"].([]any)[0].(record)["status"] != "binary" {
-		t.Fatal(d)
+	if files[0].(record)["status"] != "binary" || files[1].(record)["status"] != "too_large" {
+		t.Fatal("incorrect file status")
+	}
+}
+
+func TestReviewTotalBudget(t *testing.T) {
+	f := newWorktreeFixture(t)
+	f.create(record{"kind": "directory", "path": f.root})
+	for _, name := range []string{"a.txt", "b.txt", "c.txt", "d.txt"} {
+		f.write(name, strings.Repeat("x", 600<<10))
+	}
+	d := f.checkout("checkout.diff.get.request", f.root, record{"compare": record{"mode": "uncommitted"}})
+	files := d["files"].([]any)
+	if d["error"] != nil || len(files) != 4 || d["diffTooLarge"] != true {
+		t.Fatalf("budget: error=%v large=%v files=%d", d["error"], d["diffTooLarge"], len(files))
+	}
+	for i, v := range files {
+		expected := "ok"
+		if i == 3 {
+			expected = "too_large"
+		}
+		if v.(record)["status"] != expected {
+			t.Fatalf("file %d: %s", i, v.(record)["status"])
+		}
 	}
 }
 func TestReviewProjectBase(t *testing.T) {

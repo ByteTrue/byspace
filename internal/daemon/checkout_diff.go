@@ -120,7 +120,7 @@ func reviewDiff(r checkoutRequest, err error) diffSnapshot {
 	}
 	defer root.Close()
 	fields := strings.Split(changes, "\x00")
-	budget := 4 << 20
+	budget := 2 << 20
 	overflow := func() diffSnapshot {
 		d.Files = []result{}
 		d.Large = true
@@ -204,8 +204,21 @@ func reviewDiff(r checkoutRequest, err error) diffSnapshot {
 			if e != nil || !st.Mode().IsRegular() {
 				continue
 			}
+			f, e := openRegular(root, name)
+			if e == outsideWorkspace {
+				continue
+			}
+			if e != nil {
+				return fail("UNKNOWN", "Changed file unavailable. Refresh the comparison.")
+			}
+			st, e = f.Stat()
+			if e != nil {
+				f.Close()
+				return fail("UNKNOWN", "Cannot inspect changed file")
+			}
 			index, reappeared := deleted[name]
 			if !reappeared && len(d.Files) >= reviewFileLimit {
+				f.Close()
 				return overflow()
 			}
 			file := newDiffFile(name, "A")
@@ -216,16 +229,14 @@ func reviewDiff(r checkoutRequest, err error) diffSnapshot {
 				d.Files = append(d.Files, file)
 			}
 			if reappeared && file["status"] != "ok" {
+				f.Close()
 				continue
 			}
 			if budget <= 0 || st.Size() > reviewPatchLimit {
+				f.Close()
 				file["status"] = "too_large"
 				d.Large = true
 				continue
-			}
-			f, e := openRegular(root, name)
-			if e != nil {
-				return fail("UNKNOWN", "Changed file unavailable. Refresh the comparison.")
 			}
 			data, e := io.ReadAll(io.LimitReader(f, reviewPatchLimit+1))
 			f.Close()
