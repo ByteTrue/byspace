@@ -225,6 +225,11 @@ func TestUsageInstances(t *testing.T) {
 			t.Fatal(row)
 		}
 	}
+	settings := record{"codexHome": record{"mode": "managed"}}
+	rpc(t, c, record{"type": "set_daemon_config_request", "config": record{"providers": record{"work": record{"instanceSettings": settings}}}}, "set_daemon_config_response")
+	if fresh := usageList(f, "--agent", id); len(fresh) != 1 || fresh[0]["report"].(record)["windows"].([]any)[0].(record)["usedPct"] != 42.0 {
+		t.Fatal("previous profile usage survived home change", fresh)
+	}
 	rpc(t, c, record{"type": "set_daemon_config_request", "config": record{"removeProviders": []string{"work"}}}, "set_daemon_config_response")
 	if len(usageList(f)) != 1 {
 		t.Fatal("stale removed instance")

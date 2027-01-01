@@ -21,16 +21,16 @@ var providerLogin = map[string][]string{
 }
 
 func LoginProvider(ctx context.Context, home, id string, out, stderr io.Writer) error {
-	if id == "codex" {
-		return LoginCodex(ctx, home, out, stderr)
-	}
 	d, e := config.Read(home)
 	if e != nil {
 		return e
 	}
 	providers, _ := d.Get("agents.providers")
-	a := access{}
+	a := access{home: home}
 	a.sessions.instances = object(providers)
+	if a.codexInstance(id) {
+		return a.loginCodex(ctx, id, out, stderr)
+	}
 	tool, cfg, ok := a.resolveTool(id)
 	argv := providerLogin[tool.id]
 	if !ok || cfg["enabled"] == false || cfg["command"] != nil || len(object(cfg["env"])) != 0 || len(argv) == 0 {

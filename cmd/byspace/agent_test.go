@@ -180,9 +180,32 @@ func TestCodexModelChoices(t *testing.T) {
 }
 
 func TestCodexExplicitLogin(t *testing.T) {
-	f, _ := codexFixture(t)
+	f, addr := codexFixture(t)
 	if b, err := f.cmd("provider", "login", "codex").CombinedOutput(); err != nil || string(b) != "isolated login\n" {
 		t.Fatalf("login: %q %v", b, err)
+	}
+	c, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	cfg := record{
+		"codex-copy": record{"extends": "codex"},
+		"codex-lab":  record{"extends": "codex", "instanceSettings": record{"codexHome": record{"mode": "managed"}}},
+		"codex-off":  record{"extends": "codex", "enabled": false},
+	}
+	for id, item := range cfg {
+		item.(record)["label"] = id
+	}
+	if reply := rpc(t, c, record{"type": "set_daemon_config_request", "config": record{"providers": cfg}}, "set_daemon_config_response"); reply["error"] != nil {
+		t.Fatal(reply)
+	}
+	for id, want := range map[string]string{"codex-copy": "isolated login\n", "codex-lab": "lab login\n"} {
+		if b, err := f.cmd("provider", "login", id).CombinedOutput(); err != nil || string(b) != want {
+			t.Fatalf("%s: %q %v", id, b, err)
+		}
+		if providerEntries(t, c)[id]["signInCommand"] != "byspace provider login "+id {
+			t.Fatal(id)
+		}
+	}
+	if f.cmd("provider", "login", "codex-off").Run() == nil {
+		t.Fatal("disabled instance login")
 	}
 }
 
@@ -198,7 +221,7 @@ func TestCodexInstanceCatalogs(t *testing.T) {
 	}
 	patch(record{
 		"codex-lab":    record{"extends": "codex", "label": "Lab", "instanceSettings": record{"codexHome": record{"mode": "managed"}}},
-		"codex-broken": record{"extends": "codex", "label": "Offline"},
+		"codex-broken": record{"extends": "codex", "label": "Offline", "instanceSettings": record{"codexHome": record{"mode": "managed"}}},
 	})
 	check := func(row record, id, model string) {
 		t.Helper()

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/ByteTrue/byspace/internal/config"
 	"github.com/ByteTrue/byspace/internal/local"
 	"io"
 	"os"
@@ -174,23 +173,16 @@ func codexCommand(ctx context.Context, dir, cwd, action string) (*exec.Cmd, erro
 	return cmd, nil
 }
 
-// LoginCodex is local and interactive. Only the installed CLI handles sign-in.
-func LoginCodex(ctx context.Context, home string, out, stderr io.Writer) error {
-	if err := local.Prepare(home); err != nil {
+// Only the installed CLI handles interactive sign-in.
+func (a *access) loginCodex(ctx context.Context, id string, out, stderr io.Writer) error {
+	if err := local.Prepare(a.home); err != nil {
 		return err
 	}
-	d, err := config.Read(home)
+	dir, err := a.codexDir(id)
 	if err != nil {
 		return err
 	}
-	providers, _ := d.Get("agents.providers")
-	a := access{home: home}
-	a.sessions.instances = object(providers)
-	dir, err := a.codexDir("codex")
-	if err != nil {
-		return err
-	}
-	cmd, err := codexCommand(ctx, dir, home, "login")
+	cmd, err := codexCommand(ctx, dir, a.home, "login")
 	if err != nil {
 		return err
 	}

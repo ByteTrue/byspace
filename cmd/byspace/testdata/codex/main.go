@@ -14,6 +14,10 @@ type obj = map[string]any
 
 func main() {
 	if len(os.Args) == 2 && os.Args[1] == "login" {
+		if filepath.Base(os.Getenv("CODEX_HOME")) == "codex-lab" {
+			fmt.Println("lab login")
+			return
+		}
 		if os.Getenv("CODEX_HOME") != filepath.Join(os.Getenv("HOME"), "codex-home") {
 			os.Exit(1)
 		}

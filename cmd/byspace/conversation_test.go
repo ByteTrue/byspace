@@ -289,7 +289,7 @@ func TestConversationForkAndReload(t *testing.T) {
 func TestConversationInstanceSwitch(t *testing.T) {
 	f, _, _, id := conversation(t, "hold")
 	f.ok("agent", "stop", id)
-	f.ok("daemon", "config", "set", "agents.providers.codex-work", `{"extends":"codex","enabled":true,"label":"Managed work","models":[{"id":"isolated","label":"Work model"}]}`)
+	f.ok("daemon", "config", "set", "agents.providers.codex-work", `{"extends":"codex","enabled":true,"label":"Managed work","instanceSettings":{"codexHome":{"mode":"managed"}},"models":[{"id":"isolated","label":"Work model"}]}`)
 	f.ok("restart")
 	a, _ := invited(t, f.ok("status")["listen"].(string), f.ok("access", "invite", "--add-device", "owner")["token"])
 	providers := rpc(t, a, record{"type": "get_providers_snapshot_request"}, "get_providers_snapshot_response")["entries"].([]any)

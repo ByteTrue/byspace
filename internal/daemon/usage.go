@@ -47,6 +47,7 @@ func Usage(ctx context.Context, home string, r AccessRequest) (result, error) {
 // A daemon's isolated provider profiles belong to its primary owner. A grant
 // enables exactly one built-in reader, never a path, command, URL or credential.
 type usageSource struct {
+	managed                 bool
 	accountID               string
 	source, instance, label string
 	rows                    []result
@@ -84,8 +85,9 @@ func (a *access) configureUsage(live *config.Live) {
 				label = name
 			}
 			old := a.usage[id]
-			if old == nil || old.source != source || old.label != label {
-				old = &usageSource{source: source, instance: id, label: label}
+			managed := source == "codex" && a.managedCodex(id)
+			if old == nil || old.source != source || old.label != label || old.managed != managed {
+				old = &usageSource{source: source, instance: id, label: label, managed: managed}
 			}
 			next[id] = old
 		}
@@ -199,7 +201,7 @@ func (a *access) readUsage(s *usageSource, force bool, reply func([]result)) {
 		return
 	}
 	profile := toolHome(a.home, s.instance)
-	if id == "codex" && !a.managedCodex(s.instance) {
+	if id == "codex" && !s.managed {
 		profile = ""
 	}
 	ctx, cancel := context.WithTimeout(a.sessions.ctx, 5*time.Second)
