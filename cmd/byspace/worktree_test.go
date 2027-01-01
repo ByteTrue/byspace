@@ -240,15 +240,19 @@ func TestWorktreeInclude(t *testing.T) {
 	t.Log("authorized copy", path)
 }
 
-func TestWorktreeCopyRollback(t *testing.T) {
+func TestWorktreeCopyRollback(t *testing.T)       { testWorktreeCopyRollback(t, true) }
+func TestWorktreeCopyParentConflict(t *testing.T) { testWorktreeCopyRollback(t, false) }
+func testWorktreeCopyRollback(t *testing.T, linked bool) {
 	f := worktreeWithProvider(t, true)
 	f.write(".gitignore", "*.sample\n")
 	f.write(".worktreeinclude", "*.sample\n")
-	if err := os.Symlink("app", filepath.Join(f.root, "config")); err != nil {
+	if !linked {
+		f.write("config", "file")
+	} else if err := os.Symlink("app", filepath.Join(f.root, "config")); err != nil {
 		t.Skip("host does not permit symlinks")
 	}
 	f.git("add", ".")
-	f.git("commit", "-m", "linked parent")
+	f.git("commit", "-m", "conflicting parent")
 	if err := os.Remove(filepath.Join(f.root, "config")); err != nil {
 		t.Fatal(err)
 	}
@@ -272,9 +276,9 @@ func TestWorktreeCopyRollback(t *testing.T) {
 			t.Fatal("agent launched or worktree left behind", err)
 		}
 	}
-	// Replace the linked destination with a regular directory and retry under a new key.
+	// Replace the conflicting destination with a regular directory and retry under a new key.
 	f.git("add", "-u")
-	f.git("commit", "-m", "remove link")
+	f.git("commit", "-m", "remove conflict")
 	req["idempotencyKey"] = "copy-success"
 	r := rpc(t, f.c, req, "workspace.create.response")
 	if r["error"] != nil || r["creation"].(record)["phase"] != "completed" {
@@ -377,36 +381,23 @@ func TestWorktreeDetachedRecoveryAfterGC(t *testing.T) {
 // but before its exit status reaches the Daemon. No repository hook runs.
 func (f *worktreeFixture) gateGit() string {
 	f.Helper()
-	if runtime.GOOS == "windows" {
-		f.Skip("requires a POSIX sh for the Git process gate")
-	}
 	bin := f.TempDir()
 	git, err := exec.LookPath("git")
 	if err != nil {
 		f.Fatal(err)
 	}
-	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }
-	script := "#!/bin/sh\nset -e\ngate=" + quote(bin) + "\n" + quote(git) + ` "$@"
-case " $* " in
- *" worktree remove "*) event=removed ;;
- *" rev-parse --show-toplevel "*) event=inspected ;;
- *) exit 0 ;;
-esac
-if test -f "$gate/$event"; then
- : > "$gate/waiting"
- n=0
- while test ! -f "$gate/released"; do
-  /bin/sleep 0.02
-  n=$((n+1))
-  test "$n" -lt 500 || exit 1
- done
-fi
-`
-	if err = os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0700); err != nil {
+	if err := os.WriteFile(filepath.Join(bin, "git-path"), []byte(git), 0600); err != nil {
 		f.Fatal(err)
 	}
+	name := "git"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	if b, err := exec.Command("go", "build", "-o", filepath.Join(bin, name), "./testdata/git-gate").CombinedOutput(); err != nil {
+		f.Fatalf("%s %v", b, err)
+	}
 	f.ok("stop")
-	f.env = append(f.env, "PATH="+bin+":"+filepath.Dir(git))
+	f.env = append(f.env, "PATH="+bin+string(os.PathListSeparator)+filepath.Dir(git))
 	f.addr = f.ok("start")["listen"].(string)
 	f.c = f.connect()
 	return bin
