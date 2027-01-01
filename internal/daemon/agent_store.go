@@ -26,6 +26,11 @@ const agentSchema = providerChildrenSchema + hostSchema + subscriptionSchema + r
 var codexModes = []result{{"id": "auto", "label": "Default Permissions"}, {"id": "read-only", "label": "Read Only"}}
 
 func agentSnapshot(in *agentInput, ws result) result {
+	// Live and reloaded agents must expose the same label representation.
+	labels := result{}
+	for k, v := range in.Labels {
+		labels[k] = v
+	}
 	now := nowISO()
 	mode := in.Config.ModeID
 	if mode == "" {
@@ -37,7 +42,7 @@ func agentSnapshot(in *agentInput, ws result) result {
 		chars := []rune(strings.Join(strings.Fields(first), " "))
 		title = strings.TrimSpace(string(chars[:min(60, len(chars))]))
 	}
-	return result{"background": in.Background, "id": in.AgentID, "provider": in.Config.Provider, "model": nullable(in.Config.Model), "thinkingOptionId": nullable(in.Config.ThinkingOptionID), "title": nullable(title), "currentModeId": mode, "availableModes": codexModes, "pendingPermissions": []result{}, "workspaceId": ws["id"], "cwd": ws["workspaceDirectory"], "status": "idle", "createdAt": now, "updatedAt": now, "lastUserMessageAt": nil, "persistence": nil, "labels": in.Labels, "capabilities": result{"supportsRewindConversation": true, "supportsStreaming": true, "supportsSessionPersistence": true, "supportsDynamicModes": false, "supportsMcpServers": false, "supportsReasoningStream": true, "supportsToolInvocations": true}}
+	return result{"background": in.Background, "id": in.AgentID, "provider": in.Config.Provider, "model": nullable(in.Config.Model), "thinkingOptionId": nullable(in.Config.ThinkingOptionID), "title": nullable(title), "currentModeId": mode, "availableModes": codexModes, "pendingPermissions": []result{}, "workspaceId": ws["id"], "cwd": ws["workspaceDirectory"], "status": "idle", "createdAt": now, "updatedAt": now, "lastUserMessageAt": nil, "persistence": nil, "labels": labels, "capabilities": result{"supportsRewindConversation": true, "supportsStreaming": true, "supportsSessionPersistence": true, "supportsDynamicModes": false, "supportsMcpServers": false, "supportsReasoningStream": true, "supportsToolInvocations": true}}
 }
 
 func (a *access) loadAgent(id string) (result, error) {

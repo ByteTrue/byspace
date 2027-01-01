@@ -14,11 +14,13 @@ import (
 )
 
 type codexMessage struct {
-	hostIdentity   string
-	ID             json.RawMessage
-	Method         string
-	Params, Result result
-	Error          *struct{ Message string }
+	permissionInstance      string
+	childPermissionInstance string
+	hostIdentity            string
+	ID                      json.RawMessage
+	Method                  string
+	Params, Result          result
+	Error                   *struct{ Message string }
 }
 type codexProcess struct {
 	openCode     *openCodeConnection

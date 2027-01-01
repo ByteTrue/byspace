@@ -197,6 +197,66 @@ func TestAgentDelegation(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+func TestAgentChildPermission(t *testing.T) {
+	f, a, b, parent := conversation(t, "complete")
+	waitAgentTool(t, a, parent, "idle")
+	message(t, a, parent, "delegate", toolPrompt("create_agent", record{"provider": "codex/isolated", "initialPrompt": "wait for approval"}), "queue")
+	answerTool(t, b, parent, "allow")
+	child := settledToolResult(t, a, parent)["agentId"].(string)
+	pending := waitAgentTool(t, b, child, "permission")["final"].(record)["pendingPermissions"].([]any)[0].(record)
+	request := pending["id"].(string)
+	notified := false
+	for _, raw := range f.ok("agent", "logs", parent)["entries"].([]any) {
+		item := raw.(record)["item"].(record)
+		if item["type"] == "notification" {
+			body := item["message"].(string)
+			notified = strings.Contains(body, "<permission-request>") && strings.Contains(body, request) && strings.Contains(body, "fixture")
+		}
+	}
+	if !notified {
+		t.Fatal("missing child request details")
+	}
+	respond := toolPrompt("respond_to_permission", record{"agentId": child, "requestId": request, "response": record{"behavior": "deny"}})
+	if got := message(t, a, parent, "respond", respond, "queue"); got["accepted"] != true {
+		t.Fatal(got)
+	}
+	waitAgentTool(t, b, parent, "permission")
+	waitAgentTool(t, b, child, "permission")
+	answerTool(t, b, parent, "allow")
+	if out := settledToolResult(t, a, parent); out["success"] != true {
+		t.Fatal(out)
+	}
+	if final := waitAgentTool(t, b, child, "idle"); final["lastMessage"] != "Denied" {
+		t.Fatal(final)
+	}
+
+	// A provider may reuse request IDs. An old confirmation must not resolve
+	// a different pending request even on the same agent.
+	message(t, a, child, "second", "wait for approval", "queue")
+	waitAgentTool(t, b, child, "permission")
+	message(t, a, parent, "stale", respond, "queue")
+	waitAgentTool(t, b, parent, "permission")
+	answerTool(t, b, child, "deny")
+	waitAgentTool(t, b, child, "idle")
+	message(t, a, child, "third", "wait for approval", "queue")
+	waitAgentTool(t, b, child, "permission")
+	answerTool(t, b, parent, "allow")
+	// The child is still pending, so the parent is idle but waiting on it.
+	for i := 0; i < 100; i++ {
+		state := rpc(t, b, record{"type": "fetch_agent_request", "agentId": parent}, "fetch_agent_response")["agent"].(record)
+		if state["status"] == "idle" {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	entries := f.ok("agent", "logs", parent)["entries"].([]any)
+	if text, _ := entries[len(entries)-1].(record)["item"].(record)["text"].(string); !strings.Contains(text, "permission request changed") {
+		t.Fatal(text)
+	}
+	waitAgentTool(t, b, child, "permission")
+	answerTool(t, b, child, "deny")
+}
+
 func TestAgentDetachedSubscription(t *testing.T) {
 	f, a, b, parent := conversation(t, "complete")
 	waitAgentTool(t, a, parent, "idle")

@@ -12,6 +12,52 @@ const parentAgentLabel = "paseo.parent-agent-id"
 const parentHostLabel = "paseo.parent-server-id"
 const openTabPrefix = "paseo.open-agent-tab."
 
+func validChildAnswer(response result) bool {
+	behavior := str(response["behavior"])
+	if behavior != "allow" && behavior != "deny" {
+		return false
+	}
+	for k, v := range response {
+		switch k {
+		case "behavior":
+		case "selectedActionId":
+			if str(v) == "" {
+				return false
+			}
+		case "message":
+			if _, ok := v.(string); !ok || behavior != "deny" {
+				return false
+			}
+		case "interrupt":
+			if _, ok := v.(bool); !ok || behavior != "deny" {
+				return false
+			}
+		case "updatedInput":
+			if object(v) == nil || behavior != "allow" {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// Verify the live relationship both when presenting a proposed answer and
+// when the user confirms it. Provider request IDs may repeat across turns.
+func (r *agentRun) childPermission(args result) (*agentRun, codexMessage) {
+	child := r.a.sessions.running[str(args["agentId"])]
+	if child == nil || child == r || child.disposed || child.owner.ID != r.owner.ID || !r.a.activeWorkspace(child.agent) {
+		return nil, codexMessage{}
+	}
+	labels := object(child.agent["labels"])
+	req, ok := child.pending[str(args["requestId"])]
+	if !ok || req.Method == "item/tool/call" || labels[parentHostLabel] != r.a.serverID || labels[parentAgentLabel] != r.agent["id"] {
+		return nil, codexMessage{}
+	}
+	return child, req
+}
+
 const subscriptionSchema = `
 CREATE TABLE IF NOT EXISTS agent_watches(
  subscriber TEXT REFERENCES agents(id) ON DELETE CASCADE,
@@ -36,6 +82,15 @@ func (r *agentRun) approvedTool(p *peer, m codexMessage) bool {
 		return r.remoteTool(p, m, server, name, args)
 	}
 	switch name {
+	case "respond_to_permission":
+		child, req := r.childPermission(args)
+		if child == nil || req.permissionInstance == "" || req.permissionInstance != m.childPermissionInstance {
+			return r.toolReply(m, nil, "Child permission request changed")
+		}
+		if !child.answer(p, str(args["requestId"]), object(args["response"])) {
+			return r.toolReply(m, nil, "Child rejected the permission response")
+		}
+		return r.toolReply(m, result{"success": true}, "")
 	case "list_hosts":
 		if a.caller(p).ID != "owner" || r.owner.ID != "owner" {
 			return r.toolReply(m, nil, "Owner approval required")

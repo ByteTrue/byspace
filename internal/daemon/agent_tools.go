@@ -39,6 +39,7 @@ var sessionTools = map[string]sessionTool{
 	"archive_agent":            {"Soft-delete a finished read-only child in this workspace after approval.", []string{"agentId"}, nil},
 	"get_agent_status":         {"Inspect a local or delegated agent.", []string{"agentId"}, []string{"serverId"}},
 	"get_agent_activity":       {"Read recent timeline activity for a local agent. Defaults to the latest 200 entries.", []string{"agentId"}, []string{"limit"}},
+	"respond_to_permission":    {"Propose a one-time answer to a pending request from a local child agent. Requires user approval.", []string{"agentId", "requestId", "response"}, nil},
 	"subscribe_agent":          {"Watch a local or delegated agent until unsubscribed.", []string{"agentId"}, []string{"serverId"}},
 	"unsubscribe_agent":        {"Stop watching an agent.", []string{"agentId"}, []string{"serverId"}},
 	"list_agent_subscriptions": {"List this agent's subscriptions.", nil, nil},
@@ -58,6 +59,12 @@ func toolArgument(name, key string) result {
 		return result{"type": "boolean"}
 	case "settings":
 		return result{"type": "object", "properties": result{"modeId": result{"type": "string", "enum": []string{"read-only"}}, "systemPrompt": result{"type": "string"}, "thinkingOptionId": result{"type": "string"}}, "additionalProperties": false}
+	case "response":
+		return result{"type": "object", "required": []string{"behavior"}, "properties": result{
+			"behavior": result{"type": "string", "enum": []string{"allow", "deny"}},
+			"message":  result{"type": "string"}, "interrupt": result{"type": "boolean"},
+			"updatedInput": result{"type": "object"}, "selectedActionId": result{"type": "string"},
+		}, "additionalProperties": false}
 	default:
 		return result{"type": "string", "minLength": 1}
 	}
@@ -74,6 +81,9 @@ func (t sessionTool) valid(name string, args result) bool {
 		return false
 	}
 	for _, k := range t.required {
+		if k == "response" && object(args[k]) != nil {
+			continue
+		}
 		if strings.TrimSpace(str(args[k])) == "" {
 			return false
 		}
@@ -101,6 +111,12 @@ func (t sessionTool) valid(name string, args result) bool {
 		case "object":
 			if object(v) == nil {
 				return false
+			}
+			if k == "response" {
+				if !validChildAnswer(object(v)) {
+					return false
+				}
+				continue
 			}
 			for field, x := range object(v) {
 				if str(x) == "" || object(spec["properties"])[field] == nil {

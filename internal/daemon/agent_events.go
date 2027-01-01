@@ -297,6 +297,21 @@ func (r *agentRun) ask(m codexMessage) bool {
 			}
 		}
 		request["detail"] = result{"type": "unknown", "input": p["arguments"], "output": nil}
+		if p["tool"] == "respond_to_permission" {
+			child, req := r.childPermission(args)
+			if child == nil {
+				return r.toolReply(m, nil, "Child permission unavailable")
+			}
+			m.childPermissionInstance = req.permissionInstance
+			for _, pending := range child.agent["pendingPermissions"].([]result) {
+				if pending["id"] == args["requestId"] {
+					request["title"] = "BySpace: " + str(object(args["response"])["behavior"]) + " · " + str(pending["title"])
+					review := result{"agentId": args["agentId"], "requestId": args["requestId"], "response": args["response"], "request": pending}
+					request["input"], object(request["detail"])["input"] = review, review
+					break
+				}
+			}
+		}
 	case "item/commandExecution/requestApproval":
 		request["title"] = "Run command"
 		request["name"] = "CodexBash"
@@ -331,6 +346,7 @@ func (r *agentRun) ask(m codexMessage) bool {
 	if r.pending == nil {
 		r.pending = map[string]codexMessage{}
 	}
+	m.permissionInstance = newAgentID()
 	r.pending[id] = m
 	s := r.agent
 	s["pendingPermissions"] = append(s["pendingPermissions"].([]result), request)
@@ -481,6 +497,8 @@ func (r *agentRun) answer(p *peer, id string, response result) bool {
 	}
 	delete(r.pending, id)
 	r.permissionEvent("permission_resolved", result{"requestId": id, "resolution": response})
+	// Advance to any other pending request, even when the turn stays open.
+	r.a.settleWatches()
 	if m.Method == "provider/permission" {
 		return r.writeNative(reply)
 	}

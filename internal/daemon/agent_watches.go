@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"unicode/utf16"
@@ -139,8 +140,23 @@ func (a *access) settleWatches(detached ...string) {
 				reason = "errored"
 			}
 		}
-		if reason != "" && reason != w.notice {
+		token := reason
+		var request result
+		if reason == "needs permission" {
+			request = object(array(target["pendingPermissions"])[0])
+			token += ":" + str(request["id"])
+		}
+		if reason != "" && token != w.notice {
 			msg := "Agent " + w.target + " (" + str(target["title"]) + ") " + reason + "."
+			if request != nil {
+				data, err := json.MarshalIndent(result{"agentId": w.target, "requestId": request["id"], "request": request}, "", "  ")
+				if err == nil {
+					if labels := object(target["labels"]); labels[parentAgentLabel] == w.subscriber && labels[parentHostLabel] == a.serverID && request["name"] != "respond_to_permission" {
+						msg += "\n\nUse respond_to_permission to propose an answer for user approval."
+					}
+					msg += "\n\n<permission-request>\n" + string(data) + "\n</permission-request>"
+				}
+			}
 			if reason == "finished" {
 				last := a.lastAssistantMessage(w.target, str(target["lastSettledTurnId"]))
 				if excerpt := notificationExcerpt(last, 4000); excerpt != "" {
@@ -154,15 +170,15 @@ func (a *access) settleWatches(detached ...string) {
 					msg += "\n\nError: " + detail
 				}
 			}
-			w.pending, w.notice = pending, reason
+			w.pending, w.notice = pending, token
 			if a.commitAgent(s, result{"type": "notification", "level": "info", "message": msg, "watchDelivery": w}, false) != nil {
 				continue
 			}
 		}
 		if closed {
 			a.db.Exec("DELETE FROM agent_watches WHERE subscriber=? AND target=?", w.subscriber, w.target)
-		} else if w.pending != pending || w.notice != reason {
-			a.db.Exec("UPDATE agent_watches SET pending=?,notice=? WHERE subscriber=? AND target=?", pending, reason, w.subscriber, w.target)
+		} else if w.pending != pending || w.notice != token {
+			a.db.Exec("UPDATE agent_watches SET pending=?,notice=? WHERE subscriber=? AND target=?", pending, token, w.subscriber, w.target)
 		}
 	}
 	// The last edge may already be gone. Recompute its subscriber too.
