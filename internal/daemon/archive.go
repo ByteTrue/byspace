@@ -172,6 +172,17 @@ func (d *directoryTx) archive(r directoryRequest) (result, error) {
 		out["error"] = state["message"]
 		return out, nil
 	}
+	if action == "unarchive" && w["projectId"] == nil && w["branch"] != nil {
+		// Preview uses the archived branch. On restore only the managed root
+		// can own a checkout. Keep the record if a marker exists or the read fails.
+		if root, openErr := os.OpenRoot(str(w["workspaceDirectory"])); openErr == nil {
+			_, statErr := root.Lstat(".git")
+			root.Close()
+			if errors.Is(statErr, os.ErrNotExist) {
+				w["branch"] = nil
+			}
+		}
+	}
 	if action == "restore" {
 		if _, err = d.recoverTree(w, true); err != nil {
 			return nil, err
