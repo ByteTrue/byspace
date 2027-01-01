@@ -1,6 +1,7 @@
 // Run from the repository root after exporting both clients.
 
 import { collectNotices, stagePortable } from "./windows-notices.mjs";
+import { speechOverlay } from "./check-tts-windows.mjs";
 import { execFileSync } from "node:child_process";
 import {
   constants,
@@ -36,6 +37,12 @@ if (
 const numeric = [...match.slice(1).map(Number), 0].join(",");
 mkdirSync("build", { recursive: true });
 const dir = mkdtempSync(resolve("build", "portable-"));
+const overlay = join(dir, "speech.json");
+writeFileSync(
+  overlay,
+  JSON.stringify(speechOverlay(new URL("../node_modules/sherpa-onnx-win-x64/", import.meta.url))),
+);
+const flags = ["-tags", "desktop,production,byspace_tts", "-overlay", overlay];
 const notices = collectNotices(dir);
 const rc = join(dir, "byspace.rc");
 const res = join(dir, "byspace.res");
@@ -87,8 +94,8 @@ const exe = join(dir, "byspace.exe");
 // Refuse a stale object or a second packaging build.
 copyFileSync(obj, resource, constants.COPYFILE_EXCL);
 try {
-  run("go", ["build", "-tags", "desktop,production", "-trimpath", "-o", exe, "./cmd/byspace"]);
+  run("go", ["build", ...flags, "-trimpath", "-o", exe, "./cmd/byspace"]);
 } finally {
   unlinkSync(resource);
 }
-console.log(stagePortable(dir, exe, version, notices));
+console.log(stagePortable(dir, exe, version, notices, flags));

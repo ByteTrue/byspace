@@ -179,20 +179,19 @@ export function collectNotices(dir) {
   return { graphs, entries, sections, add };
 }
 
-export function stagePortable(dir, exe, version, audit) {
+export function stagePortable(dir, exe, version, audit, flags) {
   const info = go("version", "-m", exe);
   const revision = info.match(/vcs.revision=([0-9a-f]{40})/)?.[1];
   if (
     !revision ||
     !info.includes("GOARCH=amd64") ||
     !info.includes("GOOS=windows") ||
-    !info.includes("-tags=desktop,production")
+    !info.includes("-tags=desktop,production,byspace_tts")
   )
     throw Error("Wrong build target");
   const deps = go(
     "list",
-    "-tags",
-    "desktop,production",
+    ...flags,
     "-deps",
     "-f",
     "{{if and .Module (not .Module.Main)}}{{.Module.Path}}\t{{.Module.Version}}\t{{.Module.Dir}}{{end}}",
@@ -219,6 +218,11 @@ export function stagePortable(dir, exe, version, audit) {
   }
   if (closure.size) throw Error("Unmapped binary modules: " + [...closure]);
   audit.add("Go runtime " + go("env", "GOVERSION"), texts(go("env", "GOROOT")));
+  audit.add("sherpa-onnx-win-x64@1.12.28", [read("third_party/sherpa-onnx.LICENSE")]);
+  audit.add("ONNX Runtime", [
+    read("third_party/onnxruntime.LICENSE"),
+    read("third_party/onnxruntime.NOTICE"),
+  ]);
   for (const local of ["ghostty-vt", "rsc-markdown"])
     audit.add(local, [read("third_party/" + local + ".LICENSE")]);
   const vt = json("third_party/ghostty-vt/VERSION");
@@ -273,6 +277,8 @@ export function verifyPortable(stage) {
   )
     throw Error("Invalid inventory");
   const binary = go("version", "-m", join(stage, "byspace.exe"));
+  if (!binary.includes("-tags=desktop,production,byspace_tts"))
+    throw Error("Missing native speech synthesis");
   if (
     !/^[0-9a-f]{40}$/.test(m.revision) ||
     !binary.includes("vcs.revision=" + m.revision) ||
@@ -290,7 +296,10 @@ export function verifyPortable(stage) {
     .sort();
   if (!actual.length || JSON.stringify(modules) !== JSON.stringify(actual))
     throw Error("Incomplete module list");
-  const notices = read(join(stage, "THIRD-PARTY.txt"));
+  verifyNotices(m, read(join(stage, "THIRD-PARTY.txt")));
+}
+
+function verifyNotices(m, notices) {
   const names = new Set(m.components.map((c) => c.component));
   for (const required of [
     "KaTeX fonts 0.16.47",
@@ -298,6 +307,8 @@ export function verifyPortable(stage) {
     "rsc-markdown",
     "WebView2 loader",
     "Wails internal WebView2 loader",
+    "sherpa-onnx-win-x64@1.12.28",
+    "ONNX Runtime",
   ])
     if (!names.has(required)) throw Error("Missing " + required);
   const headers = Array.from(notices.matchAll(/^=== (.+) ===$/gm), (match) => match[1]);

@@ -17,7 +17,7 @@ Use Windows x64 with Microsoft Edge WebView2 Runtime. Keep the entire `BySpace-w
 Get-FileHash .\byspace.exe -Algorithm SHA256
 ```
 
-Open `byspace.exe` to use the desktop app. No Node.js or Electron runtime is required on the target PC. This unsigned evaluation copy does not include optional speech libraries or models. It has no installer or tested upgrade path. Keep evaluation copies separate from existing installations. A portable executable can still store user data outside its folder.
+Open `byspace.exe` to use the desktop app. No Node.js or Electron runtime is required on the target PC. This unsigned Windows x64 evaluation copy includes the local speech synthesis runtime. Download a compatible voice model in Settings > Voice > Speaking. Voice input requires a separate recognition service. It has no installer or tested upgrade path. Keep evaluation copies separate from existing installations. A portable executable can still store user data outside its folder.
 
 ## Building from source
 
