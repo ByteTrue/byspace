@@ -220,13 +220,14 @@ func TestExplorerIconAndPermissions(t *testing.T) {
 	w := rpc(t, c, record{"type": "workspace.create.request", "source": record{"kind": "directory", "path": root}}, "workspace.create.response")["workspace"].(record)
 	invite := rpc(t, c, record{"type": "access.invitation.create.request", "targetKind": "new_account", "targetLabel": "Reader", "targetPermissions": []string{"daemon.read", "workspace.read"}}, "access.invitation.create.response")
 	reader, _ := invited(t, addr, invite["token"])
-	png := "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="
+	// Discovery validates the full PNG, including the IDAT checksum.
+	png := "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII="
 	b, _ := base64.StdEncoding.DecodeString(png)
 	if e := os.WriteFile(filepath.Join(root, "favicon.png"), b, 0600); e != nil {
 		t.Fatal(e)
 	}
 	icon := rpc(t, reader, record{"type": "project_icon_request", "cwd": root}, "project_icon_response")
-	if icon["icon"].(record)["data"] != png {
+	if found, ok := icon["icon"].(record); !ok || found["data"] != png {
 		t.Fatal(icon)
 	}
 	for _, typ := range []string{"file.upload.request", "fs.file.write.request", "fs.entry.delete.request", "project.icon.set.request"} {
