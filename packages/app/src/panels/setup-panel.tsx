@@ -1,3 +1,4 @@
+import { processCarriageReturns } from "./setup-log";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -96,22 +97,6 @@ function formatDuration(ms: number): string {
   const minutes = Math.floor(seconds / 60);
   const remainingSeconds = seconds % 60;
   return `${minutes}m ${remainingSeconds}s`;
-}
-
-/**
- * Process carriage returns in log text so progress-bar output renders cleanly.
- * Splits on \r, keeps only the last segment per CR-delimited group (unless followed by \n).
- */
-function processCarriageReturns(text: string): string {
-  if (!text.includes("\r")) return text;
-  return text
-    .split("\n")
-    .map((line) => {
-      if (!line.includes("\r")) return line;
-      const segments = line.split("\r");
-      return segments[segments.length - 1];
-    })
-    .join("\n");
 }
 
 type SetupCommand = WorkspaceSetupSnapshot["detail"]["commands"][number];
