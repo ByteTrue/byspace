@@ -2,6 +2,7 @@ package main_test
 
 import (
 	"encoding/json"
+	"reflect"
 	"runtime"
 	"testing"
 	"time"
@@ -9,6 +10,39 @@ import (
 	"github.com/ByteTrue/byspace/internal/daemon"
 	"github.com/ByteTrue/byspace/internal/desktop"
 )
+
+func TestDesktopTerminalProfiles(t *testing.T) {
+	f, _ := startPrivate(t)
+	save := func(profiles []any) {
+		t.Helper()
+		c, err := daemon.DialDesktop(t.Context(), f.home, f.ok("status")["serverId"].(string))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		send(t, c, hello())
+		receive(t, c)
+		got := rpc(t, c, record{"type": "set_daemon_config_request", "config": record{"terminalProfiles": profiles}}, "set_daemon_config_response")
+		if saved := got["config"].(record)["terminalProfiles"]; !reflect.DeepEqual(saved, profiles) {
+			t.Fatalf("live profiles: %#v, want %#v", saved, profiles)
+		}
+	}
+	checkRestart := func(want []any) {
+		t.Helper()
+		f.ok("restart")
+		if got := f.ok("status")["terminalProfiles"]; !reflect.DeepEqual(got, want) {
+			t.Fatalf("reloaded profiles: %#v, want %#v", got, want)
+		}
+	}
+	profile := record{"id": "demo", "name": "Demo", "command": "example", "args": []any{"one two", "{{{prompt}}}"}, "icon": "terminal"}
+	profiles := []any{profile}
+	save(profiles)
+	profile["name"] = "Renamed"
+	save(profiles)
+	checkRestart(profiles)
+	save([]any{})
+	checkRestart([]any{})
+}
 
 func TestDesktopOnlyPrivateOwner(t *testing.T) {
 	f, addr := startPrivate(t)

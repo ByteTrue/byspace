@@ -504,6 +504,12 @@ func (a *access) dispatch(p *peer, r AccessRequest) {
 		patch := r.Type == "set_daemon_config_request"
 		if patch {
 			response = "set_daemon_config_response"
+			// Profiles persist executable commands. Only accept edits from the
+			// local owner over private IPC, never based on a loopback address.
+			if _, changesProfiles := r.Config["terminalProfiles"]; changesProfiles && (!p.private || p.account != "owner") {
+				err = errors.New("LOCAL_CONFIGURATION_REQUIRED: Edit terminal profiles in the desktop app on the host or set daemon.terminalProfiles locally.")
+				break
+			}
 			if _, changesUsage := r.Config["usage"]; changesUsage && (!p.localConnection() || p.account != "owner" || !caller.can("daemon.read")) {
 				err = denied
 				break

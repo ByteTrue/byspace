@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"encoding/json"
-	"errors"
 	"strings"
 
 	"github.com/ByteTrue/byspace/internal/config"
@@ -33,6 +32,28 @@ func validEntries(v any, required []string, optional []string) bool {
 				return false
 			}
 			seen[id] = true
+		}
+	}
+	return true
+}
+
+func validTerminalProfiles(v any) bool {
+	if !validEntries(v, []string{"id", "name", "command"}, []string{"icon"}) {
+		return false
+	}
+	for _, entry := range v.([]any) {
+		raw, present := object(entry)["args"]
+		if !present {
+			continue
+		}
+		args, ok := raw.([]any)
+		if !ok {
+			return false
+		}
+		for _, arg := range args {
+			if _, ok := arg.(string); !ok {
+				return false
+			}
 		}
 	}
 	return true
@@ -89,7 +110,9 @@ func (a *access) agentPreferences(patch result) (result, error) {
 			}
 			continue
 		case "terminalProfiles":
-			return nil, errors.New("LOCAL_CONFIGURATION_REQUIRED: Terminal profiles contain executable commands. Edit daemon.terminalProfiles locally on the host.")
+			if !validTerminalProfiles(v) {
+				return nil, invalid
+			}
 		case "agentProfiles":
 			if !validEntries(v, []string{"id", "name", "provider"}, []string{"modeId", "model", "thinkingOptionId", "systemPrompt", "notes", "icon", "color"}) {
 				return nil, invalid
