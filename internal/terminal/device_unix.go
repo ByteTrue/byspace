@@ -30,6 +30,8 @@ func open(l Launch) (device, error) {
 
 func (d *unixTerminal) resize(s Size) error { return pty.Setsize(d.File, winsize(s)) }
 
+func (d *unixTerminal) observerOutput(b []byte) []byte { return b }
+
 func (d *unixTerminal) wait() int { d.cmd.Wait(); return d.cmd.ProcessState.ExitCode() }
 
 func (d *unixTerminal) kill() error { return syscall.Kill(-d.cmd.Process.Pid, syscall.SIGKILL) }

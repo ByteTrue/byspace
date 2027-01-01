@@ -255,6 +255,7 @@ func Start(home string, l Launch) (*Handle, error) {
 type device interface {
 	io.ReadWriteCloser
 	resize(Size) error
+	observerOutput([]byte) []byte
 	wait() int
 	kill() error
 }

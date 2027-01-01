@@ -101,10 +101,15 @@ func (s *screen) pump(d device) {
 			s.mu.Lock()
 			s.engine.feed(b, s.size)
 			s.activity.feed(b)
+			passive := d.observerOutput(b)
 			for c, o := range s.clients {
-				if o.bytes.Add(int64(n)) <= 4<<20 {
+				output := passive
+				if c == s.owner {
+					output = b
+				}
+				if o.bytes.Add(int64(len(output))) <= 4<<20 {
 					select {
-					case o.queue <- b:
+					case o.queue <- output:
 						continue
 					default:
 					}
