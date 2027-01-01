@@ -33,9 +33,14 @@ func (s *shell) desktopMenu() *application.Menu {
 		// preload.js handles this key and suppresses repeats and shortcut capture.
 		// Use the Win32 menu hint column without registering a second handler.
 		newWindow.SetLabel("New Window\tCtrl+Shift+N")
-		// Wails dispatches native accelerators before the recorder sees keydown.
-		// Keep clickable menu roles, but handle these keys in each window's preload.
-		for role, hint := range map[application.Role]string{application.ZoomIn: "Ctrl+=", application.ZoomOut: "Ctrl+-", application.ResetZoom: "Ctrl+0"} {
+		// WebView2 already pastes on Ctrl+V. A Wails accelerator pastes again.
+		// Zoom keys belong to the preload so the recorder can intercept them.
+		for role, hint := range map[application.Role]string{
+			application.Paste:     "Ctrl+V",
+			application.ZoomIn:    "Ctrl+=",
+			application.ZoomOut:   "Ctrl+-",
+			application.ResetZoom: "Ctrl+0",
+		} {
 			if item := m.FindByRole(role); item != nil {
 				item.RemoveAccelerator()
 				item.SetLabel(item.Label() + "\t" + hint)

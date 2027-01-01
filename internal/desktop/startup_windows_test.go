@@ -6,6 +6,15 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
+func TestWindowsPasteMenu(t *testing.T) {
+	m := (&shell{}).desktopMenu()
+	defer m.Destroy()
+	paste := m.FindByRole(application.Paste)
+	if paste == nil || paste.GetAccelerator() != "" || paste.Label() != "Paste\tCtrl+V" {
+		t.Fatal("keep Paste in the Edit menu but let WebView2 handle Ctrl+V once")
+	}
+}
+
 func TestLocalWindowZoomMenu(t *testing.T) {
 	m := (&shell{}).desktopMenu()
 	for _, role := range []application.Role{application.ZoomIn, application.ZoomOut, application.ResetZoom} {
