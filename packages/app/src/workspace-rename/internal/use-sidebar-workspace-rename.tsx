@@ -23,11 +23,17 @@ export interface SidebarRenamableWorkspace extends RenamableWorkspace {
  * old title for a beat. `saved` ends on the first title the row shows after the answer: ours, or
  * a later rename the daemon published in its place. The daemon builds each update from its
  * latest record, so a later rename can mean ours never appears. `titleSeen` is the row's title as
- * of the last render, so a rename delivered before the answer does not end `saved`.
+ * of the last render. An unrelated update before the answer cannot confirm our rename.
+ * Remember a matching update in case another title supersedes it before acceptance.
  */
 type InlineRenameSession = { kind: "inline"; initialValue: string } & (
   | { phase: "editing" }
-  | { phase: "saving"; titleSeen: string | null }
+  | {
+      phase: "saving";
+      titleSeen: string | null;
+      submittedTitle: string;
+      sawSubmittedTitle: boolean;
+    }
   | { phase: "saved"; titleSeen: string | null; acceptedTitle: string | null }
 );
 
@@ -59,7 +65,11 @@ export function useSidebarWorkspaceRename(
     session.phase === "saving" &&
     currentTitle !== session.titleSeen
   ) {
-    setSession({ ...session, titleSeen: currentTitle });
+    setSession({
+      ...session,
+      titleSeen: currentTitle,
+      sawSubmittedTitle: session.sawSubmittedTitle || currentTitle === session.submittedTitle,
+    });
   }
   if (
     session.kind === "inline" &&
@@ -92,15 +102,19 @@ export function useSidebarWorkspaceRename(
         kind: "inline",
         initialValue: session.initialValue,
         phase: "saving",
+        submittedTitle: title,
+        sawSubmittedTitle: false,
         titleSeen: currentTitle,
       });
       setWorkspaceTitle(title).then(
         (acceptedTitle) =>
-          setSession((previous) =>
-            previous.kind === "inline" && previous.phase === "saving"
-              ? { ...previous, phase: "saved", acceptedTitle }
-              : previous,
-          ),
+          setSession((previous) => {
+            if (previous.kind !== "inline" || previous.phase !== "saving") return previous;
+            if (previous.sawSubmittedTitle && acceptedTitle === previous.submittedTitle) {
+              return CLOSED;
+            }
+            return { ...previous, phase: "saved", acceptedTitle };
+          }),
         (error: unknown) => {
           setSession(CLOSED);
           toast.error(error instanceof Error ? error.message : String(error));
