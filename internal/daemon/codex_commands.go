@@ -166,6 +166,9 @@ func (a *access) sessionCommands(p *peer, agent, draft, out result) {
 // A slash command addresses the user's existing thread. It is not another
 // model prompt. Delegation never authorizes goal changes or compaction.
 func (c *codexProcess) userCommand(thread, text string, delegated bool) (string, error) {
+	if c.protocol == "pi" || c.protocol == "omp" {
+		return c.piAutoCompact(text)
+	}
 	name, arg, _ := strings.Cut(strings.TrimSpace(text), " ")
 	if name != "/compact" && name != "/goal" {
 		return "", nil

@@ -103,6 +103,35 @@ func TestNativeProviderSelection(t *testing.T) {
 	}
 }
 
+func TestPiCompactionCommands(t *testing.T) {
+	f, c := toolFixture(t, "pi", "omp")
+	rpc(t, c, record{"type": "set_daemon_config_request", "config": record{"providers": record{"omp": record{"enabled": true}}}}, "set_daemon_config_response")
+	for _, provider := range []string{"pi", "omp"} {
+		id := toolConversation(t, c, provider, "hello")["agent"].(record)["id"].(string)
+		awaitProvider(t, c, id, "idle")
+		for _, tc := range []struct{ text, want string }{
+			{"/autocompact off", "Auto-compaction disabled."},
+			{"/autocompact toggle", "Auto-compaction enabled."},
+			{"/autocompact invalid", "[Error] Usage: /autocompact [on|off|toggle]"},
+			{"/compact retain notes", ""},
+		} {
+			if r := message(t, c, id, tc.text, tc.text, "queue"); r["accepted"] != true {
+				t.Fatal(r)
+			}
+			awaitProvider(t, c, id, "idle")
+			logs := f.ok("agent", "logs", id)["entries"].([]any)
+			item := logs[len(logs)-1].(record)["item"].(record)
+			if tc.want == "" {
+				if item["type"] != "compaction" || item["status"] != "completed" {
+					t.Fatal(provider, item)
+				}
+			} else if item["text"] != tc.want {
+				t.Fatal(provider, item)
+			}
+		}
+	}
+}
+
 func TestNativeCommandDiscovery(t *testing.T) {
 	_, c := toolFixture(t, "pi", "omp", "claude", "opencode")
 	rpc(t, c, record{"type": "set_daemon_config_request", "config": record{"providers": record{"omp": record{"enabled": true}}}}, "set_daemon_config_response")
@@ -116,6 +145,9 @@ func TestNativeCommandDiscovery(t *testing.T) {
 			found := false
 			for _, row := range out["commands"].([]any) {
 				if row.(record)["name"] == "example" {
+					if (name == "pi" || name == "omp") && row.(record)["kind"] != "skill" {
+						t.Errorf("wrong kind %v", row)
+					}
 					found = true
 				}
 			}

@@ -42,7 +42,7 @@ func nativeArgs(id, home string, s result) ([]string, error) {
 		}
 	case "pi":
 		// Pi has no built-in per-write authorization. Never enable unrestricted tools by default.
-		args = []string{"--mode", "rpc", "--no-extensions", "--no-skills", "--tools", "read,grep,find,ls"}
+		args = []string{"--mode", "rpc", "--no-extensions", "--tools", "read,grep,find,ls"}
 	case "omp":
 		approval := "always-ask"
 		if mode == "write" {
@@ -138,8 +138,15 @@ func (c *codexProcess) exchange(frame result) (result, error) {
 	}
 }
 
-func nativeCommands(rows []any) []result {
+func nativeCommands(provider string, rows []any) []result {
 	commands := []result{}
+	if provider == "pi" || provider == "omp" {
+		commands = append(commands, command("compact", "Manually compact the session context", "[instructions]", "command"), command("autocompact", "Toggle automatic context compaction", "[on|off|toggle]", "command"))
+	}
+	indexes := map[string]int{}
+	for i, entry := range commands {
+		indexes[str(entry["name"])] = i
+	}
 	for _, raw := range rows {
 		v := object(raw)
 		name := str(v["name"])
@@ -147,7 +154,25 @@ func nativeCommands(rows []any) []result {
 			name = str(raw)
 		}
 		if name != "" {
-			commands = append(commands, result{"name": name, "description": str(v["description"]), "argumentHint": str(v["argumentHint"]), "kind": "command"})
+			desc, hint, kind := str(v["description"]), str(v["argumentHint"]), "command"
+			if desc == "" {
+				desc = str(v["source"])
+			}
+			if v["source"] == "skill" {
+				kind = "skill"
+			}
+			if h := str(object(v["input"])["hint"]); h != "" {
+				hint = h
+			}
+			if i, ok := indexes[name]; ok {
+				if hint == "" {
+					hint = str(commands[i]["argumentHint"])
+				}
+				commands[i] = command(name, desc, hint, kind)
+			} else {
+				indexes[name] = len(commands)
+				commands = append(commands, command(name, desc, hint, kind))
+			}
 		}
 	}
 	return commands
@@ -176,7 +201,7 @@ func (c *codexProcess) discoverNativeCommands() ([]result, error) {
 	if err != nil {
 		return nil, err
 	}
-	return nativeCommands(array(data["commands"])), nil
+	return nativeCommands(c.protocol, array(data["commands"])), nil
 }
 
 func (c *codexProcess) openNative(s result) (string, error) {
@@ -243,6 +268,14 @@ func (c *codexProcess) promptNative(id string, blocks []result, userBlock int) (
 		}
 	}
 	frame := result{"type": "prompt", "id": c.promptID, "message": strings.Join(texts, "\n"), "streamingBehavior": "followUp"}
+	if userBlock == 0 && len(blocks) == 1 && (c.protocol == "pi" || c.protocol == "omp") {
+		if name, args := piSlash(texts[0]); name == "/compact" {
+			frame = result{"type": "compact", "id": c.promptID}
+			if args != "" {
+				frame["customInstructions"] = args
+			}
+		}
+	}
 	if len(images) > 0 {
 		frame["images"] = images
 	}
@@ -310,6 +343,17 @@ func (r *agentRun) acceptNative(m codexMessage) bool {
 			return false
 		}
 		if p["id"] == r.client.promptID {
+			if p["command"] == "compact" {
+				if p["success"] != true {
+					r.fail("Failed to compact context")
+					return true
+				}
+				if err := r.a.commitAgent(r.agent, result{"type": "compaction", "status": "completed", "trigger": "manual"}, false); err != nil {
+					r.fail(err.Error())
+					return true
+				}
+				return r.nativeEnd("completed")
+			}
 			if p["success"] != true {
 				r.fail("Provider rejected prompt")
 				return true

@@ -24,6 +24,7 @@ func servePi(name string) {
 		return
 	}
 	file := filepath.Join(dir, "session.jsonl")
+	auto := true
 	if os.WriteFile(file, nil, 0600) != nil {
 		return
 	}
@@ -39,9 +40,17 @@ func servePi(name string) {
 		case "get_available_models":
 			reply(obj{"models": []obj{{"id": "fast", "name": "Fast", "provider": "demo"}}})
 		case "get_state":
-			reply(obj{"sessionId": "private", "sessionFile": file, "isStreaming": false, "isCompacting": false, "messageCount": 0, "queuedMessageCount": 0})
+			reply(obj{"sessionId": "private", "sessionFile": file, "isStreaming": false, "isCompacting": false, "messageCount": 0, "queuedMessageCount": 0, "autoCompactionEnabled": auto})
+		case "set_auto_compaction":
+			auto = m["enabled"].(bool)
+			reply(nil)
+		case "compact":
+			if m["customInstructions"] != "retain notes" {
+				return
+			}
+			reply(nil)
 		case "get_commands", "get_available_commands":
-			reply(obj{"commands": []obj{{"name": "example", "description": "Example"}}})
+			reply(obj{"commands": []obj{{"name": "example", "description": "Example", "source": "skill"}}})
 		case "abort":
 			reply(nil)
 			enc.Encode(obj{"type": "agent_end"})

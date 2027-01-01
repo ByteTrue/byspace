@@ -233,8 +233,9 @@ func (a *access) runAgent(run *agentRun, register bool, ready func(error)) {
 		}
 		cwd := str(s["cwd"])
 		a.mu.Unlock()
-		if proc.protocol == "" {
-			if status, e := proc.userCommand(thread, run.text, run.delegated); status != "" || e != nil {
+		userText := !run.delegated && !run.scheduled && run.heartbeat == "" && run.voice == nil
+		if proc.protocol == "" || userText && len(run.attachments) == 0 && (proc.protocol == "pi" || proc.protocol == "omp") {
+			if status, e := proc.userCommand(thread, run.text, !userText); status != "" || e != nil {
 				a.mu.Lock()
 				defer a.mu.Unlock()
 				if run.disposed {
@@ -244,6 +245,9 @@ func (a *access) runAgent(run *agentRun, register bool, ready func(error)) {
 				if e == nil {
 					s["status"], s["requiresAttention"], s["attentionReason"] = "idle", false, nil
 					e = a.commitAgent(s, result{"type": "assistant_message", "text": status}, false)
+					if e == nil && proc.protocol != "" {
+						run.park()
+					}
 				}
 				if e != nil {
 					run.fail(e.Error())
@@ -262,7 +266,6 @@ func (a *access) runAgent(run *agentRun, register bool, ready func(error)) {
 			text = "<spoken-input>\n" + text + "\n</spoken-input>\n<instruction>This message was spoken by the user. Respond using the speak tool only. Clarify ambiguous requests before acting.</instruction>"
 		}
 		var skills []result
-		userText := !run.delegated && !run.scheduled && run.heartbeat == "" && run.voice == nil
 		if proc.protocol == "" && userText {
 			text, skills = proc.resolveUserText(cwd, text, len(run.attachments) == 0)
 		}
@@ -275,7 +278,7 @@ func (a *access) runAgent(run *agentRun, register bool, ready func(error)) {
 			out, e = proc.request("turn/start", input, nil)
 		} else {
 			userBlock := -1
-			if proc.openCode != nil && userText && text != "" {
+			if userText && text != "" {
 				userBlock = 0
 				for _, v := range run.attachments {
 					if v["contextKind"] == "chat_history" {
