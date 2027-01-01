@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 )
 
 var validWorkspaceID = regexp.MustCompile("^wks_[a-f0-9]{16}$")
@@ -90,6 +91,13 @@ func (d *directoryTx) storeWorkspace(w result, archive any) error {
 	return nil
 }
 
+// ECMAScript trim includes the byte order mark but excludes NEXT LINE.
+func trimWorkspaceTitle(s string) string {
+	return strings.TrimFunc(s, func(r rune) bool {
+		return r == '\ufeff' || (r != '\u0085' && unicode.IsSpace(r))
+	})
+}
+
 func (d *directoryTx) workspace(r directoryRequest) (result, error) {
 	switch r.Type {
 	case "fetch_workspaces_request":
@@ -128,12 +136,14 @@ func (d *directoryTx) workspace(r directoryRequest) (result, error) {
 	out := result{"workspaceId": r.WorkspaceID, "accepted": true, "error": nil}
 	switch r.Type {
 	case "workspace.title.set.request":
-		title := strings.TrimSpace(r.Title)
+		title := trimWorkspaceTitle(r.Title)
 		w["title"], out["title"] = nullable(title), nullable(title)
 		if title == "" {
 			title = filepath.Base(w["workspaceDirectory"].(string))
 			if w["projectId"] == nil {
 				title = "New workspace"
+			} else if branch := trimWorkspaceTitle(str(w["branch"])); branch != "" && !strings.EqualFold(branch, "HEAD") {
+				title = branch
 			}
 		}
 		w["name"] = title
