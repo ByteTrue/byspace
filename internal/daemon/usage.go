@@ -47,7 +47,7 @@ func Usage(ctx context.Context, home string, r AccessRequest) (result, error) {
 // A daemon's isolated provider profiles belong to its primary owner. A grant
 // enables exactly one built-in reader, never a path, command, URL or credential.
 type usageSource struct {
-	managed                 bool
+	codexHome               string
 	accountID               string
 	source, instance, label string
 	rows                    []result
@@ -71,7 +71,8 @@ func (a *access) configureUsage(live *config.Live) {
 				source = "codex"
 				label = "Codex"
 			} else if tool, cfg, ok := a.resolveTool(id); ok {
-				if cfg["command"] != nil || len(object(cfg["env"])) != 0 || !supportedToolSettings(tool.id, cfg) || cfg["enabled"] == false {
+				// OMP can be an explicit usage source without enabling it for chat.
+				if cfg["command"] != nil || len(object(cfg["env"])) != 0 || !supportedToolSettings(tool.id, cfg) || object(a.sessions.instances[id])["enabled"] == false {
 					continue
 				}
 				source, label = tool.id, tool.label
@@ -85,9 +86,15 @@ func (a *access) configureUsage(live *config.Live) {
 				label = name
 			}
 			old := a.usage[id]
-			managed := source == "codex" && a.managedCodex(id)
-			if old == nil || old.source != source || old.label != label || old.managed != managed {
-				old = &usageSource{source: source, instance: id, label: label, managed: managed}
+			var dir string
+			if source == "codex" {
+				dir = customDirectory(object(a.sessions.instances[id]))
+				if a.managedCodex(id) {
+					dir = toolHome(a.home, id)
+				}
+			}
+			if old == nil || old.source != source || old.label != label || old.codexHome != dir {
+				old = &usageSource{source: source, instance: id, label: label, codexHome: dir}
 			}
 			next[id] = old
 		}
@@ -201,8 +208,8 @@ func (a *access) readUsage(s *usageSource, force bool, reply func([]result)) {
 		return
 	}
 	profile := toolHome(a.home, s.instance)
-	if id == "codex" && !s.managed {
-		profile = ""
+	if id == "codex" {
+		profile = s.codexHome
 	}
 	ctx, cancel := context.WithTimeout(a.sessions.ctx, 5*time.Second)
 	s.cancel = cancel

@@ -41,7 +41,7 @@ func LoginProvider(ctx context.Context, home, id string, out, stderr io.Writer) 
 		return e
 	}
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
-	cmd.Dir, cmd.Env = dir, providerEnv(tool.id, isolatedTool(cfg), dir)
+	cmd.Dir, cmd.Env = dir, configuredToolEnv(tool.id, cfg, dir)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, out, stderr
 	return cmd.Run()
 }
@@ -139,7 +139,7 @@ func (a *access) updateTool(p *peer, id string, out result) {
 		err := prepareToolHome(dir)
 		if err == nil {
 			cmd := exec.CommandContext(ctx, path, providerUpdates[id]...)
-			cmd.Dir, cmd.Env = dir, providerEnv(tool.id, isolatedTool(cfg), dir)
+			cmd.Dir, cmd.Env = dir, configuredToolEnv(tool.id, cfg, dir)
 			err = cmd.Run()
 		}
 		a.mu.Lock()
@@ -211,7 +211,11 @@ func supportedToolSettings(id string, cfg result) bool {
 				return false
 			}
 		case "configDir", "codexHome":
-			if (key == "configDir") != (id == "claude") || object(value)["mode"] != "managed" {
+			dir := object(value)
+			if cfg["command"] != nil || len(object(cfg["env"])) > 0 || (key == "configDir") != (id == "claude") {
+				return false
+			}
+			if dir["mode"] != "managed" && (dir["mode"] != "custom" || !validProfilePath(str(dir["path"]))) {
 				return false
 			}
 		default:
@@ -225,6 +229,13 @@ func supportedToolSettings(id string, cfg result) bool {
 // Custom executables and environment overrides stay in their private home.
 func isolatedTool(cfg result) bool {
 	return cfg["command"] != nil || len(object(cfg["env"])) != 0 || object(cfg["instanceSettings"])["configDir"] != nil
+}
+
+func configuredToolEnv(id string, cfg result, home string) []string {
+	if path := customDirectory(cfg); id == "claude" && path != "" {
+		return append(toolEnv(home), "CLAUDE_CONFIG_DIR="+path, "CLAUDE_SECURESTORAGE_CONFIG_DIR="+path, "DISABLE_AUTOUPDATER=1")
+	}
+	return providerEnv(id, isolatedTool(cfg), home)
 }
 
 func providerEnv(id string, isolated bool, home string) []string {

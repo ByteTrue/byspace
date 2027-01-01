@@ -196,7 +196,7 @@ func (a *access) settings(next result) {
 	for p := range a.peers {
 		a.notifyInfo(p)
 		if p.wants("status.daemon_config_changed") && a.caller(p).can("daemon.read") {
-			p.emitEvent("status.daemon_config_changed", "status", result{"status": "daemon_config_changed", "config": next})
+			p.emitEvent("status.daemon_config_changed", "status", result{"status": "daemon_config_changed", "config": a.profileSettingsFor(p)})
 		}
 	}
 }
@@ -586,6 +586,9 @@ func (a *access) dispatch(p *peer, r AccessRequest) {
 		}
 		p.emit("rpc_error", result{"requestId": r.RequestID, "requestType": r.Type, "code": strings.ToLower(code), "error": msg})
 		return
+	}
+	if response == "get_daemon_config_response" || response == "set_daemon_config_response" {
+		data["config"] = a.profileSettingsFor(p)
 	}
 	data["requestId"] = r.RequestID
 	p.emit(response, data)

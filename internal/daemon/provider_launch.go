@@ -54,7 +54,6 @@ func (a *access) providerLaunch(id string) (launchProvider, error) {
 		protocol = "MSP"
 	}
 	home := toolHome(a.home, id)
-	managed := isolatedTool(cfg)
 	return func(parent context.Context, cwd string, session result) (*codexProcess, error) {
 		if e := prepareToolHome(home); e != nil {
 			return nil, e
@@ -66,7 +65,7 @@ func (a *access) providerLaunch(id string) (launchProvider, error) {
 		if _, _, native := nativeModes(tool.id); native {
 			wire = tool.id
 			var e error
-			root, e = transcriptRoot(tool.id, managed, home)
+			root, e = configuredTranscriptRoot(tool.id, cfg, home)
 			if e != nil {
 				cancel()
 				return nil, e
@@ -80,7 +79,7 @@ func (a *access) providerLaunch(id string) (launchProvider, error) {
 		}
 		cmd := exec.CommandContext(ctx, path, args...)
 		cmd.Dir = cwd
-		cmd.Env = providerEnv(tool.id, managed, home)
+		cmd.Env = configuredToolEnv(tool.id, cfg, home)
 		for key, value := range object(cfg["env"]) {
 			cmd.Env = append(cmd.Env, key+"="+str(value))
 		}

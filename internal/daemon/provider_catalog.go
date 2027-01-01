@@ -56,6 +56,8 @@ func (a *access) resolveTool(id string) (providerTool, result, bool) {
 		parent := maps.Clone(object(a.sessions.instances[base]))
 		delete(parent, "enabled")
 		delete(parent, "order")
+		// Instance directories belong to the selected account, not the base definition.
+		delete(parent, "instanceSettings")
 		blocked := append(slices.Clone(array(parent["disallowedTools"])), array(cfg["disallowedTools"])...)
 		cfg = combineProvider(parent, cfg)
 		if len(blocked) != 0 {

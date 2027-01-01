@@ -18,6 +18,9 @@ func (a *access) providerSettings() result {
 				row[k] = value
 			}
 		}
+		if settings := directoryValues(cfg, false); len(settings) > 0 {
+			row["instanceSettings"] = settings
+		}
 		out[id] = row
 	}
 	// Tool policy is hot-reloadable. Other CLI edits, including executables
@@ -128,7 +131,7 @@ func validProviderPatch(id string, cfg result) bool {
 	}
 	return true
 }
-func (a *access) patchProviders(patch result) (result, error) {
+func (a *access) patchProviders(patch result, private bool) (result, error) {
 	for key := range patch {
 		if key != "providers" && key != "removeProviders" {
 			return nil, invalid
@@ -159,6 +162,16 @@ func (a *access) patchProviders(patch result) (result, error) {
 				delete(v, "paseoTools")
 			}
 			cfg := combineProvider(object(saved[id]), v)
+			// The settings form submits all fields, omitting cleared values.
+			if settings, ok := v["instanceSettings"]; ok {
+				if !private && (customDirectory(cfg) != "" || customDirectory(object(saved[id])) != "") {
+					return denied
+				}
+				cfg["instanceSettings"] = settings
+				if path := customDirectory(cfg); path != "" && !validProfilePath(path) {
+					return invalid
+				}
+			}
 			base := str(cfg["extends"])
 			if registeredProvider(id) {
 				if base != "" {

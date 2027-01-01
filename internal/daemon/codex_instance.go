@@ -30,15 +30,15 @@ func (a *access) codexInstance(id string) bool {
 				return false
 			}
 		}
-		if !supportedToolSettings("codex", cfg) {
-			return false
-		}
 	}
-	return true
+	return supportedToolSettings("codex", v)
 }
 func (a *access) codexDir(id string) (string, error) {
 	if !a.codexInstance(id) {
 		return "", errors.New("Unsupported Codex provider configuration")
+	}
+	if path := customDirectory(object(a.sessions.instances[id])); path != "" {
+		return path, nil
 	}
 	if !a.managedCodex(id) {
 		return "", nil
@@ -55,7 +55,7 @@ func (a *access) codexDir(id string) (string, error) {
 }
 
 func (a *access) managedCodex(id string) bool {
-	return object(object(a.sessions.instances[id])["instanceSettings"])["codexHome"] != nil
+	return object(object(object(a.sessions.instances[id])["instanceSettings"])["codexHome"])["mode"] == "managed"
 }
 
 // Only describe the profile class. Never send a home path or login state.

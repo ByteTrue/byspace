@@ -403,6 +403,14 @@ func TestProviderConfigBoundary(t *testing.T) {
 	if e := providerEntries(t, owner)["fx"]; e != nil {
 		t.Fatal("partial config write", e)
 	}
+	settings := record{"configDir": record{"mode": "custom", "path": t.TempDir()}}
+	patch["config"] = record{"providers": record{"claude": record{"instanceSettings": settings}}}
+	if got := rpc(t, owner, patch, "rpc_error"); got["code"] != "permission_denied" {
+		t.Fatal(got)
+	}
+	if providerEntries(t, reader)["claude"]["instanceSettings"] != nil {
+		t.Fatal("reader received owner settings")
+	}
 }
 
 func TestProviderToolDetails(t *testing.T) {

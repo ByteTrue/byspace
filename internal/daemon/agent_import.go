@@ -208,7 +208,7 @@ func (a *access) providerHistory(p *peer, r agentRead, raw []byte) {
 		var list result
 		if localHistory {
 			var root string
-			root, err = transcriptRoot(tool.id, isolatedTool(cfg), toolHome(a.home, provider))
+			root, err = configuredTranscriptRoot(tool.id, cfg, toolHome(a.home, provider))
 			if err == nil {
 				list, items, nativeHandle, err = localToolHistory(ctx, root, tool.id, req.Cwd, thread, scope)
 			}

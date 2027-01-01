@@ -74,6 +74,9 @@ func (a *access) providerFrame(p *peer, raw []byte) bool {
 	deliver := func() {
 		display := r.Type == "get_providers_snapshot_request" || r.Type == "refresh_providers_snapshot_request"
 		entries := a.orderedProviderEntries(entry, r.Cwd, display)
+		if display && p.account == "owner" {
+			a.describeProfileDirectories(entries, p.private)
+		}
 		selected := entry
 		if r.Provider != "" {
 			selected = nil

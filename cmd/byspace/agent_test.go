@@ -255,6 +255,19 @@ func TestCodexInstanceCatalogs(t *testing.T) {
 	}
 	patch(record{"codex": record{"instanceSettings": record{"codexHome": record{"mode": "managed"}}}})
 	check(f.ok("provider", "models", "codex"), "codex", "managed-only")
+	patch(record{"codex": record{"instanceSettings": record{}}})
+	check(f.ok("provider", "models", "codex"), "codex", "isolated")
+	for id, key := range map[string]string{"codex": "codexHome", "codex-lab": "codexHome", "claude": "configDir"} {
+		row := providerEntries(t, c)[id]
+		s, ok := row["instanceSettings"].(record)
+		if !ok || s["fields"].([]any)[0].(record)["key"] != key {
+			t.Fatal("missing directory field", row)
+		}
+		values := s["values"].(record)
+		if id == "codex-lab" && values[key].(record)["mode"] != "managed" || id != "codex-lab" && values[key] != nil {
+			t.Fatal(row)
+		}
+	}
 	patch(record{"codex": record{"enabled": false}})
 	check(f.ok("provider", "models", "codex-lab"), "codex-lab", "lab-only")
 	if row := providerEntries(t, c)["codex"]; row["models"] != nil {

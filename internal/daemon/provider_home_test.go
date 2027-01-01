@@ -7,6 +7,51 @@ import (
 	"testing"
 )
 
+func TestCustomProfileDirectory(t *testing.T) {
+	a := access{home: t.TempDir()}
+	dir := t.TempDir()
+	selected := result{"mode": "custom", "path": dir}
+	claude := result{"instanceSettings": result{"configDir": selected}}
+	a.sessions.instances = result{
+		"codex":       result{"instanceSettings": result{"codexHome": selected}},
+		"claude":      claude,
+		"claude-copy": result{"extends": "claude"},
+		"codex-copy":  result{"extends": "codex"},
+	}
+	a.clientSettings = result{"providers": a.providerSettings()}
+	for _, p := range []*peer{{account: "owner"}, {private: true, account: "other"}, {private: true, account: "owner"}} {
+		rows := object(a.profileSettingsFor(p)["providers"])
+		for _, id := range []string{"codex", "claude"} {
+			want := ""
+			if p.private && p.account == "owner" {
+				want = dir
+			}
+			if customDirectory(object(rows[id])) != want {
+				t.Fatal("profile disclosure mismatch", id)
+			}
+		}
+	}
+	if got, err := a.codexDir("codex"); err != nil || got != dir {
+		t.Fatal("custom Codex directory", err)
+	}
+	if got, err := a.codexDir("codex-copy"); err != nil || got != "" {
+		t.Fatal("copy inherited Codex directory", err)
+	}
+	_, cfg, ok := a.resolveTool("claude-copy")
+	if !ok || isolatedTool(cfg) {
+		t.Fatal("copy inherited Claude directory")
+	}
+	env := configuredToolEnv("claude", claude, a.home)
+	for _, key := range []string{"CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR"} {
+		if !slices.Contains(env, key+"="+dir) {
+			t.Fatal(key)
+		}
+	}
+	if got, err := configuredTranscriptRoot("claude", claude, a.home); err != nil || got != filepath.Join(dir, "projects") {
+		t.Fatal("custom history path", err)
+	}
+}
+
 func TestProfileSelection(t *testing.T) {
 	for provider, key := range map[string]string{"codex": "codexHome", "claude": "configDir"} {
 		settings := result{"credentialSource": "cli_login", "baseUrl": "", "shareStaticConfig": false}
