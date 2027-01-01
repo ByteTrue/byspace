@@ -169,24 +169,32 @@ func (c *codexProcess) userCommand(thread, text string, delegated bool) (string,
 	if c.protocol == "pi" || c.protocol == "omp" {
 		return c.piAutoCompact(text)
 	}
-	name, arg, _ := strings.Cut(strings.TrimSpace(text), " ")
+	method, params, status, err := c.codexCommandFrame(thread, text, delegated)
+	if method != "" && err == nil {
+		_, err = c.request(method, params, nil)
+	}
+	return status, err
+}
+
+func (c *codexProcess) codexCommandFrame(thread, text string, delegated bool) (string, result, string, error) {
+	name, arg := piSlash(text)
 	if name != "/compact" && name != "/goal" {
-		return "", nil
+		return "", nil, "", nil
 	}
 	if delegated {
-		return "", errors.New("Agent messages cannot issue user commands")
+		return "", nil, "", errors.New("Agent messages cannot issue user commands")
 	}
 	params := result{"threadId": thread}
 	method, status := "thread/compact/start", "Compaction requested."
 	if name == "/goal" {
 		if !c.supportsGoals() {
-			return "", errors.New("Goal commands unavailable")
+			return "", nil, "", errors.New("Goal commands unavailable")
 		}
 		method = "thread/goal/set"
 		params["origin"] = "user"
 		switch strings.TrimSpace(arg) {
 		case "":
-			return "Usage: /goal <objective>|pause|resume|clear", nil
+			return "", nil, "Usage: /goal <objective>|pause|resume|clear", nil
 		case "clear":
 			method, status = "thread/goal/clear", "Goal cleared."
 		case "pause":
@@ -197,6 +205,5 @@ func (c *codexProcess) userCommand(thread, text string, delegated bool) (string,
 			params["objective"], params["status"], status = arg, "active", "Goal set: "+arg
 		}
 	}
-	_, e := c.request(method, params, nil)
-	return status, e
+	return method, params, status, nil
 }

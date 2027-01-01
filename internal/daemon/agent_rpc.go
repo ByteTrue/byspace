@@ -328,8 +328,8 @@ func (a *access) sendAgent(p *peer, r agentRead, raw []byte) {
 		if who != p.account || text != m.Receipt {
 			reply("message_id_conflict")
 		} else if outcome.Valid {
-			if outcome.String == ":steered" {
-				disposition = "steered"
+			if outcome.String == ":steered" || outcome.String == ":out_of_band" {
+				disposition = strings.TrimPrefix(outcome.String, ":")
 				reply("")
 			} else {
 				reply(outcome.String)
@@ -387,10 +387,17 @@ func (a *access) sendAgent(p *peer, r agentRead, raw []byte) {
 			return
 		}
 	case "steer":
-		if active := a.sessions.running[r.AgentID]; active != nil && !active.replaceNativeSteer(m) {
-			disposition = "steered"
+		if active := a.sessions.running[r.AgentID]; active != nil {
+			if active.liveCommand(m) {
+				disposition = "out_of_band"
+			} else if !active.replaceNativeSteer(m) {
+				disposition = "steered"
+			}
 		}
 	case "", "interrupt":
+		if active := a.sessions.running[r.AgentID]; active != nil && active.liveCommand(m) {
+			disposition = "out_of_band"
+		}
 	default:
 		reply("Unsupported turn behavior")
 		return

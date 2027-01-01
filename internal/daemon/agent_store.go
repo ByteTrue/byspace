@@ -156,7 +156,12 @@ func (a *access) saveAgentState(s, item result, register bool, retireFrom int, n
 			}
 		}
 		if item["type"] == "user_message" && s["activeTurn"] != nil {
-			if _, e = tx.Exec("UPDATE agent_messages SET outcome=':steered' WHERE agent=? AND message=?", s["id"], item["messageId"]); e != nil {
+			outcome := ":steered"
+			if item["outOfBand"] == true {
+				delete(item, "outOfBand")
+				outcome = ":out_of_band"
+			}
+			if _, e = tx.Exec("UPDATE agent_messages SET outcome=? WHERE agent=? AND message=?", outcome, s["id"], item["messageId"]); e != nil {
 				return e
 			}
 		}

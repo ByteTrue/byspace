@@ -11,10 +11,11 @@ import (
 // The process reader is the sole consumer of both notifications and replies.
 // An interrupt reply acknowledges the request, never the end of a turn.
 type turnControl struct {
-	id    string
-	steer bool
-	timer *time.Timer
-	done  func(string)
+	id      string
+	steer   bool
+	command bool
+	timer   *time.Timer
+	done    func(string)
 }
 
 func (r *agentRun) controlTurn(text string, done func(string)) {
@@ -222,6 +223,10 @@ func (a *access) dispatchPrompt(id, owner string, m prompt, done func(string)) {
 	}
 	run := &agentRun{delegated: m.SourceAgentID != "", a: a, agent: s, text: m.Text, receipt: m.Receipt, attachments: m.Attachments, messageID: m.MessageID, owner: *acct}
 	if active := a.sessions.running[id]; active != nil {
+		if active.liveCommand(m) {
+			active.sendLiveCommand(run, done)
+			return
+		}
 		if m.ActiveTurnBehavior == "steer" && !active.replaceNativeSteer(m) {
 			if len(m.Attachments) > 0 || m.ProviderSwitch != nil {
 				done("Steer cannot change provider context")

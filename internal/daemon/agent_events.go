@@ -72,6 +72,8 @@ func (r *agentRun) accept(m codexMessage) bool {
 	if c := r.control; c != nil && m.Method == "" && string(m.ID) == c.id {
 		if m.Error != nil {
 			r.finishControl(m.Error.Message)
+		} else if c.command {
+			r.finishControl("")
 		} else if c.steer {
 			if m.Result["turnId"] != object(r.agent["activeTurn"])["turnId"] {
 				r.finishControl("Unexpected turn")

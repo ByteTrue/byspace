@@ -379,6 +379,27 @@ func TestAgentScopeRevokedInQueue(t *testing.T) {
 	}
 }
 
+func TestCodexLiveCommands(t *testing.T) {
+	f, a, b, id := conversation(t, "hold")
+	for _, text := range []string{"/goal pause", "/compact", "/goal clear"} {
+		for _, c := range []*websocket.Conn{a, b} {
+			if r := message(t, c, id, text, text, "steer"); r["disposition"] != "out_of_band" {
+				t.Fatal(r)
+			}
+		}
+	}
+	if r := message(t, a, id, "more", "same turn", "steer"); r["disposition"] != "steered" {
+		t.Fatal(r)
+	}
+	logs := f.ok("agent", "logs", id)["entries"].([]any)
+	if len(logs) != 8 || logs[2].(record)["item"].(record)["text"] != "Goal paused." || logs[4].(record)["item"].(record)["text"] != "Compaction requested." || logs[6].(record)["item"].(record)["text"] != "Goal cleared." {
+		t.Fatal(logs)
+	}
+	if r := rpc(t, a, record{"type": "cancel_agent_request", "agentId": id}, "cancel_agent_response"); r["error"] != nil {
+		t.Fatal(r)
+	}
+}
+
 func TestAgentCommandDelivery(t *testing.T) {
 	f, a, b, id := conversation(t, "complete")
 	waitAgentTool(t, a, id, "idle")
