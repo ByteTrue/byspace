@@ -36,11 +36,12 @@ func (f *worktreeFixture) approve(name string) {
 	f.ok("script", "approve", name, review["revision"].(string), "--cwd", f.root)
 }
 func TestScriptRun(t *testing.T) {
+	command := "echo work-$BYSPACE_SCRIPTNAME; exit 7"
 	if runtime.GOOS == "windows" {
-		t.Skip("POSIX command fixture")
+		command = "echo work-%BYSPACE_SCRIPTNAME% & exit /b 7"
 	}
 	f := newWorktreeFixture(t)
-	f.write("byspace.json", `{"scripts":{"hello":{"command":"echo work-$BYSPACE_SCRIPTNAME; exit 7"}}}`)
+	f.write("byspace.json", fmt.Sprintf(`{"scripts":{"hello":{"command":%q}}}`, command))
 	w := f.create(record{"kind": "directory", "path": f.root})
 	req := record{"type": "workspace.script.start.request", "workspaceId": w["id"], "scriptName": "hello"}
 	if v := rpc(t, f.c, req, "workspace.script.start.response"); v["error"] == nil {

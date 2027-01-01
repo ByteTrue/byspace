@@ -73,7 +73,14 @@ func exchange(ctx context.Context, req request) (result, error) {
 	if deadline, ok := ctx.Deadline(); ok {
 		c.SetDeadline(deadline)
 	}
-	if err := json.NewEncoder(c).Encode(req); err != nil {
+	// One object per connection. On an unbuffered Windows pipe, Encode's
+	// trailing newline can leave Write blocked after the peer reads the
+	// closing brace and starts writing its reply.
+	payload, err := json.Marshal(req)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := c.Write(payload); err != nil {
 		return nil, err
 	}
 	var data result
