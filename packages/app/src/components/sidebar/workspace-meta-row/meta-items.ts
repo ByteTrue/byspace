@@ -1,4 +1,4 @@
-import type { WorkspaceLabelDefinition } from "@getpaseo/protocol/workspace-labels";
+import type { WorkspaceLabelDisplay } from "@/workspace-labels";
 import type { PrHint } from "@/git/pr-hint";
 import type { SidebarChecksDisplay } from "@/components/sidebar/display-preferences/checks-display";
 import type { SidebarRowItems } from "@/components/sidebar/display-preferences/row-items";
@@ -22,7 +22,7 @@ export type MetaRowItem =
   | { kind: "checks"; summary: CheckSummary; label: boolean }
   | { kind: "diff"; additions: number; deletions: number }
   | { kind: "services"; summary: WorkspaceServiceSummary }
-  | { kind: "labels"; labels: readonly WorkspaceLabelDefinition[] };
+  | { kind: "labels"; labels: readonly WorkspaceLabelDisplay[] };
 
 /**
  * Which peers a row should draw, given what it knows and what the user left switched on.
@@ -40,7 +40,7 @@ export function selectMetaRowItems(input: {
   hasHostBadge: boolean;
   prHint: PrHint | null;
   serviceSummary: WorkspaceServiceSummary | null;
-  labels: readonly WorkspaceLabelDefinition[];
+  labels: readonly WorkspaceLabelDisplay[];
   visible: SidebarRowItems;
   checksDisplay: SidebarChecksDisplay;
 }): MetaRowItem[] {

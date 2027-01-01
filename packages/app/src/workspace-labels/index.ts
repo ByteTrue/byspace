@@ -36,6 +36,7 @@ export function createWorkspaceLabelManagerModel(
 export interface WorkspaceLabelHostSnapshot {
   serverId: string;
   labels: readonly WorkspaceLabelDefinition[];
+  displayLabels?: readonly WorkspaceLabelDefinition[];
   status: "offline" | "online" | "unsupported";
   error: string | null;
 }
@@ -52,6 +53,7 @@ export const useWorkspaceLabels = create<WorkspaceLabelState>((set) => ({
       const previous = state.hosts[host.serverId];
       if (
         previous?.labels === host.labels &&
+        previous.displayLabels === host.displayLabels &&
         previous.status === host.status &&
         previous.error === host.error
       ) {
@@ -88,6 +90,9 @@ export function useWorkspaceLabelProjection(targetServerId?: string): WorkspaceL
   return useMemo(() => projectWorkspaceLabels(hosts, targetServerId), [hosts, targetServerId]);
 }
 
+// A legacy collision without an exact spelling has no trustworthy color.
+export type WorkspaceLabelDisplay = WorkspaceLabelDefinition | { name: string; color: null };
+
 /**
  * The definitions behind the label names a workspace carries, in assignment order.
  *
@@ -104,10 +109,10 @@ export function useWorkspaceLabelProjection(targetServerId?: string): WorkspaceL
 export function useWorkspaceLabelDefinitions(
   serverId: string,
   names: readonly string[] | undefined,
-): readonly WorkspaceLabelDefinition[] {
+): readonly WorkspaceLabelDisplay[] {
   const hasNames = Boolean(names && names.length > 0);
   const catalog = useWorkspaceLabels((state) =>
-    hasNames ? state.hosts[serverId]?.labels : undefined,
+    hasNames ? (state.hosts[serverId]?.displayLabels ?? state.hosts[serverId]?.labels) : undefined,
   );
   return useMemo(
     () => selectWorkspaceLabelDefinitionsFromCatalog({ catalog, names }),
@@ -118,14 +123,22 @@ export function useWorkspaceLabelDefinitions(
 function selectWorkspaceLabelDefinitionsFromCatalog(input: {
   catalog: readonly WorkspaceLabelDefinition[] | undefined;
   names: readonly string[] | undefined;
-}): readonly WorkspaceLabelDefinition[] {
+}): readonly WorkspaceLabelDisplay[] {
   const { catalog, names } = input;
   if (!names || names.length === 0 || !catalog || catalog.length === 0) {
     return EMPTY_LABEL_DEFINITIONS;
   }
-  const byKey = new Map(catalog.map((label) => [workspaceLabelKey(label.name), label]));
-  return names.flatMap((name) => {
+  const byKey = new Map<string, WorkspaceLabelDefinition | null>();
+  for (const label of catalog) {
+    const key = workspaceLabelKey(label.name);
+    const previous = byKey.get(key);
+    byKey.set(key, previous !== undefined && previous?.name !== label.name ? null : label);
+  }
+  return names.flatMap<WorkspaceLabelDisplay>((name) => {
     const definition = byKey.get(workspaceLabelKey(name));
+    if (definition === null) {
+      return [catalog.find((label) => label.name === name) ?? { name, color: null }];
+    }
     return definition ? [definition] : [];
   });
 }
@@ -134,9 +147,10 @@ export function selectWorkspaceLabelDefinitions(input: {
   hostsById: Readonly<Record<string, WorkspaceLabelHostSnapshot>>;
   serverId: string;
   names: readonly string[] | undefined;
-}): readonly WorkspaceLabelDefinition[] {
+}): readonly WorkspaceLabelDisplay[] {
   return selectWorkspaceLabelDefinitionsFromCatalog({
-    catalog: input.hostsById[input.serverId]?.labels,
+    catalog:
+      input.hostsById[input.serverId]?.displayLabels ?? input.hostsById[input.serverId]?.labels,
     names: input.names,
   });
 }
@@ -293,6 +307,7 @@ class WorkspaceLabelsController {
     useWorkspaceLabels.getState().setHost({
       serverId,
       labels: replica.readLabels(),
+      displayLabels: replica.displayLabels,
       status,
       error,
     });

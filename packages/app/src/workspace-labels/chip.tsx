@@ -1,10 +1,8 @@
 import type { ReactElement } from "react";
 import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
-import {
-  type WorkspaceLabelColor,
-  type WorkspaceLabelDefinition,
-} from "@getpaseo/protocol/workspace-labels";
+import type { WorkspaceLabelColor } from "@getpaseo/protocol/workspace-labels";
+import type { WorkspaceLabelDisplay } from "./index";
 import { identityForeground, identityTint } from "@/styles/identity-colors";
 import { SPACING } from "@/styles/theme";
 
@@ -31,13 +29,16 @@ export const WORKSPACE_LABEL_CHIP_INSET = SPACING[1.5];
  * The chip is exactly as tall as the line it sits on: text at the row's `lineHeight`, no vertical
  * padding. A ground that grew the line would push every other row in the sidebar down for it.
  */
-export function WorkspaceLabelChip({ label }: { label: WorkspaceLabelDefinition }): ReactElement {
+export function WorkspaceLabelChip({ label }: { label: WorkspaceLabelDisplay }): ReactElement {
   return (
     <View
-      style={[styles.chip, groundStyle(label.color)]}
+      style={[styles.chip, label.color && groundStyle(label.color)]}
       testID={`workspace-label-chip-${label.name}`}
     >
-      <Text style={[styles.name, nameColorStyle(label.color)]} numberOfLines={1}>
+      <Text
+        style={[styles.name, label.color ? nameColorStyle(label.color) : styles.neutral]}
+        numberOfLines={1}
+      >
         {label.name}
       </Text>
     </View>
@@ -61,6 +62,7 @@ const styles = StyleSheet.create((theme) => ({
     flexShrink: 1,
     minWidth: 0,
   },
+  neutral: { color: theme.colors.foregroundMuted },
   groundViolet: { backgroundColor: identityTint("violet", theme.colorScheme) },
   groundSky: { backgroundColor: identityTint("sky", theme.colorScheme) },
   groundEmerald: { backgroundColor: identityTint("emerald", theme.colorScheme) },

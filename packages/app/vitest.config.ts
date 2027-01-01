@@ -31,6 +31,7 @@ function lucideIconStub(file) {
 // A scoped entry for local component checks. Keep the regular browser suite
 // intact, including the fixtures needed by the transport tests.
 const componentTests = [
+  "src/workspace-labels/chip.browser.test.tsx",
   "src/subagents/parent/pill.browser.test.tsx",
   "src/project-suggestions/internal/project-suggestions.browser.test.tsx",
   "src/screens/settings/display-preferences.browser.test.tsx",

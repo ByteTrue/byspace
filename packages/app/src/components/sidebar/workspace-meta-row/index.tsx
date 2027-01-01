@@ -9,10 +9,7 @@ import ExternalLink from "lucide-react-native/icons/external-link";
 import Folder from "lucide-react-native/icons/folder";
 import GitBranch from "lucide-react-native/icons/git-branch";
 import Globe from "lucide-react-native/icons/globe";
-import {
-  workspaceLabelKey,
-  type WorkspaceLabelDefinition,
-} from "@getpaseo/protocol/workspace-labels";
+import type { WorkspaceLabelDisplay } from "@/workspace-labels";
 import type { HostBadgeModel } from "@/hosts/appearance";
 import { HostBadge, HOST_BADGE_ICON_SIZE } from "@/hosts/host-badge";
 import { WorkspaceLabelChip, WORKSPACE_LABEL_CHIP_INSET } from "@/workspace-labels/chip";
@@ -54,7 +51,7 @@ const ThemedGitBranch = withUnistyles(GitBranch);
 const ThemedGlobe = withUnistyles(Globe);
 
 /** Stable identity so a row without labels doesn't re-select its items on every render. */
-const EMPTY_LABELS: readonly WorkspaceLabelDefinition[] = [];
+const EMPTY_LABELS: readonly WorkspaceLabelDisplay[] = [];
 
 const foregroundMapping = (theme: Theme) => ({ color: theme.colors.foreground });
 const mutedMapping = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
@@ -82,7 +79,7 @@ export function WorkspaceMetaRow({
   hostBadge: HostBadgeModel | null;
   prHint: PrHint | null;
   serviceSummary: WorkspaceServiceSummary | null;
-  labels?: readonly WorkspaceLabelDefinition[];
+  labels?: readonly WorkspaceLabelDisplay[];
   /** The real workspace behind the row; previews leave it out and get no plugin items. */
   workspace?: { serverId: string; workspaceId: string } | null;
 }) {
@@ -219,13 +216,13 @@ function LabelsItem({
   labels,
   leading,
 }: {
-  labels: readonly WorkspaceLabelDefinition[];
+  labels: readonly WorkspaceLabelDisplay[];
   leading: boolean;
 }) {
   return (
     <View style={[styles.labels, leading && styles.labelsLeading]}>
       {labels.map((label) => (
-        <WorkspaceLabelChip key={workspaceLabelKey(label.name)} label={label} />
+        <WorkspaceLabelChip key={label.name} label={label} />
       ))}
     </View>
   );
