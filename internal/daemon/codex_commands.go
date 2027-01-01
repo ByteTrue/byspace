@@ -28,17 +28,22 @@ func command(name, description, hint, kind string) result {
 	return result{"name": name, "description": description, "argumentHint": hint, "kind": kind}
 }
 
-func promptRoot(home string) *os.Root {
+func effectiveCodexHome(home string) string {
 	if home == "" {
 		home = os.Getenv("CODEX_HOME")
 		if home == "" {
 			root, err := os.UserHomeDir()
 			if err != nil {
-				return nil
+				return ""
 			}
 			home = filepath.Join(root, ".codex")
 		}
 	}
+	return home
+}
+
+func promptRoot(home string) *os.Root {
+	home = effectiveCodexHome(home)
 	if !filepath.IsAbs(home) {
 		return nil
 	}

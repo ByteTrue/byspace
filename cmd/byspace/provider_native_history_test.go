@@ -61,6 +61,12 @@ func TestNativeHistory(t *testing.T) {
 			if len(listed["entries"].([]any)) != 1 || listed["entries"].([]any)[0].(record)["providerHandleId"] != handle {
 				t.Fatal(listed)
 			}
+			if provider != "opencode" {
+				all := rpc(t, c, record{"type": "fetch_recent_provider_sessions_request", "providers": []string{provider}}, "fetch_recent_provider_sessions_response")
+				if rows := all["entries"].([]any); len(rows) != 1 || rows[0].(record)["providerHandleId"] != handle || rows[0].(record)["cwd"] != cwd {
+					t.Fatal("new workspace must list only active directories", all)
+				}
+			}
 			copyID := provider + "-copy"
 			copyCfg := record{"extends": provider, "label": "Copy", "enabled": true}
 			rpc(t, c, record{"type": "set_daemon_config_request", "config": record{"providers": record{copyID: copyCfg}}}, "set_daemon_config_response")

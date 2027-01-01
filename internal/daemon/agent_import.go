@@ -55,8 +55,19 @@ func importRows(tx *sql.Tx, s result, items []historyItem) error {
 	return nil
 }
 func (a *access) imported(provider, thread string) bool {
-	var n int
-	return a.db.QueryRow(`SELECT count(*) FROM agents WHERE json_extract(snapshot,'$.provider')=? AND json_extract(snapshot,'$.persistence.sessionId')=?`, provider, thread).Scan(&n) != nil || n != 0
+	rows, err := a.db.Query(`SELECT DISTINCT json_extract(snapshot,'$.provider') FROM agents WHERE json_extract(snapshot,'$.persistence.sessionId')=?`, thread)
+	if err != nil {
+		return true
+	}
+	defer rows.Close()
+	store := a.codexStore(provider)
+	for rows.Next() {
+		var owner string
+		if rows.Scan(&owner) != nil || owner == provider || store != "" && store == a.codexStore(owner) {
+			return true
+		}
+	}
+	return rows.Err() != nil
 }
 
 // Snapshot only existing workspace directory keys. No filesystem discovery.
@@ -135,10 +146,11 @@ func (a *access) providerHistory(p *peer, r agentRead, raw []byte) {
 	localPeer := p.localConnection()
 	localList := !importing && localPeer && p.account == a.data.Accounts[0].ID && a.caller(p).can("workspace.write") && !req.NewWorkspace && thread == ""
 	all := localList && req.Cwd == "" && req.WorkspaceID == "" && len(req.Providers) == 1
-	staticPi := localList && custom && tool.id == "pi"
+	localHistory := custom && hasLocalTranscripts(tool.id)
+	staticList := localList && localHistory
 	var workspace string
 	var scope map[string]bool
-	if all && staticPi {
+	if all && staticList {
 		var err error
 		scope, err = a.activeHistoryDirs("")
 		if err != nil || len(scope) == 0 {
@@ -178,7 +190,7 @@ func (a *access) providerHistory(p *peer, r agentRead, raw []byte) {
 		label = tool.label
 		var e error
 		launch, e = a.providerLaunch(provider)
-		if e != nil && !(staticPi && emptyDefaultListing(e, configured, importing)) {
+		if e != nil && !(staticList && emptyDefaultListing(e, configured, importing)) {
 			reportListingError(e)
 			return
 		}
@@ -200,7 +212,6 @@ func (a *access) providerHistory(p *peer, r agentRead, raw []byte) {
 		var c *codexProcess
 		var err error
 		var nativeHandle string
-		localHistory := custom && (tool.id == "pi" || tool.id == "omp" || tool.id == "claude")
 		if !localHistory {
 			c, err = launch(ctx, req.Cwd, nil)
 		}
@@ -239,7 +250,7 @@ func (a *access) providerHistory(p *peer, r agentRead, raw []byte) {
 		}
 		if !importing {
 			var active map[string]bool
-			if staticPi {
+			if staticList {
 				active, err = a.activeHistoryDirs(req.Cwd)
 				if err != nil {
 					fail("Cannot verify active workspaces")
@@ -253,7 +264,7 @@ func (a *access) providerHistory(p *peer, r agentRead, raw []byte) {
 				t := object(entry)
 				id := str(t["id"])
 				cwd := str(t["cwd"])
-				if (scope == nil && cwd != req.Cwd) || (staticPi && !active[cwd]) {
+				if (scope == nil && cwd != req.Cwd) || (staticList && !active[cwd]) {
 					continue
 				}
 				if id == "" || !custom && !agentUUID.MatchString(id) {
@@ -264,7 +275,7 @@ func (a *access) providerHistory(p *peer, r agentRead, raw []byte) {
 					continue
 				}
 				text, last := str(t["preview"]), ""
-				if staticPi {
+				if staticList && tool.id == "pi" {
 					text, last = str(t["firstPreview"]), str(t["lastPreview"])
 				}
 				title := str(t["title"])
@@ -272,7 +283,7 @@ func (a *access) providerHistory(p *peer, r agentRead, raw []byte) {
 					title = text
 				}
 				matches := func(s string) bool { return strings.Contains(normalizeSearch(s), query) }
-				if !matches(title) && !matches(text) && !(staticPi && (matches(last) || matches(filepath.Base(cwd)))) {
+				if !matches(title) && !matches(text) && !(staticList && (matches(last) || matches(filepath.Base(cwd)))) {
 					continue
 				}
 				stamp, _ := t["updatedAt"].(float64)

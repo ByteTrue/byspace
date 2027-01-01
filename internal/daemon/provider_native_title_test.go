@@ -85,7 +85,7 @@ func TestPiListingScope(t *testing.T) {
 	if _, _, _, err = localToolHistory(context.Background(), filepath.Dir(dir), "pi", "", "current", scope); err == nil {
 		t.Fatal("scope accepted for import")
 	}
-	if _, _, _, err = localToolHistory(context.Background(), filepath.Dir(dir), "claude", "", "", scope); err == nil {
+	if _, _, _, err = localToolHistory(context.Background(), filepath.Dir(dir), "opencode", "", "", scope); err == nil {
 		t.Fatal("scope accepted for another provider")
 	}
 	if _, err = db.Exec("UPDATE workspaces SET archived='2026' WHERE cwd='other'"); err != nil {

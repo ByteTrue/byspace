@@ -167,11 +167,15 @@ func transcriptRoot(provider string, isolated bool, managed string) (string, err
 	return filepath.Join(agent, "sessions"), nil
 }
 
+func hasLocalTranscripts(provider string) bool {
+	return provider == "pi" || provider == "omp" || provider == "claude"
+}
+
 // Scan only the provider's private transcript tree. Client handles are
 // identities matched against validated records, never paths to open.
 // Show all passes a snapshot of active directory keys to the same bounded scan.
 func localToolHistory(ctx context.Context, home, provider, cwd, handle string, scope map[string]bool) (result, []historyItem, string, error) {
-	if scope != nil && (provider != "pi" || handle != "" || cwd != "") {
+	if scope != nil && (!hasLocalTranscripts(provider) || handle != "" || cwd != "") {
 		return nil, nil, "", errors.New("Invalid history scope")
 	}
 	if st, err := os.Lstat(home); err == nil && !st.IsDir() {
@@ -229,7 +233,7 @@ func localToolHistory(ctx context.Context, home, provider, cwd, handle string, s
 		}
 		rowCwd := cwd
 		id, title, items := transcriptMessages(f, provider, func(path string) bool {
-			if scope != nil {
+			if scope != nil && rowCwd == "" {
 				if !scope[path] {
 					return false
 				}

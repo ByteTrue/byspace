@@ -336,6 +336,23 @@ func TestConversationHistoryImport(t *testing.T) {
 	if r := rpc(t, a, req, "fetch_recent_provider_sessions_response"); len(r["entries"].([]any)) != 0 {
 		t.Fatal(r)
 	}
+	profiles := record{
+		"codex-copy": record{"extends": "codex", "label": "Shared", "enabled": true},
+		"codex-lab":  record{"extends": "codex", "label": "Lab", "enabled": true, "instanceSettings": record{"codexHome": record{"mode": "managed"}}},
+	}
+	rpc(t, a, record{"type": "set_daemon_config_request", "config": record{"providers": profiles}}, "set_daemon_config_response")
+	req["providers"] = []string{"codex-lab"}
+	if list := rpc(t, a, req, "fetch_recent_provider_sessions_response"); len(list["entries"].([]any)) != 1 {
+		t.Fatal("unrelated Codex home lost its thread", list)
+	}
+	req["providers"] = []string{"codex-copy"}
+	if list := rpc(t, a, req, "fetch_recent_provider_sessions_response"); len(list["entries"].([]any)) != 0 || list["filteredAlreadyImportedCount"] != float64(1) {
+		t.Fatal("alias listed an owned thread", list)
+	}
+	r["providerId"] = "codex-copy"
+	if duplicate := rpc(t, b, r, "status"); duplicate["status"] != "agent_create_failed" {
+		t.Fatal("stale alias selection duplicated a session", duplicate)
+	}
 }
 func TestConversationBackground(t *testing.T) {
 	_, a, b, id := conversation(t, "background")

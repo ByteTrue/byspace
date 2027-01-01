@@ -4,8 +4,11 @@ import (
 	"cmp"
 	"errors"
 	"maps"
+	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
+	"strings"
 )
 
 var instanceName = regexp.MustCompile("^[a-z][a-z0-9-]*$")
@@ -46,6 +49,29 @@ func (a *access) codexDir(id string) (string, error) {
 
 func (a *access) managedCodex(id string) bool {
 	return object(object(object(a.sessions.instances[id])["instanceSettings"])["codexHome"])["mode"] == "managed"
+}
+
+// Resolve ownership without creating a directory or starting a disabled profile.
+func (a *access) codexStore(id string) string {
+	cfg := object(a.sessions.instances[id])
+	if id != "codex" && (registeredProvider(id) || cfg["extends"] != "codex") {
+		return ""
+	}
+	home := customDirectory(cfg)
+	if a.managedCodex(id) {
+		home = profileHome(a.home, id, cfg)
+	}
+	if override, ok := object(cfg["env"])["CODEX_HOME"].(string); ok {
+		home = override
+	}
+	home = effectiveCodexHome(home)
+	if !filepath.IsAbs(home) {
+		return ""
+	}
+	if runtime.GOOS == "windows" {
+		home = strings.ToLower(home)
+	}
+	return filepath.Clean(home)
 }
 
 // Only describe the profile class. Never send a home path or login state.
