@@ -90,16 +90,23 @@ func TestHistoryArchiveScope(t *testing.T) {
 		}
 		return out["workspaces"].([]result)
 	}
-	if list(1, true)[0]["workspaceId"] != "beta" {
+	// Equal archive times use ascending workspace IDs. Check the latest
+	// conversation on alpha before advancing past it.
+	first := list(1, true)[0]
+	if first["workspaceId"] != "alpha" {
 		t.Fatal("archive tie order")
 	}
-	q.IncludeBackground = true
-	if list(1, true)[0]["workspaceId"] != "gamma" {
-		t.Fatal("background inclusion")
-	}
-	q.Before = &struct{ ArchivedAt, WorkspaceID string }{"2026", "beta"}
-	if list(1, false)[0]["agents"].([]result)[0]["id"] != "b" {
+	if first["agents"].([]result)[0]["id"] != "b" {
 		t.Fatal("latest must use last user message")
+	}
+	q.Before = &struct{ ArchivedAt, WorkspaceID string }{"2026", "alpha"}
+	if list(1, false)[0]["workspaceId"] != "beta" {
+		t.Fatal("archive cursor order")
+	}
+	q.IncludeBackground = true
+	q.Before = &struct{ ArchivedAt, WorkspaceID string }{"2026", "beta"}
+	if list(1, false)[0]["workspaceId"] != "gamma" {
+		t.Fatal("background inclusion")
 	}
 	q.Before = nil
 	q.WorkspaceID = "alpha"
