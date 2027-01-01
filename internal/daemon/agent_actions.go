@@ -262,10 +262,7 @@ func (a *access) closeItems(p *peer, r agentRead) {
 	pending := len(r.AgentIDs)
 	for _, id := range r.TerminalIDs {
 		h := a.terminals[id]
-		ok := h != nil && h.Kill() == nil
-		if ok {
-			delete(a.terminals, id)
-		}
+		ok := h != nil && a.killTerminal(h) == nil
 		terminals = append(terminals, result{"terminalId": id, "success": ok})
 	}
 	if len(terminals) > 0 {

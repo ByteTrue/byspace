@@ -278,11 +278,7 @@ func (a *access) terminalFrame(p *peer, b []byte) bool {
 		}
 	case "kill_terminal_request":
 		h := a.terminals[r.TerminalID]
-		ok := h != nil && h.Kill() == nil
-		if ok {
-			a.detachService(r.TerminalID)
-			delete(a.terminals, r.TerminalID)
-		}
+		ok := h != nil && a.killTerminal(h) == nil
 		out["terminalId"], out["success"] = r.TerminalID, ok
 	}
 	p.emit(strings.TrimSuffix(r.Type, "_request")+"_response", out)
@@ -290,6 +286,29 @@ func (a *access) terminalFrame(p *peer, b []byte) bool {
 		a.terminalsChanged()
 	}
 	return true
+}
+
+func (a *access) killTerminal(h *terminal.Handle) error {
+	if err := h.Kill(); err != nil {
+		return err
+	}
+	a.detachService(h.Info.ID)
+	if h.Info.IsScript && h.Info.ExitCode == nil {
+		// Restart subscribers can reuse the port immediately after the stop
+		// event. Wait for exit and discard the explicitly closed replay.
+		if err := h.WaitForExit(); err != nil {
+			return err
+		}
+		if done, err := h.Completed(); err == nil {
+			done.Forget()
+		}
+	}
+	delete(a.terminals, h.Info.ID)
+	if h.Info.IsScript {
+		// Removing the handle also suppresses track's natural exit event.
+		a.scriptsChanged(h.Info.WorkspaceID)
+	}
+	return nil
 }
 
 func (a *access) archiveTerminals(workspaceID string) {

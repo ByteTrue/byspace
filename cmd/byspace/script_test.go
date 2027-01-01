@@ -119,6 +119,57 @@ func TestScriptService(t *testing.T) {
 	}
 }
 
+func TestScriptTerminalClosePublishesStop(t *testing.T) {
+	command := "read input"
+	if runtime.GOOS == "windows" {
+		command = "pause"
+	}
+	f := newWorktreeFixture(t)
+	f.write("byspace.json", fmt.Sprintf(`{"scripts":{"web":{"type":"service","command":%q}}}`, command))
+	w := f.create(record{"kind": "directory", "path": f.root})
+	f.approve("web")
+	for _, action := range []string{"kill", "close", "cli"} {
+		t.Log(action)
+		run := rpc(t, f.c, record{"type": "start_workspace_script_request", "workspaceId": w["id"], "scriptName": "web"}, "start_workspace_script_response")
+		id, ok := run["terminalId"].(string)
+		if !ok {
+			t.Fatal(run)
+		}
+		defer f.cmd("terminal", "kill", id).Run()
+		observer := f.connect()
+		sub := rpc(t, observer, record{"type": "session.events.set_subscription.request", "events": []string{"script_status_update"}}, "session.events.set_subscription.response")
+		switch action {
+		case "kill":
+			if got := rpc(t, f.c, record{"type": "kill_terminal_request", "terminalId": id}, "kill_terminal_response"); got["success"] != true {
+				t.Fatal(got)
+			}
+		case "close":
+			rpc(t, f.c, record{"type": "close_items_request", "agentIds": []string{}, "terminalIds": []string{id}}, "close_items_response")
+		case "cli":
+			f.ok("terminal", "kill", id)
+		}
+		// The desktop schedules a restart only after observing a stopped script.
+		observer.SetReadDeadline(time.Now().Add(4 * time.Second))
+		for {
+			msg := receive(t, observer)["message"].(record)
+			payload := msg["payload"].(record)
+			if msg["type"] != "script_status_update" || payload["subscriptionId"] != sub["subscriptionId"] || payload["workspaceId"] != w["id"] {
+				t.Fatal(msg)
+			}
+			row := payload["scripts"].([]any)[0].(record)
+			if row["lifecycle"] == "stopped" && row["terminalId"] == nil && row["port"] == nil {
+				break
+			}
+		}
+		observer.Close()
+	}
+	f.addr = f.ok("restart")["listen"].(string)
+	row := f.ok("script", "ls", "--cwd", f.root)["scripts"].([]any)[0].(record)
+	if row["terminalId"] != nil || row["lifecycle"] != "stopped" {
+		t.Fatal("closed script returned after restart", row)
+	}
+}
+
 func TestScriptWorktreeLifecycle(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX fixture")

@@ -76,11 +76,9 @@ func (a *access) terminalCLI(c *TerminalCommand) (result, error) {
 	}
 	switch c.Action {
 	case "kill":
-		if err := h.Kill(); err != nil {
+		if err := a.killTerminal(h); err != nil {
 			return nil, err
 		}
-		a.detachService(h.Info.ID)
-		delete(a.terminals, h.Info.ID)
 		a.terminalsChanged()
 		return result{"terminalId": h.Info.ID, "success": true}, nil
 	case "capture":
