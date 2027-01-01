@@ -97,21 +97,19 @@ func (a *access) runAgent(run *agentRun, register bool, ready func(error)) {
 	if g := run.usageGrant; g != nil && len(g.rows) == 1 {
 		run.usageReport = str(g.rows[0]["id"])
 	}
-	launch, e := a.providerLaunch(provider)
+	options := run.launchOptions()
+	run.instructions = str(options["developerInstructions"])
+	launch, e := a.providerLaunchWithInstructions(provider, run.instructions)
 	if e != nil {
 		ready(e)
 		return
 	}
 	ctx, cancel := context.WithCancel(a.sessions.ctx)
-	var options result
-	if a.codexInstance(provider) {
-		options = run.launchOptions()
-	} else if run.delegated {
+	if run.delegated && !a.codexInstance(provider) {
 		ready(errors.New("Delegation requires a managed Codex instance"))
 		cancel()
 		return
 	}
-	run.instructions = str(options["developerInstructions"])
 	idle := a.claimIdle(run)
 	if idle != nil {
 		cancel()
@@ -181,6 +179,9 @@ func (a *access) runAgent(run *agentRun, register bool, ready func(error)) {
 			if proc.protocol == "" {
 				thread, err = proc.thread(initial, options)
 			} else {
+				if proc.openCode != nil {
+					proc.openCode.instructions = run.instructions
+				}
 				thread, err = proc.openTool(initial)
 			}
 		}

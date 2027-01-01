@@ -240,8 +240,33 @@ func (o *openCodeConnection) openV2(s result) (string, error) {
 			}
 		}
 	}
+	if err := o.syncInstructions(session.ID, id != ""); err != nil {
+		return "", err
+	}
 	o.id = session.ID
 	return o.id, nil
+}
+
+// V2 instructions persist across turns. Only modify the entry we own, and
+// only after checking the session's workspace. Imported entries stay intact.
+func (o *openCodeConnection) syncInstructions(id string, resume bool) error {
+	path := "/api/experimental/session/" + id + "/instructions/entries"
+	if o.instructions != "" {
+		return o.callMethod("PUT", path+"/byspace", result{"value": o.instructions}, nil)
+	}
+	if !resume {
+		return nil
+	}
+	var list struct{ Data []struct{ Key string } }
+	if err := o.call(path, nil, &list); err != nil {
+		return err
+	}
+	for _, entry := range list.Data {
+		if entry.Key == "byspace" {
+			return o.callMethod("DELETE", path+"/byspace", nil, nil)
+		}
+	}
+	return nil
 }
 
 func (o *openCodeConnection) promptV2(blocks []result, userBlock int) (result, error) {

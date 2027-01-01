@@ -45,6 +45,23 @@ func main() {
 			return
 		}
 	}
+	if name == "pi" || name == "omp" || name == "claude" {
+		flag := "--append-system-prompt"
+		if name == "claude" {
+			flag += "-file"
+		}
+		if file := arg(flag); file != "" {
+			b, e := os.ReadFile(file)
+			if e != nil || !filepath.IsAbs(file) || strings.Contains(strings.Join(os.Args, " "), "Profile rule.") {
+				os.Exit(71)
+			}
+			if string(b) == "Profile rule.\n\nHost rule." {
+				if os.WriteFile(filepath.Join(filepath.Dir(os.Args[0]), name+"-prompt-path"), []byte(file), 0600) != nil {
+					os.Exit(72)
+				}
+			}
+		}
+	}
 	if name == "opencode" {
 		serveOpenCode()
 		return

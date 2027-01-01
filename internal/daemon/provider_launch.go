@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"errors"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
@@ -18,6 +19,10 @@ func hasProviderOverride(cfg result) bool {
 // Resolve before dropping the session lock. Configuration changes cannot
 // replace the tool or its environment midway through a turn.
 func (a *access) providerLaunch(id string) (launchProvider, error) {
+	return a.providerLaunchWithInstructions(id, "")
+}
+
+func (a *access) providerLaunchWithInstructions(id, instructions string) (launchProvider, error) {
 	if id == "codex" || object(a.sessions.instances[id])["extends"] == "codex" {
 		spec, err := a.codexLaunch(id)
 		if err != nil {
@@ -80,6 +85,29 @@ func (a *access) providerLaunch(id string) (launchProvider, error) {
 				return nil, e
 			}
 			args = append(args, extra...)
+		}
+		// CLI text arguments are observable by other processes and may also be
+		// interpreted as a file name. Pass a private file with fixed contents.
+		if instructions != "" && (wire == "claude" || wire == "pi" || wire == "omp") {
+			file, err := os.CreateTemp(home, "byspace-instructions-*.txt")
+			if err != nil {
+				cancel()
+				return nil, errors.New("Cannot prepare agent instructions")
+			}
+			name := file.Name()
+			_, err = file.WriteString(instructions)
+			if file.Close() != nil || err != nil {
+				os.Remove(name)
+				cancel()
+				return nil, errors.New("Cannot write agent instructions")
+			}
+			flag := "--append-system-prompt"
+			if wire == "claude" {
+				flag += "-file"
+			}
+			args = append(args, flag, name)
+			stop := cancel
+			cancel = func() { stop(); os.Remove(name) }
 		}
 		cmd := exec.CommandContext(ctx, path, args...)
 		cmd.Dir = cwd

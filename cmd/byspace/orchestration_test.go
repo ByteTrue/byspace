@@ -48,6 +48,37 @@ func TestAgentProfileResume(t *testing.T) {
 	}
 }
 
+func TestNativeAgentInstructions(t *testing.T) {
+	f, c := toolFixture(t, "pi", "omp", "claude")
+	rpc(t, c, record{"type": "set_daemon_config_request", "config": record{"providers": record{"omp": record{"enabled": true}}}}, "set_daemon_config_response")
+	rpc(t, c, record{"type": "set_daemon_config_request", "config": record{"appendSystemPrompt": " Host rule. "}}, "set_daemon_config_response")
+	var paths []string
+	for _, name := range []string{"pi", "omp", "claude"} {
+		t.Run(name, func(t *testing.T) {
+			got := rpc(t, c, record{"type": "workspace.create.request", "source": record{"kind": "managed_directory"}, "idempotencyKey": "prompt-" + name, "agent": record{"config": record{"provider": name, "cwd": "", "model": "fast", "systemPrompt": "Profile rule."}, "initialPrompt": "hello", "clientMessageId": "first"}}, "workspace.create.response")
+			if got["agent"] == nil {
+				t.Fatal(got["error"])
+			}
+			id := got["agent"].(record)["id"].(string)
+			awaitProvider(t, c, id, "idle")
+			file, err := os.ReadFile(filepath.Join(filepath.Dir(f.home), name+"-prompt-path"))
+			if err != nil {
+				t.Fatal("missing system prompt file", err)
+			}
+			paths = append(paths, string(file))
+			if rel, e := filepath.Rel(f.home, string(file)); e != nil || !filepath.IsLocal(rel) {
+				t.Fatal("instructions outside private home")
+			}
+		})
+	}
+	f.ok("stop")
+	for _, path := range paths {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatal("stale instructions after shutdown")
+		}
+	}
+}
+
 func TestAgentSkills(t *testing.T) {
 	f, addr := codexFixture(t)
 	c, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])

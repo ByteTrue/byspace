@@ -42,6 +42,7 @@ type openCodeConnection struct {
 	ctx                         context.Context
 	client                      *http.Client
 	endpoint, cwd, password, id string
+	instructions                string
 	release                     func()
 	promptOptions               result
 	commands                    []result
@@ -145,6 +146,9 @@ func (o *openCodeConnection) open(s result) (string, error) {
 	}
 	o.id = str(session["id"])
 	o.promptOptions = result{}
+	if o.instructions != "" {
+		o.promptOptions["system"] = o.instructions
+	}
 	if value := str(s["model"]); value != "" {
 		provider, model, ok := strings.Cut(value, "/")
 		if !ok {

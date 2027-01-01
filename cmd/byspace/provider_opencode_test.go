@@ -113,7 +113,7 @@ func TestOpenCodeV2History(t *testing.T) {
 
 func TestOpenCodeV2Conversation(t *testing.T) {
 	events := make(chan string, 8)
-	var changedAgent, changedModel, updatedCommands atomic.Bool
+	var changedAgent, changedModel, updatedCommands, hasPrompt atomic.Bool
 	var steers atomic.Int32
 	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		dir := r.URL.Query().Get("location[directory]")
@@ -123,6 +123,7 @@ func TestOpenCodeV2Conversation(t *testing.T) {
 		case "GET /api/plugin":
 			fmt.Fprint(w, `{"data":[{"id":"ready"}]}`)
 		case "POST /api/session", "GET /api/session/ses_local":
+			hasPrompt.Store(false)
 			if r.Method == "POST" {
 				var req struct {
 					Model       struct{ ProviderID, ID string }
@@ -136,6 +137,13 @@ func TestOpenCodeV2Conversation(t *testing.T) {
 				}
 			}
 			json.NewEncoder(w).Encode(record{"data": record{"id": "ses_local", "location": record{"directory": dir}, "agent": "build", "model": record{"providerID": "local", "id": "fast"}}})
+		case "PUT /api/experimental/session/ses_local/instructions/entries/byspace":
+			var req struct{ Value string }
+			if json.NewDecoder(r.Body).Decode(&req) != nil || req.Value != "Session rules.\n\nHost rules." || dir == "" {
+				t.Error("wrong scoped instructions")
+			}
+			hasPrompt.Store(true)
+			fmt.Fprint(w, `{}`)
 		case "POST /api/session/ses_local/agent":
 			var body struct{ Agent string }
 			if json.NewDecoder(r.Body).Decode(&body) != nil || body.Agent != "plan" {
@@ -220,6 +228,9 @@ func TestOpenCodeV2Conversation(t *testing.T) {
 			events <- "compacted"
 			fmt.Fprint(w, `{"data":{}}`)
 		case "POST /api/session/ses_local/prompt":
+			if !hasPrompt.Load() {
+				t.Error("no active instructions")
+			}
 			var body struct {
 				Text     string
 				Skills   []record
@@ -288,7 +299,8 @@ func TestOpenCodeV2Conversation(t *testing.T) {
 	addr := f.ok("start")["listen"].(string)
 	defer f.cmd("stop").Run()
 	c, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
-	got := rpc(t, c, record{"type": "workspace.create.request", "source": record{"kind": "managed_directory"}, "idempotencyKey": "v2", "agent": record{"config": record{"provider": "opencode", "model": "local/fast", "cwd": ""}, "initialPrompt": "ask", "clientMessageId": "first"}}, "workspace.create.response")
+	rpc(t, c, record{"type": "set_daemon_config_request", "config": record{"appendSystemPrompt": " Host rules. "}}, "set_daemon_config_response")
+	got := rpc(t, c, record{"type": "workspace.create.request", "source": record{"kind": "managed_directory"}, "idempotencyKey": "v2", "agent": record{"config": record{"provider": "opencode", "model": "local/fast", "cwd": "", "systemPrompt": " Session rules. "}, "initialPrompt": "ask", "clientMessageId": "first"}}, "workspace.create.response")
 	if got["agent"] == nil {
 		t.Fatal(got)
 	}

@@ -186,13 +186,14 @@ func (r *agentRun) permitsTool(name string) bool {
 func (r *agentRun) launchOptions() result {
 	params := result{}
 	var instructions []string
+	if profile := strings.TrimSpace(r.systemPrompt); profile != "" {
+		instructions = append(instructions, profile)
+	}
 	if r.a.clientSettings["defaultSystemPrompt"] == true {
 		instructions = append(instructions, "You are working in BySpace. Respect workspace boundaries and obtain approval before delegation.")
 	}
-	for _, s := range []string{str(r.a.clientSettings["appendSystemPrompt"]), r.systemPrompt} {
-		if s != "" {
-			instructions = append(instructions, s)
-		}
+	if host := strings.TrimSpace(str(r.a.clientSettings["appendSystemPrompt"])); host != "" {
+		instructions = append(instructions, host)
 	}
 	for _, n := range r.a.skillStatus()["installed"].([]string) {
 		if strings.HasPrefix(r.text, "/"+n+" ") || r.text == "/"+n || strings.Contains(r.text, "$"+n+" ") {
