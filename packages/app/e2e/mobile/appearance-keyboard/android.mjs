@@ -6,7 +6,7 @@ import { mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
-const [, , session, metroUrl, serverId, appId = "sh.paseo.debug"] = process.argv;
+const [, , session, metroUrl, serverId, appId = "com.bytetrue.byspace.debug"] = process.argv;
 assert(
   session && metroUrl && serverId,
   "Pass the agent-device session, Metro URL and connected host ID",
@@ -77,9 +77,9 @@ ad("cdp", "target", "select", targets[0].split(/\s+/)[0]);
 
 try {
   evaluate(`(${reactNative}).Keyboard.dismiss()`);
-  ad("open", appId, "paseo://settings", "--platform", "android", "--no-test-ime");
+  ad("open", appId, "byspace://settings", "--platform", "android", "--no-test-ime");
   ad("wait", "text", "Appearance", "5000");
-  ad("open", appId, "paseo://settings/appearance", "--platform", "android", "--no-test-ime");
+  ad("open", appId, "byspace://settings/appearance", "--platform", "android", "--no-test-ime");
   ad("wait", "text", "Code size", "5000");
   const snapshot = JSON.parse(ad("snapshot", "-i", "--json"));
   const numericFields = snapshot.data.nodes.filter(
@@ -103,37 +103,35 @@ try {
   console.log("PASS: focusing Code size reveals the whole field above the keyboard");
 
   evaluate(`(${reactNative}).Keyboard.dismiss()`);
-  ad("open", appId, "paseo://plugins", "--platform", "android", "--no-test-ime");
-  // The source field lives in the Install from source sheet, behind the page's menu.
-  ad("wait", 'label="More plugin actions"', "5000");
-  ad("press", 'label="More plugin actions"');
-  ad("wait", 'text="Install from source"', "5000");
-  ad("press", 'text="Install from source"');
-  ad("wait", 'id="plugin-source-input"', "5000");
-  ad("press", 'id="plugin-source-input"');
-  ad("type", "qa-source");
-  const pluginMeasurement = await waitForFocusedInput();
+  ad("open", appId, "byspace://settings", "--platform", "android", "--no-test-ime");
+  for (const id of ["settings-add-host", "add-host-method-pair-link", "pair-link-input"]) {
+    const selector = `id="${id}"`;
+    ad("wait", selector, "5000");
+    ad("press", selector);
+  }
+  ad("type", "qa-link");
+  const linkMeasurement = await waitForFocusedInput();
   // A FormTextInput draws its border and padding on the native input's parent.
   // Measure that visible frame, rather than accepting only the text as visible.
   const hierarchy = JSON.parse(ad("snapshot", "--json")).data.nodes;
   const focused = hierarchy.find((node) => node.type === "android.widget.EditText" && node.focused);
-  assert(focused, "Plugin source must remain focused after typing");
-  assert.equal(focused.value, "qa-source", "Typed source must remain in the focused field");
+  assert(focused, "Invite link must remain focused after typing");
+  assert.equal(focused.value, "qa-link", "Typed link must remain in the focused field");
   const frame = hierarchy.find((node) => node.index === focused.parentIndex);
-  assert(frame, "The source input's visible frame must be present in the native hierarchy");
+  assert(frame, "The invite input's visible frame must be present in the native hierarchy");
   assert(
     frame.rect.height > focused.rect.height,
     "Measure the surrounding frame, including padding",
   );
   const frameBottom = frame.rect.y + frame.rect.height;
-  const pluginKeyboardTop = pluginMeasurement.keyboard.screenY * pluginMeasurement.scale;
-  console.log(JSON.stringify({ frameBottom, keyboardTop: pluginKeyboardTop, frame: frame.rect }));
-  ad("screenshot", resolve(artifacts, "plugin-source-keyboard.png"));
+  const linkKeyboardTop = linkMeasurement.keyboard.screenY * linkMeasurement.scale;
+  console.log(JSON.stringify({ frameBottom, keyboardTop: linkKeyboardTop, frame: frame.rect }));
+  ad("screenshot", resolve(artifacts, "invite-link-keyboard.png"));
   assert(
-    frameBottom <= pluginKeyboardTop + 1,
-    "Plugin source frame must be fully visible above the keyboard (within one physical pixel)",
+    frameBottom <= linkKeyboardTop + 1,
+    "Invite link frame must be fully visible above the keyboard (within one physical pixel)",
   );
-  console.log("PASS: focusing Plugin source reveals the whole field frame above the keyboard");
+  console.log("PASS: focusing Invite link reveals the whole field frame above the keyboard");
 } finally {
   evaluate(`(${reactNative}).Keyboard.dismiss()`);
   evaluate("delete globalThis.__appearanceKeyboardMeasurement");

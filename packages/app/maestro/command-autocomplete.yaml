@@ -1,4 +1,4 @@
-appId: sh.paseo
+appId: com.bytetrue.byspace.debug
 ---
 - launchApp:
     clearState: false

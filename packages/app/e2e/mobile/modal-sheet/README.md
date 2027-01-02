@@ -3,28 +3,22 @@
 ## Compact sheet gestures
 
 Use an Android emulator at 1080×1920, density 420, with the checkout's native app bundle loaded.
-Connect the app to an isolated daemon, enable plugins, and install `plugin-examples/modal-ui` there.
-Set `SHEET_QA_SERVER_ID` to that host's server ID, then run from the repository root:
+Connect to an isolated BySpace daemon. Set `SHEET_QA_SERVER_ID` to that host's server ID.
 
 ```sh
-agent-device test packages/app/e2e/mobile/modal-sheet/gestures.android.ad \
-  --env EXAMPLES_URL="paseo://h/${SHEET_QA_SERVER_ID}/plugin/modal-ui-example/surface/main" \
-  --record-video --artifacts-dir .dev/sheet-qa/plugin
-
 agent-device test packages/app/e2e/mobile/modal-sheet/model.android.ad \
-  --env FORM_URL="paseo://new?serverId=${SHEET_QA_SERVER_ID}" \
+  --env FORM_URL="byspace://new?serverId=${SHEET_QA_SERVER_ID}" \
   --record-video --artifacts-dir .dev/sheet-qa/model
 ```
 
-The plugin journey checks body dismissal, reopening, expansion and last-row reachability with SDK
-ScrollView and FlatList, programmatic scrolling after expansion, downward list scrolling, and
-horizontal tab selection. The model journey checks body dismissal and the nested sheet's return to
-its parent without selecting a model or submitting a prompt. It does not assert catalog contents.
+The model flow checks body dismissal and the nested sheet's return to its parent without selecting
+a model or submitting a prompt. It requires a connected host. See [mobile testing](../../../../../docs/mobile-testing.md)
+for device setup.
 
-These scripts live outside the default mobile suite because they require the installed example and
-an explicit connected host. See [mobile testing](../../../../../docs/mobile-testing.md) for device setup.
+### Historical Paseo recordings
 
-### Recorded verification
+The example plugin and its `gestures.android.ad` recording belong to the upstream implementation.
+BySpace excludes the plugin host. These recordings do not verify the current build.
 
 Android API 35, 1080×1920 at density 420, development binary 0.7.2 with this checkout's JavaScript.
 Plugin tests used an isolated daemon. Recordings show the same body drag
@@ -77,8 +71,8 @@ Set `MODEL_QA_LAST_MODEL_ID` to its initially offscreen last model; use a short 
 agent-device test packages/app/e2e/mobile/modal-sheet/model-tablet.android.ad \
   packages/app/e2e/mobile/modal-sheet/model-tablet-agent.android.ad \
   --serial "$ANDROID_SERIAL" --metro-port "$MODEL_QA_METRO_PORT" \
-  --env FORM_URL="paseo://new?serverId=${SHEET_QA_SERVER_ID}" \
-  --env AGENT_URL="paseo://h/${SHEET_QA_SERVER_ID}/agent/${MODEL_QA_AGENT_ID}" \
+  --env FORM_URL="byspace://new?serverId=${SHEET_QA_SERVER_ID}" \
+  --env AGENT_URL="byspace://h/${SHEET_QA_SERVER_ID}/agent/${MODEL_QA_AGENT_ID}" \
   --env AGENT_TITLE="$MODEL_QA_AGENT_TITLE" \
   --env PROVIDER_ID=codex --env MODEL_ID="$MODEL_QA_MODEL_ID" \
   --env MODEL_LABEL="$MODEL_QA_MODEL_LABEL" --env LAST_MODEL_ID="$MODEL_QA_LAST_MODEL_ID" \
@@ -94,7 +88,7 @@ Back. Set `PROFILE_MODEL_ID` to a different model on the provider's first page:
 ```sh
 agent-device test packages/app/e2e/mobile/modal-sheet/model-tablet-profile.android.ad \
   --serial "$ANDROID_SERIAL" --metro-port "$MODEL_QA_METRO_PORT" \
-  --env FORM_URL="paseo://new?serverId=${SHEET_QA_SERVER_ID}" \
+  --env FORM_URL="byspace://new?serverId=${SHEET_QA_SERVER_ID}" \
   --env PROVIDER_ID=codex --env MODEL_LABEL="$MODEL_QA_MODEL_LABEL" \
   --env PROFILE_MODEL_ID="$MODEL_QA_PROFILE_MODEL_ID"
 ```
@@ -180,13 +174,13 @@ node packages/app/e2e/mobile/modal-sheet/assert-sheet-footer-keyboard.mjs /path/
 `custom-model-keyboard.android.sh` checks that the **Add custom model** sheet (one short snap
 point) keeps **Cancel** tappable while the keyboard is open, and that Model ID returns to its
 resting bounds after the keyboard closes. It does not tap **Add**. Open Claude's provider details on
-a connected device first, launch the app (package ID by app variant: `sh.paseo.debug` for Development, `sh.paseo.nightly` for Nightly, `sh.paseo` for Production) with `--no-test-ime` so the soft keyboard is visible, and
+a connected device first, launch the app (package ID by app variant: `com.bytetrue.byspace.debug` for Development, `com.bytetrue.byspace.nightly` for Nightly, `com.bytetrue.byspace` for Production) with `--no-test-ime` so the soft keyboard is visible, and
 have `jq` installed. Use the same device and session for the launch and the script: the script reads
 the keyboard state from `ANDROID_SERIAL` and taps through `AGENT_DEVICE_SESSION` (`default` when
 unset). Like the other journeys here, it stays outside the default suite.
 
 ```sh
-agent-device open sh.paseo.debug --platform android --serial emulator-5554 --session default --no-test-ime
+agent-device open com.bytetrue.byspace.debug --platform android --serial emulator-5554 --session default --no-test-ime
 ANDROID_SERIAL=emulator-5554 AGENT_DEVICE_SESSION=default \
   packages/app/e2e/mobile/modal-sheet/custom-model-keyboard.android.sh
 ```

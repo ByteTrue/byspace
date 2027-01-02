@@ -621,7 +621,7 @@ async function sendWhileBusy() {
       fileURLToPath(new URL("./stall-hermes.mjs", import.meta.url)),
       env("METRO_PORT", "8082"),
       "1200",
-      env("APP_ID", "sh.paseo.debug"),
+      env("APP_ID", "com.bytetrue.byspace.debug"),
     ],
     { stdio: ["ignore", "pipe", "inherit"] },
   );
@@ -651,7 +651,7 @@ async function sendWhileBusy() {
 }
 
 if (scenario === "send") {
-  ad("open", `paseo://h/${serverId}/agent/${agentId}`, "--platform", "ios", ...deviceArgs);
+  ad("open", `byspace://h/${serverId}/agent/${agentId}`, "--platform", "ios", ...deviceArgs);
   const composer = (snap) => nodeById(snap, "message-input-root")?.rect;
   const idle = (snap) =>
     composer(snap) &&
@@ -691,7 +691,7 @@ if (scenario === "send") {
 if (scenario !== "all") {
   ad(
     "open",
-    `paseo://h/${serverId}/workspace/${workspaceId}?open=draft%3A${draftId}`,
+    `byspace://h/${serverId}/workspace/${workspaceId}?open=draft%3A${draftId}`,
     "--platform",
     "ios",
     ...deviceArgs,
@@ -703,7 +703,7 @@ if (scenario !== "all") {
   else if (scenario === "fullscreen") {
     await runFullscreenToggles("draft");
     // New workspace hides its header in fullscreen, which resizes the dock on each toggle.
-    ad("open", `paseo://new?serverId=${serverId}`, "--platform", "ios", ...deviceArgs);
+    ad("open", `byspace://new?serverId=${serverId}`, "--platform", "ios", ...deviceArgs);
     await waitFor("new-workspace", (snap) => Boolean(nodeById(snap, "message-input-root")), 60_000);
     await runFullscreenToggles("new-workspace");
   } else throw new Error(`Unknown scenario: ${scenario}`);
@@ -712,9 +712,9 @@ if (scenario !== "all") {
 }
 
 const hosts = [
-  ["chat", `paseo://h/${serverId}/agent/${agentId}`],
-  ["workspace-draft", `paseo://h/${serverId}/workspace/${workspaceId}?open=draft%3A${draftId}`],
-  ["new-workspace", `paseo://new?serverId=${serverId}`],
+  ["chat", `byspace://h/${serverId}/agent/${agentId}`],
+  ["workspace-draft", `byspace://h/${serverId}/workspace/${workspaceId}?open=draft%3A${draftId}`],
+  ["new-workspace", `byspace://new?serverId=${serverId}`],
 ];
 for (const [host, url] of hosts) {
   ad("open", url, "--platform", "ios", ...deviceArgs);

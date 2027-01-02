@@ -1,6 +1,6 @@
 # Use a parent chat with one subagent on a 1080×2400 emulator at density 420.
 context platform=android timeout=120000 retries=0
-env APP_ID=sh.paseo.debug
+env APP_ID=com.bytetrue.byspace.debug
 
 open "${APP_ID}" "${AGENT_URL}"
 wait "id=\"subagents-track-header\"" 15000
