@@ -143,40 +143,37 @@ func (a *access) updateTool(p *peer, id string, out result) {
 	}()
 }
 
-// Keep the installed CLI's settings locations without forwarding arbitrary
-// daemon variables, credentials, or startup hooks to child processes.
+// Only provider location selectors belong here. The interactive terminal
+// can launch any installed CLI, while each agent gets just its own selectors.
+var providerLocations = map[string][]string{
+	"codex":        {"CODEX_HOME"},
+	"pi":           {"PI_CODING_AGENT_DIR", "PI_CODING_AGENT_SESSION_DIR"},
+	"omp":          {"PI_CODING_AGENT_DIR", "PI_CODING_AGENT_SESSION_DIR", "OMP_PROFILE", "PI_PROFILE", "PI_CONFIG_DIR"},
+	"claude":       {"CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR"},
+	"opencode":     {"OPENCODE_CONFIG_DIR", "OPENCODE_CONFIG"},
+	"copilot":      {"COPILOT_HOME"},
+	"goose":        {"GOOSE_PATH_ROOT"},
+	"hermes":       {"HERMES_HOME"},
+	"mistral-vibe": {"VIBE_HOME"},
+}
+
+var xdgLocations = []string{"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR"}
+
 func hostToolEnv(id string) []string {
-	var keys []string
-	switch id {
-	case "codex":
-		keys = append(keys, "CODEX_HOME")
-	case "pi", "omp":
-		keys = append(keys, "PI_CODING_AGENT_DIR", "PI_CODING_AGENT_SESSION_DIR")
-		if id == "omp" {
-			keys = append(keys, "OMP_PROFILE", "PI_PROFILE", "PI_CONFIG_DIR")
-		}
-	case "claude":
-		keys = append(keys, "CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR")
-	case "opencode":
-		keys = append(keys, "OPENCODE_CONFIG_DIR", "OPENCODE_CONFIG")
-	case "copilot":
-		keys = append(keys, "COPILOT_HOME")
-	case "goose":
-		keys = append(keys, "GOOSE_PATH_ROOT")
-	case "hermes":
-		keys = append(keys, "HERMES_HOME")
-	case "mistral-vibe":
-		keys = append(keys, "VIBE_HOME")
-	}
-	return baseToolEnv(keys...)
+	return baseToolEnv(providerLocations[id]...)
 }
 
 // An explicit account replaces only the provider's own directory selectors.
 // Keep the OS profile intact without forwarding ambient account overrides.
 func baseToolEnv(selectors ...string) []string {
-	keys := []string{"PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "TMPDIR", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR"}
+	keys := []string{"PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "TMPDIR", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA"}
+	keys = append(keys, xdgLocations...)
+	return locationEnv(append(keys, selectors...))
+}
+
+func locationEnv(keys []string) []string {
 	env := []string{}
-	for _, k := range append(keys, selectors...) {
+	for _, k := range keys {
 		if v := os.Getenv(k); v != "" {
 			env = append(env, k+"="+v)
 		}

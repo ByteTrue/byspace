@@ -332,7 +332,7 @@ func TestTerminalCrashRecovery(t *testing.T) {
 // Only session essentials belong in the PTY, never arbitrary daemon settings.
 func TestTerminalPrivateEnvironment(t *testing.T) {
 	f := isolated(t)
-	f.env = append(f.env, "TEST_DAEMON_ONLY=synthetic-marker")
+	f.env = append(f.env, "TEST_DAEMON_ONLY=synthetic-marker", "CODEX_HOME=qa-codex", "PI_CODING_AGENT_DIR=qa-pi", "OPENCODE_CONFIG_DIR=qa-oc", "CLAUDE_CONFIG_DIR=qa-cl", "XDG_CONFIG_HOME=qa-xdg")
 	f.ok("daemon", "config", "set", "daemon.listen", "127.0.0.1:0")
 	f.ok("start")
 	defer f.cmd("stop").Run()
@@ -343,13 +343,18 @@ func TestTerminalPrivateEnvironment(t *testing.T) {
 		probe = "if defined TEST_DAEMON_ONLY (echo %TEST_DAEMON_ONLY%) else (echo value=:%TERM%)"
 	}
 	f.ok("terminal", "send-keys", id, probe, "Enter")
+	dirs := "echo $CODEX_HOME:$PI_CODING_AGENT_DIR:$OPENCODE_CONFIG_DIR:$CLAUDE_CONFIG_DIR:$XDG_CONFIG_HOME"
+	if runtime.GOOS == "windows" {
+		dirs = "echo %CODEX_HOME%:%PI_CODING_AGENT_DIR%:%OPENCODE_CONFIG_DIR%:%CLAUDE_CONFIG_DIR%:%XDG_CONFIG_HOME%"
+	}
+	f.ok("terminal", "send-keys", id, dirs, "Enter")
 	deadline := time.Now().Add(3 * time.Second)
 	for {
 		got := fmt.Sprint(f.ok("terminal", "capture", id)["lines"])
 		if strings.Contains(got, "synthetic-marker") {
 			t.Fatal("private daemon environment exposed")
 		}
-		if strings.Contains(got, "value=:xterm-256color") {
+		if strings.Contains(got, "value=:xterm-256color") && strings.Contains(got, "qa-codex:qa-pi:qa-oc:qa-cl:qa-xdg") {
 			break
 		}
 		if time.Now().After(deadline) {

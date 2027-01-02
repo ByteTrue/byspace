@@ -146,7 +146,14 @@ func (a *access) createTerminal(r terminalRequest) (terminal.Info, error) {
 		r.Size = &terminal.Size{Rows: 24, Cols: 80}
 	}
 	info := terminal.Info{ID: r.TerminalID, Cwd: path, WorkspaceID: id, Name: r.Name, CreatedAt: nowISO()}
-	h, err := terminal.Start(a.home, terminal.Launch{Info: info, Env: a.workspaceEnv(id, path), Command: r.Command, Args: r.Args, Size: *r.Size})
+	// Scripts use workspaceEnv directly and do not inherit interactive profiles.
+	keys := slices.Clone(xdgLocations)
+	for _, group := range providerLocations {
+		keys = append(keys, group...)
+	}
+	slices.Sort(keys)
+	env := append(a.workspaceEnv(id, path), locationEnv(slices.Compact(keys))...)
+	h, err := terminal.Start(a.home, terminal.Launch{Info: info, Env: env, Command: r.Command, Args: r.Args, Size: *r.Size})
 	if err != nil {
 		return terminal.Info{}, err
 	}
