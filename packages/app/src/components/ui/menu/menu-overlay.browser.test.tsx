@@ -148,6 +148,24 @@ function mountMenuWithPressHandler(onPress: () => void, onOpenChange: (open: boo
 }
 
 describe("anchored menu surface on web", () => {
+  it("hides measuring menu items from keyboard and accessibility navigation", () => {
+    const anchorRef = React.createRef<View>();
+    mount(
+      <MenuOverlay visible onClose={MENU_NOOP}>
+        <AnchoredSurface
+          open
+          onClose={MENU_NOOP}
+          anchorRect={null}
+          anchorRef={anchorRef}
+          testID="measuring-panel"
+        >
+          <Text>Waiting for an anchor</Text>
+        </AnchoredSurface>
+      </MenuOverlay>,
+    );
+    expect(getComputedStyle(element("measuring-panel")).visibility).toBe("hidden");
+  });
+
   beforeEach(async () => {
     await page.viewport(1280, 900);
   });

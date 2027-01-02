@@ -401,7 +401,15 @@ export function AnchoredSurface({
   useWebContentEntering({ placed, surfaceNativeID });
   useFocusFirstMenuItemOnPlace({ open, placed, surfaceNativeID });
 
-  const frame = useMemo(() => surfaceFrameStyles(position), [position]);
+  const frame = useMemo(() => {
+    const styles = surfaceFrameStyles(position);
+    // Off-screen elements remain focusable. Keep layout measurable while the
+    // menu is waiting for its anchor, then expose it at its final position.
+    if (isWeb && !position) {
+      return { ...styles, holder: { ...styles.holder, visibility: "hidden" as const } };
+    }
+    return styles;
+  }, [position]);
   const frameStyle = useMemo(
     () =>
       buildAnchoredFrameStyle({
