@@ -138,6 +138,86 @@ func (a *access) ownerUsage(r AccessRequest) result {
 	a.mu.Unlock()
 	return <-done
 }
+
+// COMPAT(providerUsageList): original SDK clients request the entire list
+// in one frame. Reuse the same grants, cache and manual-refresh rules.
+func (a *access) providerUsageList(p *peer, requestID string) {
+	grants := maps.Clone(a.usage)
+	providers := []result{}
+	oldest := ""
+	a.listUsage(p, AccessRequest{}, func(row result) {
+		if at := str(row["fetchedAt"]); oldest == "" || at < oldest {
+			oldest = at
+		}
+		report := object(row["report"])
+		if report["status"] == "not_fetched" {
+			return
+		}
+		name := str(row["sourceLabel"])
+		if label := str(object(row["account"])["label"]); label != "" {
+			name += " (" + label + ")"
+		}
+		provider := result{"providerId": row["sourceId"], "displayName": name, "status": report["status"], "planLabel": nil, "error": nil}
+		for _, key := range []string{"windows", "balances", "details"} {
+			provider[key] = []result{}
+			if report["status"] == "available" && report[key] != nil {
+				provider[key] = report[key]
+			}
+		}
+		switch report["status"] {
+		case "available":
+			provider["planLabel"] = report["planLabel"]
+		case "error":
+			provider["error"] = report["error"]
+		case "unavailable":
+			provider["error"] = legacyUsageProblem(object(report["problem"]))
+		}
+		providers = append(providers, provider)
+	}, func(problem string) {
+		if !a.peers[p] {
+			return
+		}
+		// A slow source may finish after an earlier source was revoked.
+		if !a.usageAllowed(p) || !maps.Equal(grants, a.usage) {
+			problem = "Usage access denied"
+		}
+		if problem != "" {
+			p.emit("rpc_error", result{"requestId": requestID, "requestType": "provider.usage.list.request", "code": "provider_usage_list_failed", "error": problem})
+			return
+		}
+		if oldest == "" {
+			oldest = nowISO()
+		}
+		p.emit("provider.usage.list.response", result{"requestId": requestID, "fetchedAt": oldest, "providers": providers})
+	})
+}
+
+func legacyUsageProblem(problem result) string {
+	remedy := "Sign in again."
+	if tool := str(problem["refreshedBy"]); tool != "" {
+		remedy = "Run " + tool + " to refresh it."
+	}
+	switch problem["kind"] {
+	case "rejected":
+		return fmt.Sprintf("Login rejected (HTTP %v). %s", problem["status"], remedy)
+	case "expired":
+		ago := "just now"
+		if expiry, err := time.Parse(time.RFC3339Nano, str(problem["expiresAt"])); err == nil {
+			elapsed := time.Since(expiry)
+			switch {
+			case elapsed >= 24*time.Hour:
+				ago = fmt.Sprintf("%dd ago", elapsed/(24*time.Hour))
+			case elapsed >= time.Hour:
+				ago = fmt.Sprintf("%dh ago", elapsed/time.Hour)
+			case elapsed >= time.Minute:
+				ago = fmt.Sprintf("%dm ago", elapsed/time.Minute)
+			}
+		}
+		return "Login expired " + ago + ". " + remedy
+	}
+	return str(problem["detail"])
+}
+
 func (a *access) usageFrame(p *peer, r AccessRequest) {
 	a.listUsage(p, r, func(row result) { p.emit("usage.list_reports.update", result{"requestId": r.RequestID, "report": row}) }, func(err string) {
 		if a.peers[p] {

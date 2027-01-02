@@ -123,7 +123,7 @@ func (a *access) serverInfo(p *peer) result {
 			"terminal-grapheme-widths": true, "terminal-input-mode-replay": true,
 			"terminalCollection": true, "terminal-restore-modes": true, "terminal-size-ownership": true, "workspaceTerminals": true, "terminalCreateWithId": true, "terminalsSurviveRestart": true,
 			"fsEntryOps": current.can("workspace.write"), "fsEntryDuplicate": current.can("workspace.write"),
-			"usageSources": true, "usageReportUpdates": true, "usageSetting": p.localConnection() && p.account == "owner" && current.can("daemon.manage") && current.can("daemon.read"),
+			"usageSources": true, "providerUsageList": true, "usageReportUpdates": true, "usageSetting": p.localConnection() && p.account == "owner" && current.can("daemon.manage") && current.can("daemon.read"),
 			"creationLifecycle": true, "agentRequestReceipts": true, "workspaceRequestReceipts": true,
 			"providersSnapshot": true, "providersSnapshotCwd": true, "importSessionSearch": true, "importSessionWorkspaceTarget": true, "providerInstallation": true,
 			"checkoutRemoteOps": true, "checkoutRefresh": true, "checkoutDiscardChanges": true, "forgeCheckDetails": true, "forgeProviders": true, "diffSubscription": true, "checkoutDiffAll": true,
@@ -412,6 +412,9 @@ func (a *access) dispatch(p *peer, r AccessRequest) {
 			break
 		}
 		data, err = a.hostCommand(r.HostArgs)
+	case "provider.usage.list.request":
+		a.providerUsageList(p, r.RequestID)
+		return
 	case "usage.list_reports.request":
 		a.usageFrame(p, r)
 		return

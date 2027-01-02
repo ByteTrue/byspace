@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -84,6 +85,39 @@ func usageFixture(t *testing.T) (*fixture, string) {
 	return f, addr
 }
 
+func TestProviderUsageList(t *testing.T) {
+	f, addr := usageFixture(t)
+	c, info := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	if info["features"].(record)["providerUsageList"] != true {
+		t.Fatal("SDK cannot list provider usage")
+	}
+	req := record{"type": "provider.usage.list.request"}
+	rows := rpc(t, c, req, "provider.usage.list.response")
+	if rows["fetchedAt"] == nil || len(rows["providers"].([]any)) != 3 {
+		t.Fatal("must omit providers not yet fetched", rows)
+	}
+	want := map[string]float64{"codex": 42, "omp": 21, "muse": 45}
+	for _, raw := range rows["providers"].([]any) {
+		row := raw.(record)
+		id := row["providerId"].(string)
+		if row["displayName"] == "" || row["status"] != "available" || row["windows"].([]any)[0].(record)["usedPct"] != want[id] {
+			t.Fatal(row)
+		}
+		delete(want, id)
+	}
+	if len(want) != 0 {
+		t.Fatal(want)
+	}
+	other, _ := invited(t, addr, f.ok("access", "invite", "--account", "visitor", "--role", "collaborator")["token"])
+	if rpc(t, other, req, "rpc_error")["code"] != "provider_usage_list_failed" {
+		t.Fatal("collaborator saw legacy usage")
+	}
+	f.ok("daemon", "config", "unset", "daemon.usage.sources")
+	if got := rpc(t, c, req, "provider.usage.list.response"); len(got["providers"].([]any)) != 0 {
+		t.Fatal("revoked usage still visible", got)
+	}
+}
+
 func TestUsageWindows(t *testing.T) {
 	f, _ := usageFixture(t)
 	rows := usageList(f)
@@ -136,7 +170,7 @@ func TestUsageRefreshFailure(t *testing.T) {
 }
 
 func TestUsageAccountRejection(t *testing.T) {
-	f, _ := usageFixture(t)
+	f, addr := usageFixture(t)
 	var old string
 	for _, row := range usageList(f) {
 		if row["sourceId"] == "omp" {
@@ -159,6 +193,22 @@ func TestUsageAccountRejection(t *testing.T) {
 	}
 	if ids["expired"] == nil || ids["rejected"] == nil || ids["expired"] == ids["rejected"] {
 		t.Fatal(ids)
+	}
+	c, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	legacy := rpc(t, c, record{"type": "provider.usage.list.request"}, "provider.usage.list.response")
+	reasons := map[string]bool{}
+	for _, raw := range legacy["providers"].([]any) {
+		row := raw.(record)
+		if row["providerId"] == "omp" {
+			reason, _ := row["error"].(string)
+			if !strings.HasSuffix(reason, "Run omp to refresh it.") || len(row["windows"].([]any)) != 0 {
+				t.Fatal(row)
+			}
+			reasons[reason] = true
+		}
+	}
+	if len(reasons) != 2 || !reasons["Login rejected (HTTP 403). Run omp to refresh it."] {
+		t.Fatal(reasons)
 	}
 	if b, e := f.cmd("usage", "inspect", old).CombinedOutput(); e == nil {
 		t.Fatalf("Old account still visible: %s", b)
