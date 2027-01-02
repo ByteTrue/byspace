@@ -49,6 +49,7 @@ func (a *access) terminalCLI(c *TerminalCommand) (result, error) {
 				return nil, errors.New("WORKSPACE_NOT_FOUND: invalid directory")
 			}
 			r.WorkspaceID = w["id"].(string)
+			r.Cwd = w["workspaceDirectory"].(string)
 		}
 		info, err := a.createTerminal(r)
 		if err != nil {

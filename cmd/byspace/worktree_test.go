@@ -84,6 +84,53 @@ func (f *worktreeFixture) create(source record) record {
 	}
 	return reply["workspace"].(record)
 }
+func TestWorkspaceDirectoryAlias(t *testing.T) {
+	f := newWorktreeFixture(t)
+	alias := filepath.Join(t.TempDir(), "linked checkout")
+	if runtime.GOOS == "windows" {
+		if out, err := exec.Command("cmd.exe", "/d", "/c", "mklink", "/J", alias, f.root).CombinedOutput(); err != nil {
+			t.Fatalf("create junction: %v %s", err, out)
+		}
+	} else if err := os.Symlink(f.root, alias); err != nil {
+		t.Fatal(err)
+	}
+	p := rpc(t, f.c, record{"type": "project.add.request", "cwd": alias}, "project.add.response")["project"].(record)
+	w := f.create(record{"kind": "directory", "path": alias})
+	if p["projectRootPath"] != f.root || w["workspaceDirectory"] != f.root || w["projectId"] != p["projectId"] {
+		t.Fatal(p, w)
+	}
+	opened := rpc(t, f.c, record{"type": "open_project_request", "cwd": alias}, "open_project_response")
+	if opened["workspace"].(record)["id"] != w["id"] {
+		t.Fatal(opened)
+	}
+	term := f.ok("terminal", "create", "--cwd", alias)
+	id := term["id"].(string)
+	defer f.cmd("terminal", "kill", id).Run()
+	f.ok("terminal", "send-keys", id, "exit", "Enter")
+	deadline := time.Now().Add(5 * time.Second)
+	for len(f.ok("terminal", "ls")["terminals"].([]any)) != 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("terminal remained listed after exit")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if term["cwd"] != f.root || term["workspaceId"] != w["id"] {
+		t.Fatal(term)
+	}
+	if err := os.Remove(alias); err != nil {
+		t.Fatal(err)
+	}
+	read := record{"type": "file_explorer_request", "cwd": f.root, "mode": "file", "path": "app/example.txt"}
+	if got := rpc(t, f.c, read, "file_explorer_response"); got["error"] != nil || got["file"].(record)["content"] != "one" {
+		t.Fatal(got)
+	}
+	f.write("app/example.txt", "changed\n")
+	diff := f.checkout("checkout.diff.get.request", f.root, record{"compare": record{"mode": "uncommitted"}})
+	if diff["error"] != nil || len(diff["files"].([]any)) != 1 {
+		t.Fatal(diff)
+	}
+}
+
 func TestWorktreeBranchOff(t *testing.T) {
 	f := newWorktreeFixture(t)
 	app := filepath.Join(f.root, "app")

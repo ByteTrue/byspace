@@ -436,11 +436,11 @@ func (d *directoryTx) run(r directoryRequest) (result, error) {
 		}
 		return out, rows.Err()
 	case "project.add.request", "project.create_directory.request":
-		path := expand(r.Cwd)
+		path := selectedDirectory(r.Cwd)
 		out := result{"project": nil, "error": nil, "errorCode": nil}
 		if r.Type == "project.create_directory.request" {
 			out["directoryPath"] = nil
-			parent := expand(strings.TrimSpace(r.ParentPath))
+			parent := selectedDirectory(strings.TrimSpace(r.ParentPath))
 			if !filepath.IsLocal(r.Name) || filepath.Base(r.Name) != r.Name || strings.TrimSpace(r.Name) == "" || r.Name != strings.TrimSpace(r.Name) || strings.ContainsRune(r.Name, 0) || r.Name == "." || strings.ContainsAny(r.Name, "/\\:") {
 				out["error"], out["errorCode"] = "Invalid folder name", "invalid_name"
 				return out, nil
@@ -534,6 +534,20 @@ func (d *directoryTx) project(path string) (result, error) {
 	}
 	d.events = append(d.events, result{"kind": "upsert", "project": p, "generation": d.generation, "seq": d.projectHead})
 	return p, nil
+}
+
+// Resolve an explicitly selected directory before recording its identity.
+// Never re-resolve stored workspace roots or paths inside them on access.
+func selectedDirectory(raw string) string {
+	path := expand(raw)
+	if !isDir(path) {
+		return path
+	}
+	resolved, err := resolveSelection(path)
+	if err != nil {
+		return ""
+	}
+	return resolved
 }
 
 func expand(path string) string {

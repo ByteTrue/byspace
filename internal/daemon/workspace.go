@@ -209,9 +209,8 @@ func (d *directoryTx) createWorkspace(r directoryRequest) (result, error) {
 		r.Source.Kind = "directory"
 		r.Source.Path = r.Cwd
 	}
-	path := expand(r.Source.Path)
+	var path, name string
 	title := strings.TrimSpace(r.Title)
-	name := filepath.Base(path)
 	now := nowISO()
 	w := result{"id": id, "projectId": nil, "projectDisplayName": nil, "projectKind": nil, "projectRootPath": nil, "workspaceKind": "directory", "title": nullable(title), "status": "done", "statusEnteredAt": now, "lastUserMessageAt": nil, "activityAt": now, "createdAt": now, "labels": []string{}, "pinnedAt": nil, "branch": nil}
 	background, err := d.workspaceBackground(r)
@@ -223,6 +222,8 @@ func (d *directoryTx) createWorkspace(r directoryRequest) (result, error) {
 	}
 	switch r.Source.Kind {
 	case "directory":
+		path = selectedDirectory(r.Source.Path)
+		name = filepath.Base(path)
 		if !isDir(path) {
 			out["error"], out["errorCode"] = "Directory not found: "+path, "directory_not_found"
 			return out, nil
