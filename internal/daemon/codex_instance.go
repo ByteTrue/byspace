@@ -53,7 +53,7 @@ func (a *access) prepareCodexDir(id string) (string, error) {
 		return "", nil
 	}
 	dir := profileHome(a.home, id, object(a.sessions.instances[id]))
-	return dir, prepareToolHome(dir)
+	return dir, prepareProviderHome("codex", object(a.sessions.instances[id]), dir)
 }
 
 func (a *access) managedCodex(id string) bool {

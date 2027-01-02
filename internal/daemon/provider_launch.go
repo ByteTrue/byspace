@@ -66,7 +66,7 @@ func (a *access) providerLaunchWithOptions(id string, options result) (launchPro
 	}
 	home := profileHome(a.home, id, cfg)
 	return func(parent context.Context, cwd string, session result) (*codexProcess, error) {
-		if e := prepareToolHome(home); e != nil {
+		if e := prepareProviderHome(tool.id, cfg, home); e != nil {
 			return nil, e
 		}
 		ctx, cancel := context.WithCancel(parent)

@@ -60,6 +60,9 @@ func customDirectory(cfg result) string {
 // Never copy arbitrary settings, paths or credentials into shared snapshots.
 func directoryValues(cfg result, private bool) result {
 	values := result{}
+	if object(cfg["instanceSettings"])["shareStaticConfig"] == true {
+		values["shareStaticConfig"] = true
+	}
 	for _, key := range []string{"codexHome", "configDir"} {
 		dir := object(object(cfg["instanceSettings"])[key])
 		switch dir["mode"] {
@@ -111,7 +114,17 @@ func (a *access) describeProfileDirectories(entries []result, private bool) {
 			continue
 		}
 		field := result{"key": key, "type": "directory", "label": "Config folder", "description": "Uses the CLI configuration (normally " + def + "). Managed and custom folders use a separate login. Set custom paths on the host desktop."}
-		s := result{"fields": []result{field}, "values": directoryValues(cfg, private), "secretStatus": result{}}
+		entries := "AGENTS.md, skills and rules"
+		if base == "claude" {
+			entries = "CLAUDE.md, skills, commands, agents and rules"
+		}
+		share := result{
+			"type": "toggle", "key": "shareStaticConfig", "default": false,
+			"label":       "Share instructions and skills",
+			"description": "Link " + entries + " from the main CLI profile. Changes are shared. Existing files are kept.",
+			"visibleWhen": result{"key": key, "equals": result{"mode": "managed"}},
+		}
+		s := result{"fields": []result{field, share}, "values": directoryValues(cfg, private), "secretStatus": result{}}
 		if private {
 			dir := profileHome(a.home, id, cfg)
 			if base == "claude" {

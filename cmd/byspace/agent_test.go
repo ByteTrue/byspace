@@ -243,9 +243,16 @@ func TestRemoveManagedProfile(t *testing.T) {
 		t.Helper()
 		rpc(t, c, record{"type": "set_daemon_config_request", "config": patch}, "set_daemon_config_response")
 	}
+	source := filepath.Join(filepath.Dir(f.home), "codex-home", "skills")
+	if err := os.MkdirAll(source, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(source, "example"), []byte("shared"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	create := func() string {
 		t.Helper()
-		settings := record{"codexHome": record{"mode": "managed"}}
+		settings := record{"codexHome": record{"mode": "managed"}, "shareStaticConfig": true}
 		edit(record{"providers": record{"codex-lab": record{"extends": "codex", "label": "Lab", "instanceSettings": settings}}})
 		f.ok("provider", "models", "codex-lab")
 		var dir string
@@ -257,6 +264,9 @@ func TestRemoveManagedProfile(t *testing.T) {
 		})
 		if err != nil || dir == "" {
 			t.Fatal("managed folder missing", err)
+		}
+		if data, err := os.ReadFile(filepath.Join(dir, "skills", "example")); err != nil || string(data) != "shared" {
+			t.Fatal("shared skills missing or damaged", err)
 		}
 		return dir
 	}

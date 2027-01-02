@@ -37,7 +37,7 @@ func LoginProvider(ctx context.Context, home, id string, out, stderr io.Writer) 
 		return errors.New("No supported interactive login for this provider")
 	}
 	dir := profileHome(home, id, cfg)
-	if e = prepareToolHome(dir); e != nil {
+	if e = prepareProviderHome(tool.id, cfg, dir); e != nil {
 		return e
 	}
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
@@ -127,7 +127,7 @@ func (a *access) updateTool(p *peer, id string, out result) {
 		}
 		publish("running", "")
 		a.mu.Unlock()
-		err := prepareToolHome(dir)
+		err := prepareProviderHome(tool.id, cfg, dir)
 		if err == nil {
 			cmd := exec.CommandContext(ctx, path, providerUpdates[id]...)
 			cmd.Dir, cmd.Env = dir, configuredToolEnv(tool.id, cfg, dir)
@@ -202,7 +202,7 @@ func supportedToolSettings(id string, cfg result) bool {
 				return false
 			}
 		case "shareStaticConfig":
-			if value != false {
+			if _, ok := value.(bool); !ok {
 				return false
 			}
 		case "configDir", "codexHome":
