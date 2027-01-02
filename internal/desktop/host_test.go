@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -51,6 +52,18 @@ func TestWindowSettingsAndIsolation(t *testing.T) {
 }
 
 func TestSSHRequiresConsentAndReportsFailure(t *testing.T) {
+	dir := t.TempDir()
+	name := "ssh"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	build := exec.CommandContext(t.Context(), "go", "build", "-o", filepath.Join(dir, name), "./testdata/ssh")
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatal(err, string(output))
+	}
+	t.Setenv("PATH", dir)
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
 	h, err := desktop.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -65,16 +78,9 @@ func TestSSHRequiresConsentAndReportsFailure(t *testing.T) {
 	if err := open("test-box"); err == nil || !strings.Contains(err.Error(), "approval") {
 		t.Fatal(err)
 	}
-	if runtime.GOOS == "windows" {
-		return
-	}
-	dir := t.TempDir()
-	t.Setenv("PATH", dir)
 	w.ConfirmSSH = func(host string) bool { return host == "test-box → 127.0.0.1:6867" }
 	for _, detail := range []string{"Host key verification failed", "Permission denied (publickey)", "connect failed: Connection refused", "Could not resolve hostname"} {
-		if err := os.WriteFile(filepath.Join(dir, "ssh"), []byte("#!/bin/sh\necho '"+detail+"' >&2\nexit 255\n"), 0700); err != nil {
-			t.Fatal(err)
-		}
+		t.Setenv("BYSPACE_TEST_SSH_ERROR", detail)
 		if err := open("test-box"); err == nil || !strings.Contains(err.Error(), detail) {
 			t.Fatal(err)
 		}

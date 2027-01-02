@@ -26,15 +26,17 @@ func TestMain(m *testing.M) {
 // Run the public session protocol over an isolated owner desktop pipe.
 // The only provider in the fixture records which owned terminal it received.
 func TestScriptExposure(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("POSIX fixture")
-	}
 	home, root := t.TempDir(), t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	if e := os.Chmod(home, 0700); e != nil {
 		t.Fatal(e)
 	}
-	if e := os.WriteFile(filepath.Join(root, "byspace.json"), []byte(`{"scripts":{"web":{"command":"echo ready; read input","type":"service"}}}`), 0600); e != nil {
+	command := "echo ready; read input"
+	if runtime.GOOS == "windows" {
+		command = "echo ready & pause"
+	}
+	if e := os.WriteFile(filepath.Join(root, "byspace.json"), []byte(`{"scripts":{"web":{"command":"`+command+`","type":"service"}}}`), 0600); e != nil {
 		t.Fatal(e)
 	}
 	review, e := ScriptGrant(home, root, "web", "review", "")
