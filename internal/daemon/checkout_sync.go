@@ -110,6 +110,10 @@ func (a *access) syncCheckout(p *peer, r checkoutRequest, err error) result {
 			return "", denied
 		}
 		options := []string{"-c", "http.followRedirects=false", "-c", "http.sslVerify=true", "-c", "commit.gpgSign=false", "-c", "merge.gpgSign=false", "-c", "user.useConfigOnly=true"}
+		if args[0] == "rebase" {
+			identity, _ := checkoutIdentity(dir, p.account == "owner")
+			options = append(options, identity...)
+		}
 		return gitWithProtocol(dir, "", protocol, append(options, args...)...)
 	}
 	if fetch {

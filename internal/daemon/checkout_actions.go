@@ -1,12 +1,41 @@
 package daemon
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"os"
+	"os/exec"
 	"strconv"
 	"strings"
+	"time"
 )
+
+// Ask Git for the two effective identity fields only. Keep the actual
+// write isolated from global hooks, external programs and credentials.
+func checkoutIdentity(dir string, owner bool) ([]string, bool) {
+	var options []string
+	for _, key := range []string{"user.name", "user.email"} {
+		if gitValue(dir, "config", "--local", key) != "" {
+			continue
+		}
+		if !owner {
+			return nil, false
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		cmd := exec.CommandContext(ctx, "git", "config", "--includes", "--get", key)
+		cmd.Dir = dir
+		cmd.Env = append(baseToolEnv("GIT_CONFIG_GLOBAL"), "GIT_TERMINAL_PROMPT=0")
+		raw, err := cmd.Output()
+		cancel()
+		value := strings.TrimSpace(string(raw))
+		if err != nil || value == "" || strings.ContainsAny(value, "\r\n\x00") {
+			return nil, false
+		}
+		options = append(options, "-c", key+"="+value)
+	}
+	return options, true
+}
 
 func checkoutAction(r checkoutRequest, unavailable error) result {
 	out := result{"success": false, "error": nil, "branch": r.Branch, "currentBranch": nil, "entries": []result{}}
@@ -21,12 +50,21 @@ func checkoutAction(r checkoutRequest, unavailable error) result {
 	if dir != r.Cwd {
 		return fail("NOT_ALLOWED", "Open the repository root before changing branches or committing")
 	}
-	// Never run repository-defined programs or consume the user's global identity.
+	// Never run repository-defined programs.
 	if gitValue(dir, "config", "--local", "--name-only", "--get-regexp", "^(merge\\..*\\.driver|branch\\..*\\.mergeoptions|gpg\\.|core\\.editor|sequence\\.editor|diff\\..*\\.command|core\\.attributesfile|core\\.sshcommand|core\\.gitproxy)") != "" {
 		return fail("NOT_ALLOWED", "Unsafe repository settings")
 	}
+	options := []string{"-c", "commit.gpgSign=false", "-c", "merge.gpgSign=false", "-c", "merge.autoStash=false", "-c", "user.useConfigOnly=true", "-c", "rerere.enabled=false"}
+	switch r.Type {
+	case "checkout_commit_request", "checkout_merge_request", "checkout_merge_from_base_request", "stash_save_request":
+		identity, ok := checkoutIdentity(dir, r.owner)
+		if !ok && r.Type == "checkout_commit_request" {
+			return fail("UNKNOWN", "Set Git user.name and user.email before committing")
+		}
+		options = append(options, identity...)
+	}
 	git := func(args ...string) (string, error) {
-		return localGit(dir, "", append([]string{"-c", "commit.gpgSign=false", "-c", "merge.gpgSign=false", "-c", "merge.autoStash=false", "-c", "user.useConfigOnly=true", "-c", "rerere.enabled=false"}, args...)...)
+		return localGit(dir, "", append(options, args...)...)
 	}
 	branch := gitValue(dir, "branch", "--show-current")
 	valid := func(s string) bool {
@@ -38,9 +76,6 @@ func checkoutAction(r checkoutRequest, unavailable error) result {
 		if strings.TrimSpace(r.Message) == "" {
 			// The standalone Commit button supplies no message. Use the offline fallback.
 			r.Message = "Update files"
-		}
-		if gitValue(dir, "config", "--local", "user.name") == "" || gitValue(dir, "config", "--local", "user.email") == "" {
-			return fail("UNKNOWN", "Set a local Git user.name and user.email before committing")
 		}
 		if r.AddAll == nil || *r.AddAll {
 			files, err := git("ls-files", "--modified", "--deleted", "--others", "--exclude-standard", "-z")
@@ -169,9 +204,6 @@ func checkoutAction(r checkoutRequest, unavailable error) result {
 	if e != nil {
 		if gitValue(dir, "ls-files", "-u") != "" {
 			return fail("MERGE_CONFLICT", "Resolve conflicts in the checkout before continuing")
-		}
-		if r.Type == "checkout_commit_request" && (gitValue(dir, "config", "user.name") == "" || gitValue(dir, "config", "user.email") == "") {
-			return fail("UNKNOWN", "Set a local Git user.name and user.email before committing")
 		}
 		return fail("UNKNOWN", "Git operation failed. Check branch, index and working tree.")
 	}

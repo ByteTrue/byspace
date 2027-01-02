@@ -8,6 +8,7 @@ import (
 )
 
 type checkoutRequest struct {
+	owner                                                                     bool
 	RepoOwner, RepoName                                                       string
 	PrNumber, CheckRunID, WorkflowRunID, ChangeRequestNumber                  int
 	Rebase, ForceWithLease                                                    bool
@@ -84,6 +85,7 @@ func (a *access) checkoutFrame(p *peer, raw []byte) bool {
 		data = a.forgeRequest(p, r, err)
 		a.mu.Lock()
 	} else if write || r.Type == "stash_list_request" {
+		r.owner = p.account == a.data.Accounts[0].ID
 		data = checkoutAction(r, err)
 	} else {
 		a.scheduleLocalCheckoutRead(p, r, err)

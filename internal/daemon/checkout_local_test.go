@@ -92,6 +92,40 @@ func localReviewFixture(t *testing.T) (checkoutRequest, func(...string) string, 
 	return r, git, write
 }
 
+func TestOwnerCommitUsesHostGitIdentity(t *testing.T) {
+	r, git, write := localReviewFixture(t)
+	r.Type = "checkout_commit_request"
+	config := filepath.Join(t.TempDir(), "host.gitconfig")
+	t.Setenv("GIT_CONFIG_GLOBAL", config)
+	git("config", "--file", config, "user.name", "Windows Host")
+	git("config", "--file", config, "user.email", "host@example.invalid")
+	git("config", "--file", config, "commit.gpgSign", "true")
+	git("config", "--unset", "user.name")
+	git("config", "--unset", "user.email")
+	write("a.txt", "first edit\n")
+	if out := checkoutAction(r, nil); out["success"] == true || git("diff", "--cached", "--name-only") != "" {
+		t.Fatal("non-owner must not borrow host identity", out)
+	}
+	r.owner = true
+	if out := checkoutAction(r, nil); out["success"] != true {
+		t.Fatal(out)
+	}
+	if got := git("log", "-1", "--format=%an <%ae>"); got != "Windows Host <host@example.invalid>" {
+		t.Fatal(got)
+	}
+	git("config", "--local", "user.name", "Repository")
+	write("a.txt", "second edit\n")
+	if out := checkoutAction(r, nil); out["success"] != true {
+		t.Fatal(out)
+	}
+	if got := git("log", "-1", "--format=%an <%ae>"); got != "Repository <host@example.invalid>" {
+		t.Fatal(got)
+	}
+	if gitValue(r.Cwd, "config", "--local", "user.email") != "" {
+		t.Fatal("global setting persisted in repository")
+	}
+}
+
 func TestLocalReviewCommit(t *testing.T) {
 	r, git, write := localReviewFixture(t)
 	r.Type = "checkout_commit_request"
