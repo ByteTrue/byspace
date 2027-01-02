@@ -36,7 +36,7 @@ func (a *access) catalogFingerprint(id string) []byte {
 		return nil
 	}
 	h := sha256.New()
-	if tool.id == "pi" || tool.id == "omp" {
+	if tool.id == "pi" || tool.id == "omp" || tool.id == "claude" {
 		h.Write([]byte("efforts-v1\x00"))
 	}
 	if workspaceCatalog(tool.id) {

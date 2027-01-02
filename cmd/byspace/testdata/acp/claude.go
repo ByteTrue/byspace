@@ -50,7 +50,7 @@ func serveClaude() {
 					}
 				}
 			}
-			enc.Encode(obj{"type": "control_response", "response": obj{"subtype": "success", "request_id": m["request_id"], "response": obj{"commands": []obj{{"name": "example", "description": "Example"}}, "models": []obj{{"value": "fast", "displayName": "Fast"}}}}})
+			enc.Encode(obj{"type": "control_response", "response": obj{"subtype": "success", "request_id": m["request_id"], "response": obj{"commands": []obj{{"name": "example", "description": "Example"}}, "models": []obj{{"value": "fast", "displayName": "Fast", "supportedEffortLevels": []string{"low", "high", "invalid"}, "supportsThinkingOff": true}}}}})
 		case "control_response":
 			response := m["response"].(obj)
 			if response["request_id"] == "call" {
@@ -87,6 +87,12 @@ func serveClaude() {
 			}
 			text := m["message"].(obj)["content"].([]any)[0].(obj)["text"]
 			switch text {
+			case "check settings":
+				if !slices.Contains(os.Args, "--setting-sources=user,project,local") || !slices.Contains(os.Args, "--thinking=disabled") || slices.Contains(os.Args, "--effort") {
+					finish("wrong launch settings")
+					continue
+				}
+				finish("project settings, thinking off")
 			case "profiles":
 				if !profiles {
 					finish("no tools")

@@ -267,15 +267,7 @@ func (c *codexProcess) selectGoose(session, value string) error {
 func (c *codexProcess) nativeCatalog() (toolCatalog, error) {
 	modes, mode, _ := nativeModes(c.protocol)
 	out := toolCatalog{modes: modes, mode: mode}
-	add := func(id, label string) {
-		if id == "" {
-			return
-		}
-		if label == "" {
-			label = id
-		}
-		out.models = append(out.models, result{"id": id, "label": label})
-	}
+
 	if c.openCode != nil {
 		if catalog, supported, err := c.openCode.v2Catalog(out); supported {
 			return catalog, err
@@ -298,7 +290,9 @@ func (c *codexProcess) nativeCatalog() (toolCatalog, error) {
 	for _, raw := range array(data["models"]) {
 		model := object(raw)
 		if c.protocol == "claude" {
-			add(str(model["value"]), str(model["displayName"]))
+			if str(model["value"]) != "" {
+				out.models = append(out.models, claudeModel(model))
+			}
 		} else if str(model["provider"]) != "" && str(model["id"]) != "" {
 			out.models = append(out.models, piModel(c.protocol, model))
 		}

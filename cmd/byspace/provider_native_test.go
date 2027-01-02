@@ -466,6 +466,11 @@ func TestNativeModels(t *testing.T) {
 		return entries
 	}
 	entries := refresh()
+	claude := entries["claude"]["models"].([]any)[0].(record)
+	opts, _ := claude["thinkingOptions"].([]any)
+	if len(opts) != 3 || opts[0].(record)["id"] != "off" || opts[2].(record)["isDefault"] != true {
+		t.Error(claude)
+	}
 	for provider, want := range map[string]string{"pi": "high", "omp": "persistent"} {
 		model := entries[provider]["models"].([]any)[0].(record)
 		if model["label"] != "Fast" || model["defaultThinkingOptionId"] != want || model["description"] != "demo/fast" {
@@ -480,6 +485,17 @@ func TestNativeModels(t *testing.T) {
 		if row["models"] == nil || row["models"].([]any)[0].(record)["id"] != expected {
 			t.Errorf("%s %v", name, row)
 		}
+	}
+}
+
+func TestClaudeThinkingSettings(t *testing.T) {
+	f, c := toolFixture(t, "claude")
+	created := rpc(t, c, record{"type": "workspace.create.request", "source": record{"kind": "managed_directory"}, "idempotencyKey": "settings", "agent": record{"config": record{"provider": "claude", "cwd": "", "model": "fast", "thinkingOptionId": "off"}, "initialPrompt": "check settings", "clientMessageId": "first"}}, "workspace.create.response")
+	id := created["agent"].(record)["id"].(string)
+	awaitProvider(t, c, id, "idle")
+	rows := f.ok("agent", "logs", id)["entries"].([]any)
+	if rows[len(rows)-1].(record)["item"].(record)["text"] != "project settings, thinking off" {
+		t.Fatal(rows)
 	}
 }
 

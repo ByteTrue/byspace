@@ -29,7 +29,11 @@ func nativeArgs(id, home string, s result) ([]string, error) {
 	args := []string{}
 	switch id {
 	case "claude":
-		args = []string{"--print", "--output-format", "stream-json", "--verbose", "--input-format", "stream-json", "--permission-prompt-tool=stdio", "--include-partial-messages", "--strict-mcp-config", "--setting-sources=user", "--permission-mode", mode}
+		sources := "user"
+		if s != nil {
+			sources = "user,project,local"
+		}
+		args = []string{"--print", "--output-format", "stream-json", "--verbose", "--input-format", "stream-json", "--permission-prompt-tool=stdio", "--include-partial-messages", "--strict-mcp-config", "--setting-sources=" + sources, "--permission-mode", mode}
 		if old := object(s["persistence"]); old != nil {
 			if !agentUUID.MatchString(str(old["sessionId"])) {
 				return nil, errors.New("Invalid Claude session ID")
@@ -61,6 +65,19 @@ func nativeArgs(id, home string, s result) ([]string, error) {
 			if key == "thinkingOptionId" {
 				flag = "--thinking"
 				if id == "claude" {
+					switch value {
+					case "default":
+						continue
+					case "off":
+						args = append(args, "--thinking=disabled")
+						continue
+					case "ultracode":
+						value = "xhigh"
+					case "low", "medium", "high", "xhigh", "max":
+					default:
+						return nil, errors.New("Unsupported Claude effort")
+					}
+					args = append(args, "--thinking=adaptive", "--thinking-display=summarized")
 					flag = "--effort"
 				}
 			}
