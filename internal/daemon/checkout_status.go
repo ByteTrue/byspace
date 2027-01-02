@@ -86,9 +86,8 @@ func (a *access) checkoutFrame(p *peer, raw []byte) bool {
 	} else if write || r.Type == "stash_list_request" {
 		data = checkoutAction(r, err)
 	} else {
-		a.mu.Unlock()
-		data = a.readCheckout(r, err)
-		a.mu.Lock()
+		a.scheduleLocalCheckoutRead(p, r, err)
+		return true
 	}
 	if a.peers[p] && a.caller(p).can("workspace.read") {
 		data["cwd"], data["requestId"] = r.Cwd, r.RequestID
@@ -228,16 +227,41 @@ func (a *access) checkoutStatus(dir, cwd string, data result) {
 	}
 }
 
-// Slow forge reads run off the session reader. Only the owning socket may
-// receive a reply. A released diff observation can never trigger an archive.
-func (a *access) scheduleCheckoutRead(p *peer, r checkoutRequest, err error) {
+func (p *peer) reserveCheckoutRead(r checkoutRequest) bool {
 	if p.checkoutReads >= 6 {
 		if r.RequestID != "" {
 			p.emit("rpc_error", result{"requestId": r.RequestID, "requestType": r.Type, "code": "busy", "error": "Checkout refresh in progress"})
 		}
-		return
+		return false
 	}
 	p.checkoutReads++
+	return true
+}
+
+// A local Git read can span several seconds on Windows. Keep draining the
+// desktop pipe for terminal input and heartbeats while Git is running.
+func (a *access) scheduleLocalCheckoutRead(p *peer, r checkoutRequest, err error) {
+	if !p.reserveCheckoutRead(r) {
+		return
+	}
+	go func() {
+		data := a.readCheckout(r, err)
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		p.checkoutReads--
+		if a.peers[p] && a.caller(p).can("workspace.read") {
+			data["cwd"], data["requestId"] = r.Cwd, r.RequestID
+			p.emit(strings.TrimSuffix(r.Type, "request")+"response", data)
+		}
+	}()
+}
+
+// Slow forge reads run off the session reader. Only the owning socket may
+// receive a reply. A released diff observation can never trigger an archive.
+func (a *access) scheduleCheckoutRead(p *peer, r checkoutRequest, err error) {
+	if !p.reserveCheckoutRead(r) {
+		return
+	}
 	watch := p.reviews[r.SubscriptionID]
 	go func() {
 		var pr, local result

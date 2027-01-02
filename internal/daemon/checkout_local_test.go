@@ -6,7 +6,33 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
+
+func TestCheckoutReadsLeaveSessionAvailable(t *testing.T) {
+	a := ordinaryStore(t)
+	a.data.Accounts = []account{{ID: "owner", Permissions: []string{"workspace.read"}}}
+	p := &peer{private: true, account: "owner", queue: make(chan outbound, 2)}
+	a.peers = map[*peer]bool{p: true}
+	for _, kind := range []string{"checkout_status_request", "checkout.diff.get.request", "checkout.commits.list.request"} {
+		a.mu.Lock()
+		handled := a.checkoutFrame(p, []byte(`{"type":"`+kind+`","requestId":"local","cwd":"missing"}`))
+		pending := p.checkoutReads
+		a.mu.Unlock()
+		if !handled || pending != 1 {
+			t.Fatal(kind, "must schedule a bounded read off the socket reader")
+		}
+		select {
+		case m := <-p.queue:
+			msg := object(m.frame["message"])
+			if msg["type"] != strings.TrimSuffix(kind, "request")+"response" || object(msg["payload"])["requestId"] != "local" {
+				t.Fatal(msg)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("no local response", kind)
+		}
+	}
+}
 
 func localReviewFixture(t *testing.T) (checkoutRequest, func(...string) string, func(string, string)) {
 	t.Helper()
