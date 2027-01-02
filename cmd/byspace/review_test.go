@@ -86,10 +86,10 @@ func TestReviewChanges(t *testing.T) {
 	f.write("app/example.txt", "two\n")
 	f.git("commit", "-am", "update")
 	f.write("app/notes.md", "new\n")
-	f.write(".env", "private")
+	f.write(".env", "ignored-env-marker")
 	for mode, want := range map[string]int{"base": 1, "uncommitted": 1, "all": 2} {
 		d := f.checkout("checkout.diff.get.request", f.root, record{"compare": record{"mode": mode, "baseRef": "trunk"}})
-		if d["error"] != nil || len(d["files"].([]any)) != want || strings.Contains(fmt.Sprint(d), "private") {
+		if d["error"] != nil || len(d["files"].([]any)) != want || strings.Contains(fmt.Sprint(d), "ignored-env-marker") {
 			t.Fatal(d)
 		}
 		t.Log(mode, d)

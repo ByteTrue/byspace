@@ -150,7 +150,12 @@ func TestTerminalCLI(t *testing.T) {
 	deadline := time.Now().Add(3 * time.Second)
 	for {
 		got := f.ok("terminal", "capture", id)
-		if slices.Contains(got["lines"].([]any), any(root)) {
+		// A long working directory wraps across physical terminal rows.
+		var screen strings.Builder
+		for _, line := range got["lines"].([]any) {
+			screen.WriteString(line.(string))
+		}
+		if strings.Contains(screen.String(), root) {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -418,7 +423,7 @@ func TestTerminalSharedWorktree(t *testing.T) {
 	}
 }
 
-func windowsTerminalProbe(t *testing.T) string {
+func terminalProbe(t *testing.T) string {
 	t.Helper()
 	probe := filepath.Join(t.TempDir(), "replay.exe")
 	if b, err := exec.Command("go", "build", "-o", probe, "./testdata/terminal-replay").CombinedOutput(); err != nil {
@@ -430,21 +435,14 @@ func windowsTerminalProbe(t *testing.T) string {
 func TestTerminalParsedReplay(t *testing.T) {
 	f, addr := startPrivate(t)
 	root := t.TempDir()
-	args := []string{"terminal", "create", "--cwd", root}
-	if runtime.GOOS == "windows" {
-		probe := windowsTerminalProbe(t)
-		profiles, err := json.Marshal([]record{{"id": "replay", "name": "Replay", "command": probe, "args": []string{}}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		f.ok("daemon", "config", "set", "daemon.terminalProfiles", string(profiles))
-		args = append(args, "--profile", "replay")
+	probe := terminalProbe(t)
+	profiles, err := json.Marshal([]record{{"id": "replay", "name": "Replay", "command": probe, "args": []string{}}})
+	if err != nil {
+		t.Fatal(err)
 	}
-	id := f.ok(args...)["id"].(string)
+	f.ok("daemon", "config", "set", "daemon.terminalProfiles", string(profiles))
+	id := f.ok("terminal", "create", "--cwd", root, "--profile", "replay")["id"].(string)
 	defer f.cmd("terminal", "kill", id).Run()
-	if runtime.GOOS != "windows" {
-		f.ok("terminal", "send-keys", id, "printf '\\033[2J\\033[HPRIMARY界\\033[?1049h\\033[2J\\033[HOUTDATED\\r\\033[2K'; /usr/bin/head -c 2400000 /dev/zero; printf '\\033[2;3H\\033[31mALT界\\033[0m\\033[?2004h\\033[5 q\\033]4;1;rgb:aa/bb/cc\\007'; read answer", "Enter")
-	}
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		lines := fmt.Sprint(f.ok("terminal", "capture", id)["lines"])

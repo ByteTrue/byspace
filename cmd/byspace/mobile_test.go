@@ -70,7 +70,7 @@ func TestMobilePushRevocationAfterRestart(t *testing.T) {
 func TestMobileTerminalNeedsInput(t *testing.T) {
 	command, args := "/bin/sh", []string{"-c", `printf '\033]7501;state=blocked:kind=permission\007'; read dummy`}
 	if runtime.GOOS == "windows" {
-		command, args = windowsTerminalProbe(t), []string{"attention"}
+		command, args = terminalProbe(t), []string{"attention"}
 	}
 	f, addr := startPrivate(t)
 	owner, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])

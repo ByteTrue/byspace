@@ -232,7 +232,7 @@ func TestOnboardAndDeploymentOverrides(t *testing.T) {
 		t.Fatal(got)
 	}
 	f.ok("daemon", "stop")
-	f.env = append(f.env, "BYSPACE_LISTEN=127.0.0.2:0", "BYSPACE_WEB_UI_ENABLED=false", "BYSPACE_HOSTNAMES=.example.test", "BYSPACE_TRUSTED_PROXIES=off", "BYSPACE_CORS_ORIGINS=https://app.example.test")
+	f.env = append(f.env, "BYSPACE_LISTEN=127.0.0.1:0", "BYSPACE_WEB_UI_ENABLED=false", "BYSPACE_HOSTNAMES=.example.test", "BYSPACE_TRUSTED_PROXIES=off", "BYSPACE_CORS_ORIGINS=https://app.example.test")
 	foreground := f.cmd("daemon", "run")
 	var log bytes.Buffer
 	stdout, err := foreground.StdoutPipe()
@@ -244,7 +244,7 @@ func TestOnboardAndDeploymentOverrides(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { foreground.Process.Kill(); foreground.Wait() })
-	if s, err := bufio.NewReader(stdout).ReadString('\n'); err != nil || !strings.HasPrefix(s, "Listening on 127.0.0.2:") {
+	if s, err := bufio.NewReader(stdout).ReadString('\n'); err != nil || !strings.HasPrefix(s, "Listening on 127.0.0.1:") {
 		t.Fatal(s, err)
 	}
 	for k, v := range map[string]string{"daemon.listen": "127.0.0.3:0", "features.webUi.enabled": "true", "daemon.trustedProxies": "true"} {
@@ -257,7 +257,7 @@ func TestOnboardAndDeploymentOverrides(t *testing.T) {
 	f.ok("daemon", "config", "set", "daemon.cors.allowedOrigins", `["https://local.invalid"]`)
 	f.ok("restart")
 	got := f.ok("status")
-	if !strings.HasPrefix(got["listen"].(string), "127.0.0.2:") || got["configuredListen"] != "127.0.0.3:0" || got["webUiEnabled"] != false || fmt.Sprint(got["trustedProxies"]) != "[]" || fmt.Sprint(got["hostnames"]) != "[custom.invalid .example.test]" || fmt.Sprint(got["corsAllowedOrigins"]) != "[https://local.invalid https://app.example.test]" {
+	if !strings.HasPrefix(got["listen"].(string), "127.0.0.1:") || got["configuredListen"] != "127.0.0.3:0" || got["webUiEnabled"] != false || fmt.Sprint(got["trustedProxies"]) != "[]" || fmt.Sprint(got["hostnames"]) != "[custom.invalid .example.test]" || fmt.Sprint(got["corsAllowedOrigins"]) != "[https://local.invalid https://app.example.test]" {
 		t.Fatal(got)
 	}
 	f.ok("daemon", "stop")
