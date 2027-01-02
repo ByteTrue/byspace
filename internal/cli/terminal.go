@@ -3,11 +3,11 @@ package cli
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"strconv"
 	"strings"
 
 	"github.com/ByteTrue/byspace/internal/daemon"
+	"github.com/ByteTrue/byspace/internal/local"
 )
 
 func runTerminal(ctx context.Context, o options) (result, error) {
@@ -70,7 +70,7 @@ func runTerminal(ctx context.Context, o options) (result, error) {
 			if r.Cwd == "" {
 				r.Cwd = "."
 			}
-			abs, err := filepath.Abs(r.Cwd)
+			abs, err := local.SelectedDirectory(r.Cwd)
 			if err != nil {
 				return nil, err
 			}

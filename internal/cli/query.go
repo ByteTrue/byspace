@@ -3,9 +3,9 @@ package cli
 import (
 	"context"
 	"errors"
-	"path/filepath"
 
 	"github.com/ByteTrue/byspace/internal/daemon"
+	"github.com/ByteTrue/byspace/internal/local"
 )
 
 // Use the same local session and read requests as the workspace UI.
@@ -23,7 +23,7 @@ func localQuery(ctx context.Context, o options) (result, error) {
 		} else if len(o.args) != 1 || o.args[0] != "ls" {
 			return nil, errors.New("INVALID_OPTIONS: worktree ls [--cwd dir]")
 		}
-		cwd, err := filepath.Abs(dir)
+		cwd, err := local.SelectedDirectory(dir)
 		if err != nil {
 			return nil, err
 		}

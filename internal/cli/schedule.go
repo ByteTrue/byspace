@@ -6,10 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/ByteTrue/byspace/internal/local"
 )
 
 func everyCron(value string) (string, error) {
@@ -155,7 +156,7 @@ func scheduleCommand(ctx context.Context, o options) (result, error) {
 			case "--thinking":
 				cfg["thinkingOptionId"] = v
 			case "--cwd":
-				cwd, e := filepath.Abs(v)
+				cwd, e := local.SelectedDirectory(v)
 				if e != nil || v == "" {
 					return nil, invalid
 				}

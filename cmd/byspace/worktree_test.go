@@ -106,9 +106,13 @@ func TestWorkspaceDirectoryAlias(t *testing.T) {
 	term := f.ok("terminal", "create", "--cwd", alias)
 	id := term["id"].(string)
 	defer f.cmd("terminal", "kill", id).Run()
+	listed := f.ok("terminal", "ls", "--cwd", alias)["terminals"].([]any)
+	if len(listed) != 1 || listed[0].(record)["id"] != id {
+		t.Errorf("terminal not found by alias: %v", listed)
+	}
 	f.ok("terminal", "send-keys", id, "exit", "Enter")
 	deadline := time.Now().Add(5 * time.Second)
-	for len(f.ok("terminal", "ls")["terminals"].([]any)) != 0 {
+	for len(f.ok("terminal", "ls", "--workspace", w["id"].(string))["terminals"].([]any)) != 0 {
 		if time.Now().After(deadline) {
 			t.Fatal("terminal remained listed after exit")
 		}
@@ -116,6 +120,10 @@ func TestWorkspaceDirectoryAlias(t *testing.T) {
 	}
 	if term["cwd"] != f.root || term["workspaceId"] != w["id"] {
 		t.Fatal(term)
+	}
+	f.ok("script", "ls", "--cwd", alias)
+	if trees := f.ok("worktree", "ls", "--cwd", alias); trees["cwd"] != f.root {
+		t.Fatal(trees)
 	}
 	if err := os.Remove(alias); err != nil {
 		t.Fatal(err)

@@ -5,9 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/ByteTrue/byspace/internal/local"
 )
 
 var workspaceUsage = map[string]string{
@@ -71,7 +72,7 @@ func workspaceSource(flags map[string]string) (result, error) {
 		source["projectId"] = project
 	}
 	if isolation == "local" || has("--path") || source["projectId"] == nil {
-		path, err := filepath.Abs(flags["--path"])
+		path, err := local.SelectedDirectory(flags["--path"])
 		if err != nil {
 			return nil, err
 		}

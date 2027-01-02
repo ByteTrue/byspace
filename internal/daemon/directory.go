@@ -14,6 +14,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/ByteTrue/byspace/internal/local"
 )
 
 type directoryRequest struct {
@@ -540,10 +542,10 @@ func (d *directoryTx) project(path string) (result, error) {
 // Never re-resolve stored workspace roots or paths inside them on access.
 func selectedDirectory(raw string) string {
 	path := expand(raw)
-	if !isDir(path) {
-		return path
+	if path == "" {
+		return ""
 	}
-	resolved, err := resolveSelection(path)
+	resolved, err := local.SelectedDirectory(path)
 	if err != nil {
 		return ""
 	}

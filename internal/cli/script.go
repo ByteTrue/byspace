@@ -3,9 +3,9 @@ package cli
 import (
 	"context"
 	"errors"
-	"path/filepath"
 
 	"github.com/ByteTrue/byspace/internal/daemon"
+	"github.com/ByteTrue/byspace/internal/local"
 )
 
 func runScript(ctx context.Context, o options) (result, error) {
@@ -32,7 +32,7 @@ func runScript(ctx context.Context, o options) (result, error) {
 		}
 	}
 	if r.WorkspaceID == "" {
-		p, e := filepath.Abs(r.Cwd)
+		p, e := local.SelectedDirectory(r.Cwd)
 		if e != nil {
 			return nil, e
 		}
