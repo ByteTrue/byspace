@@ -51,10 +51,6 @@ vi.stubGlobal("React", React);
 vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 
 const NOOP = () => {};
-const recordedPluginRoutes: PluginNavigationRoute[] = [];
-const RECORD_PLUGIN_ROUTE = (route: PluginNavigationRoute) => {
-  recordedPluginRoutes.push(route);
-};
 const FLOATING_SAFE_AREA = { top: 44, right: 0, bottom: 34, left: 0 };
 const FAKE_COMPACT_HEADER_STYLE = { height: 44 + 8 + 56 } as const;
 const FAKE_COMPACT_HEADER = <View style={FAKE_COMPACT_HEADER_STYLE} testID="fake-compact-header" />;

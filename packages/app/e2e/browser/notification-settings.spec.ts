@@ -2,7 +2,6 @@ import { expect, test } from "../support/fixtures";
 import { gotoAppShell, openSettings } from "../support/helpers/app";
 import {
   clearRecordedBrowserNotifications,
-  clickRecordedBrowserNotification,
   expectDefaultNotificationSettings,
   expectNotificationSubControlsDisabled,
   expectNotificationSwitchState,
@@ -13,7 +12,7 @@ import {
   reloadAndWaitForDevicePresence,
   setNotificationSwitch,
 } from "../support/helpers/notification-settings";
-import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
+
 import { seedWorkspace, type SeedDaemonClient } from "../support/helpers/seed-client";
 
 const FAST_FINISHED_PROMPT =

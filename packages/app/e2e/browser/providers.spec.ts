@@ -124,18 +124,6 @@ const CUSTOM_PROVIDER = {
   installGuide: "https://junie.jetbrains.com/docs/junie-cli-acp.html",
 } as const;
 
-const MOCK = { id: "mock", name: "Mock Load Test" } as const;
-// A custom command that is not installed: its row has no Enabled switch.
-const ROW_CUSTOM = { id: "row-custom", name: "Row custom", command: "row-custom-missing" } as const;
-const ROW_COPY = { id: "codex-row-copy", name: "Row copy" } as const;
-const ROW_RENAMED = { id: ROW_COPY.id, name: "Row renamed" } as const;
-
-const PLUGIN_PROVIDER = {
-  id: "direct-example",
-  name: "Direct provider example",
-  pluginId: "provider-direct-example",
-} as const;
-
 const DRAGGABLE = [
   { id: "drag-alpha", name: "Drag Alpha" },
   { id: "drag-bravo", name: "Drag Bravo" },
@@ -144,15 +132,12 @@ const DRAGGABLE = [
 // A plugin may register an ID with a dot; config.json refuses one.
 const DOTTED_PROVIDER = { id: "vendor.agent", name: "Vendor agent" } as const;
 const INSTANCE_ID = "claude-work";
-const CUSTOM_COMMAND_ID = "my-agent";
 const INSTANCE_SECRET = "sk-e2e-instance-secret";
 const IN_FLIGHT_MODEL_ID = "in-flight-model";
 const MOBILE_VIEWPORT = { width: 390, height: 844 };
 const MISSING_NOTICE = '[data-testid="provider-detail-missing"]';
 const CONFIG_RESPONSE = "set_daemon_config_response";
 const REFRESH_RESPONSE = "refresh_providers_snapshot_response";
-const SNAPSHOT_UPDATE = "providers_snapshot_update";
-const SNAPSHOT_RESPONSE = "get_providers_snapshot_response";
 
 interface ProviderRemovalDaemonClient {
   connect(): Promise<void>;

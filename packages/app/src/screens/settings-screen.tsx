@@ -1,6 +1,6 @@
 import { AppearanceText as Text } from "@/appearance/text";
 import { useAddHost } from "@/hosts/add-host";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { Alert, ScrollView, View, type ViewStyle } from "react-native";
 import { Redirect, useRouter, type Href } from "expo-router";
@@ -16,7 +16,6 @@ import {
   SettingsDetailRow,
   SettingsRow,
   SettingsSection,
-  SettingsSwitch,
 } from "@/components/settings";
 import { SettingsListAndItem, useIsSettingsSplit } from "@/components/settings/list-and-item";
 import {
@@ -48,10 +47,10 @@ import {
 import { EditorSection } from "@/screens/settings/editor-section";
 import { supportsVimKeybindings } from "@/file-panels/source/editor/capabilities";
 import { FilesSection } from "@/screens/settings/files-section";
-import { AdaptiveModalSheet, type SheetHeader } from "@/components/adaptive-modal-sheet";
+
 import { Button } from "@/components/ui/button";
 import { ProgressBar } from "@/components/ui/progress-bar";
-import { Switch } from "@/components/ui/switch";
+
 import { CommunityLinks } from "@/components/community-links";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu";
@@ -1300,8 +1299,6 @@ const styles = StyleSheet.create((theme) => ({
     gap: theme.spacing[2],
   },
 }));
-
-const FLEX_1_STYLE = { flex: 1 } as const;
 // A compact list screen only scrolls vertically, so allow vertical browser
 // panning while leaving horizontal edge swipes to MobileGestureWrapper on web.
 const COMPACT_LIST_TOUCH_STYLE = isWeb

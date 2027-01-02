@@ -9,14 +9,13 @@ import { useComposerEditingSession } from "@/composer/editing-session";
 import { useComposerPromptLanguage } from "@/hooks/use-agent-autocomplete";
 import { PromptEditor, type PromptEditorProps, type PromptLanguage } from "@/rich-text";
 import { HostRuntimeStore, HostRuntimeStoreProvider } from "@/runtime/host-runtime";
-import { useSessionStore, type WorkspaceDescriptor } from "@/stores/session-store";
+import { useSessionStore } from "@/stores/session-store";
 import {
   connectHostRuntime,
   createConnectedHostClient,
   createHostConnection,
 } from "@/test/connected-host";
-import { createTestIdleAgent } from "@/test/agent";
-import { seedSessionWorkspaces } from "@/test/seed-session";
+
 import {
   AgentCommandsProvider,
   useAutocompleteCommands,
@@ -112,14 +111,11 @@ interface Scene {
 const runtimes: HostRuntimeStore[] = [];
 /** Each language a probe rendered with, by the probe's name. */
 let rendered: Array<{ by: string; language: PromptLanguage }> = [];
-/** The plugin commands the composer last offered in its menu. */
-let offered: string[] = [];
 let listed: { names: string; language: PromptLanguage } | null = null;
 
 beforeEach(() => {
   vi.stubGlobal("React", React);
   rendered = [];
-  offered = [];
   listed = null;
 });
 
@@ -257,7 +253,6 @@ function ComposerPrompt({
     pluginClientSlashCommands,
     listCommands: true,
   });
-  offered = pluginClientSlashCommands.map((command) => command.name);
   return <Prompt name="composer" text={text} prompt={prompt} />;
 }
 

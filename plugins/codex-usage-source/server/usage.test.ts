@@ -913,31 +913,3 @@ test("configured pi session scopes without a selected model discover tilde PI_CO
     await rm(home, { recursive: true, force: true });
   }
 });
-
-function jwt(payload: Record<string, unknown>): string {
-  return `header.${Buffer.from(JSON.stringify(payload)).toString("base64url")}.signature`;
-}
-
-function seatToken(input: {
-  accountId: string;
-  userId: string;
-  email?: string;
-  extra?: Record<string, unknown>;
-}): string {
-  return jwt({
-    "https://api.openai.com/auth": {
-      chatgpt_account_id: input.accountId,
-      chatgpt_user_id: input.userId,
-    },
-    ...(input.email ? { "https://api.openai.com/profile": { email: input.email } } : {}),
-    ...input.extra,
-  });
-}
-
-async function writeCodexAuth(
-  dir: string,
-  tokens: { access_token: string; account_id?: string; id_token?: string },
-) {
-  await mkdir(dir, { recursive: true });
-  await writeFile(join(dir, "auth.json"), JSON.stringify({ tokens }));
-}

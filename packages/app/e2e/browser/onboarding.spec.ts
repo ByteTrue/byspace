@@ -41,9 +41,6 @@ import { seedWorkspace } from "../support/helpers/seed-client";
 import { openSettingsHostSection } from "../support/helpers/settings";
 import { createTempDirectory, createTempGitRepo } from "../support/helpers/workspace";
 
-// Midnight's muted foreground (#9a9db0), which the step description is drawn in.
-const MIDNIGHT_MUTED_FOREGROUND = "rgb(154, 157, 176)";
-
 test("a new user follows the OS between Light and pure black", async ({ page }, testInfo) => {
   const host = await startSetupHost("system-theme");
 

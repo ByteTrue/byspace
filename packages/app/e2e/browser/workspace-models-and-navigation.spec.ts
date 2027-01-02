@@ -1,18 +1,10 @@
-import type { ChildProcess } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import net from "node:net";
-import { tmpdir } from "node:os";
-import path from "node:path";
-import type { FormPreferences } from "@/create-agent-preferences/preferences";
 import {
   buildHostAgentDetailRoute,
   buildHostWorkspaceOpenRoute,
   buildHostWorkspaceRoute,
-  decodeWorkspaceIdFromPathSegment,
 } from "@/utils/host-routes";
 import { expect, test, type Page } from "../support/fixtures";
-import { blockDeveloperDaemon } from "../support/helpers/developer-daemon";
+
 import { gotoAppShell, openSettings, selectModel } from "../support/helpers/app";
 import {
   createMockIdleAgent,
@@ -34,9 +26,9 @@ import {
   expectComposerVisible,
   submitMessage,
 } from "../support/helpers/composer";
-import { loadDaemonClientConstructor } from "../support/helpers/daemon-client-loader";
+
 import { daemonWsRoutePattern } from "../support/helpers/daemon-port";
-import { buildSeededHost } from "../support/helpers/daemon-registry";
+
 import { installDaemonWebSocketGate } from "../support/helpers/daemon-websocket-gate";
 import {
   beginWorkspaceRouteObservation,
@@ -61,10 +53,7 @@ import {
   submitNewWorkspacePrompt,
   archiveWorkspaceFromDaemon,
 } from "../support/helpers/new-workspace";
-import {
-  createNodeWebSocketFactory,
-  type NodeWebSocketFactory,
-} from "../support/helpers/node-ws-factory";
+
 import {
   readReactRenders,
   recordReactRenders,
@@ -109,8 +98,6 @@ import {
 
 const DISABLE_DEFAULT_SEED_ONCE_KEY = "@byspace:e2e-disable-default-seed-once";
 const SEED_NONCE_KEY = "@byspace:e2e-seed-nonce";
-const LEGACY_AGENT_ID = "10000000-0000-4000-8000-000000000001";
-const RESTART_SERVER_ID = `srv_restart_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
 
 type NewWorkspaceDaemonClient = Awaited<ReturnType<typeof connectNewWorkspaceDaemonClient>>;
 type WorkspaceIndicator =
@@ -128,55 +115,6 @@ interface CreatedAgentAssertion {
   cwd: string;
   modeId: string | null;
   model: string | null;
-}
-
-interface RestartDaemonClient {
-  connect(): Promise<void>;
-  close(): Promise<void>;
-  fetchWorkspaces(): Promise<{
-    entries: Array<{
-      id: string;
-      name: string;
-      status: string;
-      workspaceDirectory: string;
-      projectId: string;
-    }>;
-  }>;
-  listProjects(): Promise<{
-    projects: Array<{ projectId: string; projectKey?: string }>;
-  }>;
-  fetchAgents(options?: { scope?: "active" }): Promise<{
-    entries: Array<{
-      agent: {
-        id: string;
-        workspaceId?: string;
-        status: string;
-      };
-    }>;
-  }>;
-}
-
-interface RestartDaemonClientConfig {
-  url: string;
-  clientId: string;
-  clientType: "cli";
-  appVersion: string;
-  webSocketFactory: NodeWebSocketFactory;
-}
-
-interface SeededRestartHome {
-  paseoHome: string;
-  cwd: string;
-  projectId: string;
-  projectDisplayName: string;
-  workspaceA: string;
-  workspaceB: string;
-  cleanup(): void;
-}
-
-interface StartedDaemon {
-  port: number;
-  close(): Promise<void>;
 }
 
 async function openNewAgentTab(page: Page): Promise<void> {
@@ -454,226 +392,6 @@ async function assertSameDirectoryIndicatorIsolation(
   });
 }
 
-function projectDirNameFromCwd(cwd: string): string {
-  const { root } = path.win32.parse(cwd);
-  const withoutRoot = cwd.slice(root.length).replace(/[\\/]+$/, "");
-  const sanitizedRoot = root.replace(/[:\\/]+/g, "-").replace(/^-+|-+$/g, "");
-  const prefix = sanitizedRoot ? `${sanitizedRoot}-` : "";
-  if (!withoutRoot) {
-    return sanitizedRoot || "root";
-  }
-  return prefix + withoutRoot.replace(/[\\/]+/g, "-");
-}
-
-async function seedRestartHome(): Promise<SeededRestartHome> {
-  const paseoHome = mkdtempSync(path.join(tmpdir(), "paseo-playwright-restart-home-"));
-  const cwd = mkdtempSync(path.join(tmpdir(), "paseo-playwright-restart-cwd-"));
-  const projectsDir = path.join(paseoHome, "projects");
-  const agentDir = path.join(paseoHome, "agents", projectDirNameFromCwd(cwd));
-  mkdirSync(projectsDir, { recursive: true });
-  mkdirSync(agentDir, { recursive: true });
-
-  const projectDisplayName = path.basename(cwd);
-  const project = {
-    projectId: `prj_restart_${randomUUID().slice(0, 8)}`,
-    rootPath: cwd,
-    kind: "non_git",
-    displayName: projectDisplayName,
-    customName: null,
-    createdAt: "2026-03-01T00:00:00.000Z",
-    updatedAt: "2026-03-01T00:00:00.000Z",
-    archivedAt: null,
-  };
-  const workspaceA = {
-    workspaceId: "wks_restart_a",
-    projectId: project.projectId,
-    cwd,
-    kind: "directory",
-    displayName: "Original restart workspace",
-    title: null,
-    branch: null,
-    createdAt: "2026-03-01T00:00:00.000Z",
-    updatedAt: "2026-03-01T00:00:00.000Z",
-    archivedAt: null,
-  };
-  const workspaceB = {
-    workspaceId: "wks_restart_b",
-    projectId: project.projectId,
-    cwd,
-    kind: "directory",
-    displayName: "Restart sibling workspace",
-    title: null,
-    branch: null,
-    createdAt: "2026-03-02T00:00:00.000Z",
-    updatedAt: "2026-03-02T00:00:00.000Z",
-    archivedAt: null,
-  };
-
-  writeFileSync(path.join(projectsDir, "projects.json"), JSON.stringify([project]));
-  writeFileSync(
-    path.join(projectsDir, "workspaces.json"),
-    JSON.stringify([workspaceA, workspaceB]),
-  );
-  writeFileSync(
-    path.join(agentDir, `${LEGACY_AGENT_ID}.json`),
-    JSON.stringify({
-      id: LEGACY_AGENT_ID,
-      provider: "codex",
-      cwd,
-      createdAt: "2026-03-01T12:00:00.000Z",
-      updatedAt: "2026-03-01T12:00:00.000Z",
-      lastActivityAt: "2026-03-01T12:00:00.000Z",
-      lastUserMessageAt: null,
-      title: "Legacy cwd-only running agent",
-      labels: {},
-      lastStatus: "running",
-      lastModeId: "default",
-      config: null,
-      runtimeInfo: { provider: "codex", sessionId: null },
-      persistence: null,
-      archivedAt: null,
-    }),
-  );
-
-  return {
-    paseoHome,
-    cwd,
-    projectId: project.projectId,
-    projectDisplayName,
-    workspaceA: workspaceA.workspaceId,
-    workspaceB: workspaceB.workspaceId,
-    cleanup: () => {
-      rmSync(paseoHome, { recursive: true, force: true });
-      rmSync(cwd, { recursive: true, force: true });
-    },
-  };
-}
-
-async function getAvailablePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const server = net.createServer();
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      const address = server.address();
-      if (!address || typeof address === "string") {
-        server.close(() => reject(new Error("Failed to acquire port")));
-        return;
-      }
-      server.close(() => resolve(address.port));
-    });
-  });
-}
-
-async function waitForServer(port: number, child: ChildProcess): Promise<void> {
-  const startedAt = Date.now();
-  let lastConnectionError: unknown = null;
-  while (Date.now() - startedAt < 90_000) {
-    if (child.exitCode !== null || child.signalCode !== null) {
-      throw new Error(
-        `Restart test daemon exited before listening (code ${String(child.exitCode)}, signal ${String(child.signalCode)}).`,
-      );
-    }
-    try {
-      await new Promise<void>((resolve, reject) => {
-        const socket = net.connect(port, "127.0.0.1", () => {
-          socket.end();
-          resolve();
-        });
-        socket.setTimeout(1000, () => {
-          socket.destroy();
-          reject(new Error(`Connection timed out to daemon port ${port}`));
-        });
-        socket.on("error", reject);
-      });
-      return;
-    } catch (error) {
-      lastConnectionError = error;
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
-  }
-  throw new Error(
-    `Restart test daemon did not listen on ${port}. Last error: ${
-      lastConnectionError instanceof Error
-        ? lastConnectionError.message
-        : String(lastConnectionError)
-    }`,
-  );
-}
-
-function loadAppVersion(): string {
-  const packageJson = JSON.parse(
-    readFileSync(path.resolve(__dirname, "../../package.json"), "utf8"),
-  ) as { version?: unknown };
-  if (typeof packageJson.version !== "string" || packageJson.version.length === 0) {
-    throw new Error("Missing app package version");
-  }
-  return packageJson.version;
-}
-
-async function connectRestartDaemonClient(port: number): Promise<RestartDaemonClient> {
-  const DaemonClient = await loadDaemonClientConstructor<
-    RestartDaemonClientConfig,
-    RestartDaemonClient
-  >();
-  const client = new DaemonClient({
-    url: `ws://127.0.0.1:${port}/ws`,
-    clientId: `restart-playwright-${randomUUID()}`,
-    clientType: "cli",
-    appVersion: loadAppVersion(),
-    webSocketFactory: createNodeWebSocketFactory(),
-  });
-  await client.connect();
-  return client;
-}
-
-async function seedBrowserForDaemon(page: Page, input: { serverId: string; port: number }) {
-  await blockDeveloperDaemon(page);
-  await page.route(
-    "**/*",
-    async (route) => {
-      await route.fulfill({
-        status: 200,
-        contentType: "text/html",
-        body: "<!doctype html><html><body>storage seed</body></html>",
-      });
-    },
-    { times: 1 },
-  );
-  await page.goto("/");
-
-  const host = buildSeededHost({
-    serverId: input.serverId,
-    endpoint: `127.0.0.1:${input.port}`,
-    label: "restart daemon",
-    nowIso: new Date().toISOString(),
-  });
-  await page.evaluate(
-    ({ daemon, preferences }) => {
-      localStorage.setItem("@byspace:e2e", "1");
-      localStorage.setItem("@byspace:daemon-registry", JSON.stringify([daemon]));
-      localStorage.removeItem("@byspace:settings");
-      localStorage.setItem("@byspace:create-agent-preferences", JSON.stringify(preferences));
-    },
-    {
-      daemon: host,
-      preferences: {
-        provider: "codex",
-        providerPreferences: {
-          codex: {
-            model: "gpt-5.4-mini",
-            thinkingByModel: { "gpt-5.4-mini": "low" },
-          },
-        },
-      } satisfies FormPreferences,
-    },
-  );
-}
-
-async function fetchLegacyAgent(client: RestartDaemonClient) {
-  const agents = await client.fetchAgents({ scope: "active" });
-  return agents.entries.find((entry) => entry.agent.id === LEGACY_AGENT_ID)?.agent ?? null;
-}
-
 function observePortWebSocketClose(page: Page, port: number): () => Promise<void> {
   let closedPromise: Promise<void> | null = null;
   page.on("websocket", (socket) => {
@@ -695,15 +413,6 @@ async function waitForTwoAnimationFrames(page: Page): Promise<void> {
   await page.evaluate(
     () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
   );
-}
-
-function parseWorkspaceIdFromPageUrl(page: Page, serverId: string): string | null {
-  const pathname = new URL(page.url()).pathname;
-  const match = pathname.match(
-    new RegExp(`^/h/${serverId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/workspace/([^/?#]+)`),
-  );
-  if (!match?.[1]) return null;
-  return decodeWorkspaceIdFromPathSegment(match[1]);
 }
 
 async function observeNoLoadingWorkspacePane(page: Page): Promise<() => Promise<void>> {

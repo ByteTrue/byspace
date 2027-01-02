@@ -1,4 +1,3 @@
-import appPackage from "../../package.json";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, useLayoutEffect, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -15,24 +14,6 @@ import { useThemeOptions } from "./theme-options";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
-async function setHostProfiles(serverIds: readonly string[]): Promise<void> {
-  const store = getHostRuntimeStore();
-  for (const host of store.getHosts()) {
-    if (!serverIds.includes(host.serverId)) {
-      await store.removeHost(host.serverId);
-    }
-  }
-  for (const [index, serverId] of serverIds.entries()) {
-    if (!store.getHosts().some((host) => host.serverId === serverId)) {
-      await store.upsertConnectionFromListen({
-        serverId,
-        hostname: serverId,
-        listenAddress: `127.0.0.1:${59990 + index}`,
-      });
-    }
-  }
-}
-
 interface ProbeSnapshot {
   selectedServerId: string | null;
   selectedSwatch: string | null;
@@ -44,10 +25,9 @@ interface ProbeSnapshot {
 let latestProbe: ProbeSnapshot | null = null;
 const recordedSelections: Array<{ serverId: string | null; swatch: string | null }> = [];
 let selectBuiltInFn: ((id: string) => void) | null = null;
-let resetSettingsFn: (() => Promise<void>) | null = null;
 
 function Probe() {
-  const { settings, resetSettings } = useAppSettings();
+  const { settings } = useAppSettings();
   const { selected } = useContributedThemes();
   const options = useThemeOptions();
   const systemOption = options.find((option) => option.id === "system");
@@ -68,7 +48,6 @@ function Probe() {
     if (!option) throw new Error(`No "${id}" theme in the picker`);
     option.select();
   };
-  resetSettingsFn = resetSettings;
   return null;
 }
 
@@ -119,7 +98,6 @@ afterEach(async () => {
   latestProbe = null;
   recordedSelections.length = 0;
   selectBuiltInFn = null;
-  resetSettingsFn = null;
   for (const host of getHostRuntimeStore().getHosts()) {
     await getHostRuntimeStore().removeHost(host.serverId);
   }

@@ -1,5 +1,3 @@
-import { createMemoryDeviceKeyStore } from "@byspace/client";
-import { createHostClient } from "@byspace/client/node";
 import { expect, type Locator, type Page } from "@playwright/test";
 import type { ClientRequestRouteHandle, DaemonWebSocketGate } from "./daemon-websocket-gate";
 import { runBuiltCli, type IsolatedHostDaemon } from "./isolated-host-daemon";
@@ -300,22 +298,6 @@ export async function expectStaysSignedIn(
     await expect(card.getByText(name, { exact: true })).toBeVisible();
     await expect(card.getByText(how, { exact: true })).toBeVisible();
   }
-}
-
-async function signInDevice(
-  daemon: IsolatedHostDaemon,
-  { device, invite }: { device: string; invite: string },
-) {
-  const client = createHostClient(`127.0.0.1:${daemon.port}`, {
-    clientId: `cid_e2e_invited_${device.replace(/\W+/g, "_")}`,
-    clientType: "mobile",
-    clientInfo: { name: device },
-    invite,
-    deviceKeyStore: createMemoryDeviceKeyStore(),
-    reconnect: { enabled: false },
-  });
-  await client.connect();
-  return client;
 }
 
 export async function expectDisconnectedByAccessControl(

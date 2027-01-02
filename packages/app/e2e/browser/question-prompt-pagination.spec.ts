@@ -1,5 +1,5 @@
 import { expect, type BrowserContext, type Locator, type Page } from "@playwright/test";
-import { z } from "zod";
+
 import { test } from "../support/fixtures";
 import { openAgentChat, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
 import {
@@ -340,31 +340,3 @@ test.describe("Question prompt pagination", () => {
     }
   });
 });
-
-const questionDaemonMessage = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("ready"), port: z.number(), serverId: z.string() }),
-  z.object({
-    type: z.literal("attempt"),
-    requestId: z.string(),
-    response: z.unknown(),
-    sessionId: z.string(),
-  }),
-  z.object({
-    type: z.literal("resolved"),
-    requestId: z.string(),
-    response: z.unknown(),
-    sessionId: z.string(),
-    pendingRequestIds: z.array(z.string()),
-  }),
-  z.object({ type: z.literal("error"), error: z.string() }),
-]);
-
-type QuestionResponseAttempt = Extract<z.infer<typeof questionDaemonMessage>, { type: "attempt" }>;
-
-type QuestionResolution = Extract<z.infer<typeof questionDaemonMessage>, { type: "resolved" }>;
-
-interface QuestionRetryControl {
-  attempts: QuestionResponseAttempt[];
-  resolutions: QuestionResolution[];
-  releaseFirstResponse(): void;
-}

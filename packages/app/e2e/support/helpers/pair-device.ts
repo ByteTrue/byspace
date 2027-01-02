@@ -8,12 +8,6 @@ import { connectDaemonClient } from "./daemon-client-loader";
 import { decodeWsTextFrame, parseWsJsonFrame } from "./ws-frames";
 import { parseConnectionOfferFromUrl } from "@getpaseo/protocol/connection-offer";
 
-interface PairingHostInput {
-  serverId: string;
-  label: string;
-  endpoint: string;
-}
-
 export async function expectConnectedClientRow(
   page: Page,
   title: string | RegExp,
