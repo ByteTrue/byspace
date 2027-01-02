@@ -74,7 +74,7 @@ describe("docs products", () => {
       "Installation",
       "Features",
       "  Workspaces",
-      "  BySpace 本机 Worktree",
+      "  Local worktrees in BySpace",
       "  Git worktrees",
       "  Providers",
       "    Antigravity",
@@ -166,6 +166,7 @@ describe("docs products", () => {
   });
 
   it("names every sidebar section in Chinese", () => {
+    expect(outline(sidebar("core", "zh-CN"))).toContain("  BySpace 本机 Worktree");
     const t = getTranslator("zh-CN");
     const unnamed = categoryLabels("en").filter(
       (label) => !t(`docs.categories.${label}`, { defaultValue: "" }),
