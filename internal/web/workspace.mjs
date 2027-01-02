@@ -272,7 +272,9 @@ for (const scenario of compactOnly ? ["plain"] : preferencesOnly ? ["git"] : usa
         await expect(card.getByText(text, { exact: true })).toBeVisible();
       }
       await expect(card).toContainText("resets in");
-      await expect(ui("usage-card")).toContainText("This host cannot query OpenRouter usage");
+      await expect(ui("usage-card")).toContainText(
+        "No usage authorization configured. Set BYSPACE_USAGE_OPENROUTER_HOST_TOKEN on the host and restart.",
+      );
       const fetched = () => cli("usage", "inspect", quota.id).fetchedAt;
       const before = fetched();
       await card.getByTestId("usage-refresh").click();
@@ -293,9 +295,8 @@ for (const scenario of compactOnly ? ["plain"] : preferencesOnly ? ["git"] : usa
       writeFileSync(path.join(home, "fixture-signed-out"), "");
       await card.getByTestId("usage-refresh").click();
       await expect(ui("usage-card")).toContainText(
-        "Not signed in to Codex in this BySpace profile",
+        "Not signed in to Codex. Run byspace provider login codex on this host.",
       );
-      await expect(ui("usage-card")).toContainText("byspace provider login codex");
       await expect(ui("usage-card")).not.toContainText("1,234");
       console.log("PASS synthetic signed-out profile with no stale balance");
       console.log(
