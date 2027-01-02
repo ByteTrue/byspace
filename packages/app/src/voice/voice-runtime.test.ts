@@ -321,6 +321,24 @@ describe("voice runtime", () => {
     resolvePlay(0.1);
   });
 
+  it("plays successive standalone replies from hosts without chunk metadata", async () => {
+    const adapter = createSessionAdapter();
+    const { runtime } = createRuntime();
+    runtime.registerSession(adapter);
+    await runtime.startVoice("server-1", "agent-1");
+    for (const id of ["first", "second"]) {
+      runtime.handleAudioOutput("server-1", {
+        id,
+        isVoiceMode: true,
+        format: "pcm",
+        audio: "AAECAw==",
+      });
+    }
+    await vi.waitFor(() => {
+      expect(vi.mocked(adapter.audioPlayed).mock.calls).toEqual([["first"], ["second"]]);
+    });
+  });
+
   it("does not play the thinking tone in the gap between two segments of one reply", async () => {
     const adapter = createSessionAdapter();
     const engine = createAudioEngineMock();

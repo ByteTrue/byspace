@@ -161,8 +161,12 @@ func TestSpeechVoice(t *testing.T) {
 			if m["type"] != kind {
 				t.Fatal(m)
 			}
-			if kind == "audio_output" && m["payload"].(record)["audio"] != "AAECAw==" {
-				t.Fatal(m)
+			if kind == "audio_output" {
+				p := m["payload"].(record)
+				group, _ := p["groupId"].(string)
+				if p["audio"] != "AAECAw==" || group == "" || p["id"] != group+":0" || p["chunkIndex"] != float64(0) || p["isLastChunk"] != true {
+					t.Fatal("expected one complete playback group", m)
+				}
 			}
 		}
 		send(t, c, record{"type": "session", "message": record{"type": "abort_request"}})

@@ -711,7 +711,9 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
         chunkIndex,
         source: toPlaybackSource(decoded, payload.format),
       });
-      if (payload.isLastChunk) {
+      // Older hosts sent a whole utterance without any grouping fields.
+      const standalone = payload.groupId === undefined && payload.chunkIndex === undefined;
+      if (payload.isLastChunk ?? standalone) {
         group.finalChunkIndex = chunkIndex;
       }
 

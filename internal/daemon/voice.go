@@ -241,8 +241,12 @@ func (t *voiceTurn) speak(m codexMessage, text string) bool {
 			t.run.toolReply(m, nil, message)
 			return
 		}
-		t.playing = newAgentID()
-		v.p.emit("audio_output", result{"id": t.playing, "audio": base64.StdEncoding.EncodeToString(audio), "format": format, "isVoiceMode": true})
+		group := newAgentID()
+		t.playing = group + ":0"
+		v.p.emit("audio_output", result{
+			"id": t.playing, "groupId": group, "chunkIndex": 0, "isLastChunk": true,
+			"audio": base64.StdEncoding.EncodeToString(audio), "format": format, "isVoiceMode": true,
+		})
 		t.run.toolReply(m, result{"success": true}, "")
 	}()
 	return true
