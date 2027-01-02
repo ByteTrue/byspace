@@ -122,7 +122,7 @@ export interface NewWorkspaceFormProps {
     actionFor: Record<RefList, RefAction>;
     onActionChange: (list: RefList, action: RefAction) => void;
     /** Whether the host lets the user pick the action; otherwise each list keeps its default. */
-    canChooseAction: boolean;
+    canChooseAction: Record<RefList, boolean>;
     /** Selects the forge's change-request words, such as "Merge requests" on GitLab. */
     changeRequestContext: "mr" | undefined;
   };
@@ -341,7 +341,7 @@ function useRefPicker(base: NewWorkspaceFormProps["base"], isPending: boolean) {
         onListChange={setList}
         action={action}
         onActionChange={handleActionChange}
-        canChooseAction={base.canChooseAction}
+        canChooseAction={base.canChooseAction[list]}
         changeRequestContext={context}
       />
     ),

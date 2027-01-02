@@ -56,8 +56,8 @@ export interface SetupInputs {
   placement: SetupPlacement;
   canCreateWorktree: boolean;
   supportsMetadata: boolean;
-  /** Whether the host can branch off a pull request, so the user may pick either action. */
-  supportsRefActions: boolean;
+  /** Some hosts support branch checkout without change request actions. */
+  supportsRefActions: boolean | "branches";
   /** The project's git worktrees, the project directory's own among them. */
   worktrees: readonly CheckoutWorktree[];
 }
@@ -133,13 +133,22 @@ export interface SetupEffects {
   syncBaseAttachment(item: PickerItem): void;
 }
 
+export function canChooseRefAction(
+  support: SetupInputs["supportsRefActions"],
+  kind: RefKind,
+): boolean {
+  return support === true || (support === "branches" && kind === "branch");
+}
+
 /** The action a pick of `kind` takes: the user's switch, on a host that allows one, else the default. */
 export function refActionOf(input: {
   refActions: SetupState["refActions"];
-  supportsRefActions: boolean;
+  supportsRefActions: SetupInputs["supportsRefActions"];
   kind: RefKind;
 }): RefAction {
-  const chosen = input.supportsRefActions ? input.refActions[input.kind] : undefined;
+  const chosen = canChooseRefAction(input.supportsRefActions, input.kind)
+    ? input.refActions[input.kind]
+    : undefined;
   return chosen ?? DEFAULT_REF_ACTION[input.kind];
 }
 
@@ -154,7 +163,7 @@ export function placementKeyOf(
     workingDirectory: string | null;
     /** What a new worktree starts from: the user's pick, else the default. */
     baseItem: PickerItem | null;
-    supportsRefActions: boolean;
+    supportsRefActions: SetupInputs["supportsRefActions"];
   },
 ): string {
   if (!screen.createsWorktree) {

@@ -306,6 +306,23 @@ describe("New workspace isolation and ref actions", () => {
     expect(setup.checkoutRequestFor(PULL_REQUEST)?.action).toBe("branch-off");
   });
 
+  it("offers branch checkout independently of change request support", () => {
+    const setup = createNewWorkspaceSetup(
+      { ...WITH_WORKTREES, supportsRefActions: "branches" },
+      recordingEffects().effects,
+    );
+    setup.chooseRefAction("branch", "checkout");
+    setup.chooseRefAction("github-pr", "branch-off");
+    expect(setup.checkoutRequestFor(branchItem("refs/heads/release"))).toEqual({
+      action: "checkout",
+      refName: "release",
+    });
+    expect(setup.checkoutRequestFor(PULL_REQUEST)?.action).toBe("checkout");
+    expect(() => setup.checkoutRequestFor(branchItem("refs/heads/main"))).toThrow(
+      BranchInWorktreeError,
+    );
+  });
+
   it("keeps the default actions on a host that cannot branch off a pull request", () => {
     const setup = createNewWorkspaceSetup(
       { ...WITH_WORKTREES, supportsRefActions: false },

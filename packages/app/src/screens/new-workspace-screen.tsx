@@ -122,6 +122,7 @@ import {
 } from "@/plugins/new-workspace-items";
 import {
   BranchInWorktreeError,
+  canChooseRefAction,
   createNewWorkspaceSetup,
   placementKeyOf,
   refActionOf,
@@ -166,6 +167,12 @@ import {
   useIsSlotSubmissionInFlight,
 } from "./new-workspace/in-flight-submissions";
 import { useNewWorkspaceScreenPresence } from "./new-workspace/screen-presence";
+
+function useRefActionSupport(serverId: string | null): SetupInputs["supportsRefActions"] {
+  const all = useHostFeature(serverId, "worktreeRefActions");
+  const branches = useHostFeature(serverId, "worktreeBranchActions");
+  return all || (branches ? "branches" : false);
+}
 
 function useIsNewWorkspaceDraftHandoffActive(input: {
   draftId: string | undefined;
@@ -1065,7 +1072,7 @@ export function NewWorkspaceScreen({
   const dispatchPickerSelection = setup.dispatchPicker;
   const setupState = useNewWorkspaceSetupState(setup);
   const selectedItem = setupState.pickerSelection.selectedItem;
-  const supportsRefActions = useHostFeature(selectedServerId, "worktreeRefActions");
+  const supportsRefActions = useRefActionSupport(selectedServerId);
   const { refActions } = setupState;
   const refActionFor = useMemo(
     () => ({
@@ -1648,7 +1655,10 @@ export function NewWorkspaceScreen({
       worktrees: projectWorktrees,
       actionFor: refActionFor,
       onActionChange: setup.chooseRefAction,
-      canChooseAction: supportsRefActions,
+      canChooseAction: {
+        branch: canChooseRefAction(supportsRefActions, "branch"),
+        "github-pr": canChooseRefAction(supportsRefActions, "github-pr"),
+      },
       changeRequestContext,
     },
     launch: {
@@ -1788,7 +1798,7 @@ function usePluginSetup(input: {
     () => (projectId && projectName ? { id: projectId, name: projectName } : null),
     [projectId, projectName],
   );
-  const supportsRefActions = useHostFeature(serverId, "worktreeRefActions");
+  const supportsRefActions = useRefActionSupport(serverId);
   const inputs: SetupInputs = {
     serverId,
     locked,
