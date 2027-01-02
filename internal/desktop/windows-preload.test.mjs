@@ -44,6 +44,8 @@ function desktop(runtime = {}, Notification) {
   runInNewContext(source.replace('import("/wails/runtime.js")', "Promise.resolve(runtime)"), {
     runtime,
     Notification,
+    setTimeout,
+    clearTimeout,
     window,
     document: { addEventListener },
     location: { origin: "http://wails.localhost" },
@@ -128,6 +130,41 @@ test("Windows zoom keys follow capture in the sending window only", async () => 
   assert.deepEqual(b.captureStates, []);
 });
 
+test("Windows waits for notification display and reports asynchronous errors", async () => {
+  for (const outcome of ["error", "show", "close"]) {
+    let notice;
+    class Notice extends EventTarget {
+      static permission = "granted";
+      constructor() {
+        super();
+        notice = this;
+      }
+    }
+    const { host } = desktop({}, Notice);
+    let result;
+    const sent = host.notification.sendNotification("Test").then((value) => {
+      result = value;
+    });
+    await settle();
+    assert.equal(result, undefined);
+    notice.dispatchEvent(new Event(outcome));
+    await sent;
+    assert.equal(result, outcome === "show");
+  }
+});
+
+test("Windows times out when the notification never reports delivery", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  class SilentNotice extends EventTarget {
+    static permission = "granted";
+  }
+  const { host } = desktop({}, SilentNotice);
+  const sent = host.notification.sendNotification("Test");
+  await settle();
+  t.mock.timers.tick(5000);
+  assert.equal(await sent, false);
+});
+
 test("Windows notification restores only its originating window on trusted click", async () => {
   const calls = [];
   const shown = [];
@@ -138,9 +175,9 @@ test("Windows notification restores only its originating window on trusted click
       shown.push(this);
     }
     addEventListener(type, fn, options) {
-      assert.equal(type, "click");
       assert.equal(options.once, true);
-      this.click = fn;
+      if (type === "show") queueMicrotask(fn);
+      if (type === "click") this.click = fn;
     }
   }
   let minimized = true;

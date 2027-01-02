@@ -419,7 +419,23 @@
           },
           { once: true },
         );
-        return true;
+        if (platform !== "windows") return true;
+        // WebView2 may reject a notification after its constructor returns.
+        // A successful handoff still says nothing about a user clicking it.
+        const waitForDelivery = (resolve) => {
+          let settled = false;
+          const timeout = setTimeout(() => finish(false), 5000);
+          const finish = (shown) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timeout);
+            resolve(shown);
+          };
+          notification.addEventListener("show", () => finish(true), { once: true });
+          notification.addEventListener("error", () => finish(false), { once: true });
+          notification.addEventListener("close", () => finish(false), { once: true });
+        };
+        return new Promise(waitForDelivery);
       },
     },
     opener: { openUrl: (url) => invoke("openUrl", { url }) },
