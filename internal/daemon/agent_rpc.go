@@ -26,7 +26,7 @@ func (a *access) agentList(r agentRead) (result, error) {
 	defer rows.Close()
 	// Snapshot reads use sorted cursors. Never cap a sync delta at the snapshot
 	// page size, since doing so would acknowledge unseen changes.
-	snapshot := r.Type == "fetch_agents_request" && r.Sync == nil && !r.Filter.IncludeBackground
+	snapshot := r.Type == "fetch_agents_request" && r.Sync == nil
 	var matchesHistoryName func(...string) bool
 	if r.Type == "fetch_agent_history_request" {
 		matchesHistoryName = prepareHistoryNameQuery(r.Search)
@@ -162,6 +162,9 @@ func (a *access) agentFrame(p *peer, raw []byte) bool {
 		return false
 	}
 	r.legacyRewind = !p.rewindOps
+	if r.Type == "fetch_agents_request" && r.IncludeBackground {
+		r.Filter.IncludeBackground = true
+	}
 	permission := "workspace.read"
 	switch r.Type {
 	case "agent.background_work.list.request", "fetch_recent_provider_sessions_request", "wait_for_finish_request", "fetch_agent_history_request", "agent.timeline.search.request", "agent.timeline.list_prompts.request", "agent.fork_context.request", "agent.queue.sync.request", "fetch_agent_request", "fetch_agents_request", "fetch_agent_timeline_request", "agent.timeline.set_subscription.request":

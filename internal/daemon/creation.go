@@ -299,8 +299,12 @@ func (a *access) createFrame(p *peer, raw []byte) bool {
 			finish("workspace", "permission_denied", "Workspace management required")
 			return true
 		}
-		d.Type = "open_project_request"
-		d.Cwd = in.Config.Cwd
+		// Creating an agent without an explicit workspace provisions a new
+		// one. Reusing an existing checkout here can mix background and
+		// foreground work, even when the directory is identical.
+		d.Type = "workspace.create.request"
+		d.Source.Kind, d.Source.Path = "directory", in.Config.Cwd
+		d.Background = &in.Background
 	}
 	w, e := a.directory(p, d)
 	if e != nil && d.Type == "workspace.create.request" && d.Source.Kind == "worktree" && e != denied {

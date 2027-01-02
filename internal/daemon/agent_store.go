@@ -339,6 +339,7 @@ type agentRead struct {
 	Cursors                                         map[string]timelineCursor
 	BoundaryCursor                                  *timelineCursor
 	Query, BoundaryMessageID                        string
+	IncludeBackground                               bool
 	WholeTurns, MergeWindow, legacy                 bool
 
 	Limit int

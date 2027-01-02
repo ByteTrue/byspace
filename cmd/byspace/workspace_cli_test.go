@@ -10,6 +10,45 @@ import (
 	"time"
 )
 
+func TestAgentImplicitWorkspaceVisibility(t *testing.T) {
+	f, addr := codexFixture(t)
+	c, info := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	dir := t.TempDir()
+	makeAgent := func(background bool) string {
+		t.Helper()
+		res := rpc(t, c, record{"type": "agent.create.request", "config": record{"provider": "codex", "cwd": dir}, "background": background, "initialPrompt": "complete"}, "agent.create.response")
+		if res["agent"] == nil {
+			t.Fatal(res)
+		}
+		a := res["agent"].(record)
+		waitAgentTool(t, c, a["id"].(string), "idle")
+		return a["workspaceId"].(string)
+	}
+	hidden := makeAgent(true)
+	visible := makeAgent(false)
+	if hidden == visible {
+		t.Fatal("new foreground agent reused hidden workspace")
+	}
+	for _, background := range []bool{false, true} {
+		for _, resource := range []string{"workspaces", "agents"} {
+			page := rpc(t, c, record{"type": "fetch_" + resource + "_request", "filter": record{"includeBackground": background}}, "fetch_"+resource+"_response")
+			rows := page["entries"].([]any)
+			if len(rows) != map[bool]int{true: 2, false: 1}[background] {
+				t.Fatal(resource, background, len(rows))
+			}
+		}
+	}
+	for _, resource := range []string{"workspaces", "agents"} {
+		page := rpc(t, c, record{"type": "fetch_" + resource + "_request", "includeBackground": true, "sync": record{}}, "fetch_"+resource+"_response")
+		if len(page["entries"].([]any)) != 2 || page["sync"] == nil {
+			t.Fatal("missing background in sync", resource)
+		}
+	}
+	if info["features"].(record)["backgroundWorkspaces"] != true {
+		t.Fatal("SDK cannot request background workspaces")
+	}
+}
+
 func TestWorkspaceBackgroundVisibility(t *testing.T) {
 	f := newWorktreeFixture(t)
 	created := rpc(t, f.c, record{"type": "workspace.create.request", "source": record{"kind": "managed_directory"}, "background": true}, "workspace.create.response")["workspace"].(record)

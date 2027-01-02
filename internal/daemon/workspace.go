@@ -296,13 +296,15 @@ func (d *directoryTx) createWorkspace(r directoryRequest) (result, error) {
 }
 
 func (d *directoryTx) workspaces(r directoryRequest) (result, error) {
-	if r.Sync != nil && r.Filter != (workspaceFilter{}) {
+	filter := r.Filter
+	filter.IncludeBackground = false
+	if r.Sync != nil && filter != (workspaceFilter{}) {
 		return nil, errors.New("invalid_request: Sequenced workspace directory reads do not support filters.")
 	}
 	entries, empty, removals := []result{}, []result{}, []result{}
 	sync := result{"generation": d.generation, "headSeq": d.head, "mode": "snapshot"}
 	after := int64(0)
-	if r.Filter == (workspaceFilter{}) && r.Sync != nil && r.Sync.Generation == d.generation && r.Sync.AfterSeq >= 0 && r.Sync.AfterSeq <= d.head {
+	if r.Sync != nil && r.Sync.Generation == d.generation && r.Sync.AfterSeq >= 0 && r.Sync.AfterSeq <= d.head {
 		sync["mode"] = "changes"
 		after = r.Sync.AfterSeq
 	}

@@ -120,6 +120,9 @@ func (a *access) directoryFrame(p *peer, raw []byte) bool {
 	} else if json.Unmarshal(raw, &r) != nil || r.RequestID == "" {
 		err = errors.New("invalid_request: Invalid request")
 	} else {
+		if r.Type == "fetch_workspaces_request" && r.IncludeBackground {
+			r.Filter.IncludeBackground = true
+		}
 		if r.Type == "fetch_workspace_request" || r.Type == "open_project_request" {
 			r.localWorkspaceLookup = p.localConnection() && p.account == "owner" && a.caller(p).can("workspace.read")
 		}
