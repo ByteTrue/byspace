@@ -147,15 +147,18 @@ func TestTerminalCLI(t *testing.T) {
 		t.Fatal(changed)
 	}
 	f.ok("terminal", "send-keys", id, pwd, "Enter")
-	deadline := time.Now().Add(3 * time.Second)
-	for {
-		got := f.ok("terminal", "capture", id)
-		// A long working directory wraps across physical terminal rows.
+	// The cwd can wrap across physical rows in both live and restored screens.
+	showsRoot := func(got record) bool {
 		var screen strings.Builder
 		for _, line := range got["lines"].([]any) {
 			screen.WriteString(line.(string))
 		}
-		if strings.Contains(screen.String(), root) {
+		return strings.Contains(screen.String(), root)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		got := f.ok("terminal", "capture", id)
+		if showsRoot(got) {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -166,7 +169,7 @@ func TestTerminalCLI(t *testing.T) {
 	if got := f.ok("terminal", "ls", "--workspace", info["workspaceId"].(string)); len(got["terminals"].([]any)) != 1 {
 		t.Fatal(got)
 	}
-	if got := f.ok("terminal", "capture", "Local"); !strings.Contains(fmt.Sprint(got["lines"]), root) {
+	if got := f.ok("terminal", "capture", "Local"); !showsRoot(got) {
 		t.Fatal(got)
 	}
 	f.ok("daemon", "config", "set", "daemon.terminalProfiles", "[]")
