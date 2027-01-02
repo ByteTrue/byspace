@@ -12,6 +12,49 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
+func TestTerminalPreviewRenewal(t *testing.T) {
+	a, err := openAccess(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.db.Close()
+	a.data.Accounts = []account{{ID: "owner", Permissions: []string{"workspace.read"}}}
+	a.password = "fixture"
+	p := &peer{account: "owner", id: "mobile"}
+	token := "ExpoPushToken[terminal]"
+	event := result{"reason": "needs_input", "title": "Terminal needs input", "serverId": "s", "workspaceId": "w", "terminalId": "t", "cwd": "private directory", "body": "private name"}
+	for _, step := range []struct {
+		prefs  string
+		hidden bool
+	}{{`{"hidePreviews":true}`, true}, {`{"events":{"terminalNeedsInput":true}}`, true}, {`{"hidePreviews":false}`, false}, {"null", false}} {
+		req := AccessRequest{Token: token}
+		if err := json.Unmarshal([]byte(step.prefs), &req.Preferences); err != nil {
+			t.Fatal(err)
+		}
+		a.registerPhone(p, req)
+		var raw []byte
+		if err := a.db.QueryRow("SELECT preferences FROM phones WHERE token=?", token).Scan(&raw); err != nil {
+			t.Fatal(err)
+		}
+		var prefs *pushPreferences
+		if err := json.Unmarshal(raw, &prefs); err != nil {
+			t.Fatal(err)
+		}
+		m := prefs.message(token, event)
+		data := object(m["data"])
+		if data["terminalId"] != "t" || data["workspaceId"] != "w" || data["serverId"] != "s" {
+			t.Fatal(m)
+		}
+		if step.hidden {
+			if m["body"] != "Open BySpace to view." || len(data) != 3 {
+				t.Fatal(m)
+			}
+		} else if m["body"] != event["body"] || data["cwd"] != event["cwd"] {
+			t.Fatal(m)
+		}
+	}
+}
+
 // Only synthetic tokens and a loopback receiver are used. Exercise the
 // session protocol across a real disconnect and database reopen.
 func TestMobileOfflineDelivery(t *testing.T) {
@@ -42,9 +85,16 @@ func TestMobileOfflineDelivery(t *testing.T) {
 	if err = c.ReadJSON(&msg); err != nil {
 		t.Fatal(err)
 	}
+	if object(object(object(msg["message"])["payload"])["features"])["pushNotificationHidePreviews"] != true {
+		t.Error("mobile client cannot register hidePreviews")
+	}
 	for _, req := range []result{
 		{"type": "register_push_token", "token": "ExpoPushToken[muted]", "preferences": result{"enabled": false}},
 		{"type": "register_push_token", "token": "ExpoPushToken[private]", "preferences": result{"hidePreviews": true}},
+		// Old clients renew without some or all preferences.
+		{"type": "register_push_token", "token": "ExpoPushToken[private]", "preferences": result{"enabled": true}},
+		{"type": "register_push_token", "token": "ExpoPushToken[private]"},
+		{"type": "register_push_token", "token": "ExpoPushToken[muted]"},
 		{"type": "ping", "requestId": "ready"},
 	} {
 		if err = c.WriteJSON(result{"type": "session", "message": req}); err != nil {

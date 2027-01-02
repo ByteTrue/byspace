@@ -109,7 +109,7 @@ func (a *access) serverInfo(p *peer) result {
 			"workspaceMetadataUpdate": localWorkspaceMetadataUpdate(p, current),
 			"archiveHeads":            a.localArchiveReader(p),
 			"projectSuggestions":      p.private && p.account == "owner" && current.can("workspace.read"),
-			"pushTokenRevocation":     true, "pushNotificationPreferences": true,
+			"pushTokenRevocation":     true, "pushNotificationPreferences": true, "pushNotificationHidePreviews": true,
 			"gitUnavailable": gitErr != nil,
 			"commitsList":    true, "commitBaseClassification": true,
 			"speechSettings": true, "localTtsUnavailable": !ttsReady(), "mcpServer": true, "mcpServerOAuth": true,

@@ -32,7 +32,7 @@ var expoToken = regexp.MustCompile(`^Expo(nent)?PushToken\[[a-zA-Z0-9_-]{1,255}\
 
 type pushPreferences struct {
 	Enabled      *bool
-	HidePreviews bool
+	HidePreviews *bool
 	Events       map[string]bool
 }
 
@@ -49,6 +49,25 @@ func (a *access) registerPhone(p *peer, r AccessRequest) {
 			return
 		}
 		epoch = digest(a.password)
+	}
+	// Legacy clients may renew a subscription without preferences, or
+	// update event choices without knowing the preview setting.
+	if r.Preferences == nil || r.Preferences.HidePreviews == nil {
+		var raw []byte
+		err := a.db.QueryRow("SELECT preferences FROM phones WHERE token=? AND expires>?", token, time.Now().Unix()).Scan(&raw)
+		if err == nil {
+			var previous *pushPreferences
+			if json.Unmarshal(raw, &previous) != nil {
+				return
+			}
+			if r.Preferences == nil {
+				r.Preferences = previous
+			} else if previous != nil {
+				r.Preferences.HidePreviews = previous.HidePreviews
+			}
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return
+		}
 	}
 	prefs, err := json.Marshal(r.Preferences)
 	if err != nil || len(prefs) > 2048 {
@@ -248,7 +267,7 @@ func (p *pushPreferences) message(token string, event result) result {
 		if !enabled || p.Enabled != nil && !*p.Enabled {
 			return nil
 		}
-		if p.HidePreviews {
+		if p.HidePreviews != nil && *p.HidePreviews {
 			data = hidden
 			body = "Open BySpace to view."
 		}
