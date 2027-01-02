@@ -116,12 +116,7 @@ func ServeWorker(ctx context.Context, home string, in io.Reader, out io.Writer) 
 		return data, err
 	}
 	updatePolicy()
-	resume, _ := live.Value("agents.resumeOnStartup")
-	text, ok := live.Value("agents.resumePrompt")
-	if !ok {
-		text = "Resume working."
-	}
-	if err := acl.recoverAgents(resume == true, str(text)); err != nil {
+	if err := acl.recoverAgents(acl.clientSettings["resumeOnStartup"] == true, str(acl.clientSettings["resumePrompt"])); err != nil {
 		return err
 	}
 	if err := acl.startSchedules(); err != nil {

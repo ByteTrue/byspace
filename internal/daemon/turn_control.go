@@ -189,6 +189,33 @@ func (a *access) cancelAgent(p *peer, r agentRead) {
 		return
 	}
 	if run := a.sessions.running[id]; run != nil {
+		// A resumed prompt is visible before the provider returns a turn ID.
+		// Stop before submission where possible. If turn/start is already in
+		// flight, interrupt that exact run when its response arrives.
+		if run.agent["status"] == "running" && run.agent["activeTurn"] == nil {
+			if run.client == nil {
+				run.agent["status"] = "idle"
+				if err := a.commitAgent(run.agent, nil, false); err != nil {
+					run.agent["status"] = "running"
+					reply("Agent unavailable")
+					return
+				}
+				run.disposed = true
+				run.cancel()
+				delete(a.sessions.running, id)
+				a.settleWatches()
+				reply("")
+				return
+			}
+			run.replies = append(run.replies, func(reason string) {
+				if reason != "" || a.sessions.running[id] != run {
+					reply(reason)
+					return
+				}
+				run.controlTurn("", reply)
+			})
+			return
+		}
 		run.controlTurn("", reply)
 		return
 	}

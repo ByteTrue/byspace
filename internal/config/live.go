@@ -87,7 +87,7 @@ func reloadable(key string) bool {
 		"daemon.tools.groups.orchestration", "daemon.tools.groups.schedules", "daemon.tools.groups.changeRequests",
 		"daemon.tools.groups.browser", "daemon.usage.enabled", "daemon.usage.sources", "daemon.browserTools.enabled",
 		"daemon.autoArchiveAfterMerge", "daemon.defaultSystemPrompt", "agents.idleRuntimeCleanup",
-		"agents.resumeOnStartup", "daemon.auth.password", "daemon.terminalProfiles",
+		"agents.resumeOnStartup", "agents.resumePrompt", "daemon.auth.password", "daemon.terminalProfiles",
 		"daemon.agentProfiles", "daemon.hostnames", "daemon.trustedProxies",
 		"daemon.cors.allowedOrigins", "daemon.relay.enabled", "daemon.relay.endpoint",
 		"daemon.relay.publicEndpoint", "daemon.relay.useTls", "daemon.relay.publicUseTls",

@@ -57,6 +57,10 @@ func (l *Live) ClientSettings() map[string]any {
 			out[key] = v
 		}
 	}
+	out["resumePrompt"] = "Resume working."
+	if v, ok := l.Value("agents.resumePrompt"); ok {
+		out["resumePrompt"] = v
+	}
 	if v, ok := l.Value("daemon.appendSystemPrompt"); ok {
 		out["appendSystemPrompt"] = v
 	}

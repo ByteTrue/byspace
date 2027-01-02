@@ -133,6 +133,49 @@ func TestConversationCLI(t *testing.T) {
 		t.Fatal(q)
 	}
 }
+func TestConversationRecoverySettings(t *testing.T) {
+	f, addr := codexFixture(t)
+	c, info := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	features := info["features"].(record)
+	if features["resumeOnStartupSetting"] != true || features["idleRuntimeCleanupSetting"] != true {
+		t.Fatal("host settings hidden")
+	}
+	current := rpc(t, c, record{"type": "get_daemon_config_request"}, "get_daemon_config_response")["config"].(record)
+	if current["resumeOnStartup"] != false || current["idleRuntimeCleanup"] != true || current["resumePrompt"] != "Resume working." {
+		t.Fatal(current)
+	}
+	rpc(t, c, record{"type": "set_daemon_config_request", "config": record{"resumePrompt": false}}, "rpc_error")
+	changes := record{"resumeOnStartup": true, "idleRuntimeCleanup": false, "resumePrompt": "Continue QA."}
+	saved := rpc(t, c, record{"type": "set_daemon_config_request", "config": changes}, "set_daemon_config_response")["config"].(record)
+	for key, value := range changes {
+		if saved[key] != value {
+			t.Fatal(key, saved[key])
+		}
+	}
+	created := toolConversation(t, c, "codex", "hold")
+	id := created["agent"].(record)["id"].(string)
+	f.ok("restart")
+	entries := f.ok("agent", "logs", id)["entries"].([]any)
+	if len(entries) < 2 || entries[1].(record)["item"].(record)["text"] != "Continue QA." {
+		t.Fatal(entries)
+	}
+}
+
+func TestConversationStopDuringStartup(t *testing.T) {
+	f, _, _, id := conversation(t, "hold")
+	f.ok("daemon", "config", "set", "agents.resumeOnStartup", "true")
+	f.ok("daemon", "config", "set", "agents.resumePrompt", "delayed")
+	f.ok("restart")
+	f.ok("agent", "stop", id)
+	if s := f.ok("agent", "inspect", id)["agent"].(record); s["status"] != "idle" || s["activeTurn"] != nil {
+		t.Fatal(s)
+	}
+	f.ok("restart")
+	if entries := f.ok("agent", "logs", id)["entries"].([]any); len(entries) != 2 {
+		t.Fatal(entries)
+	}
+}
+
 func TestConversationRestart(t *testing.T) {
 	f, _, _, id := conversation(t, "hold")
 	f.ok("restart")

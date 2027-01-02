@@ -117,7 +117,10 @@ func (a *access) agentPreferences(patch result) (result, error) {
 			if !validEntries(v, []string{"id", "name", "provider"}, []string{"modeId", "model", "thinkingOptionId", "systemPrompt", "notes", "icon", "color"}) {
 				return nil, invalid
 			}
-		case "appendSystemPrompt":
+		case "appendSystemPrompt", "resumePrompt":
+			if k == "resumePrompt" {
+				path = "agents.resumePrompt"
+			}
 			if _, ok := v.(string); !ok {
 				return nil, invalid
 			}

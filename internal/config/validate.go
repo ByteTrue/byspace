@@ -40,7 +40,7 @@ func (d Document) validate() error {
 			}
 		}
 	}
-	for _, key := range []string{"daemon.relay.enabled", "daemon.relay.requireProtectedSecurity", "daemon.relay.useTls", "daemon.relay.publicUseTls", "daemon.mcp.enabled", "features.webUi.enabled", "features.voiceMode.enabled", "features.dictation.enabled", "pluginsEnabled"} {
+	for _, key := range []string{"daemon.relay.enabled", "daemon.relay.requireProtectedSecurity", "daemon.relay.useTls", "daemon.relay.publicUseTls", "daemon.mcp.enabled", "features.webUi.enabled", "features.voiceMode.enabled", "features.dictation.enabled", "agents.resumeOnStartup", "agents.idleRuntimeCleanup", "pluginsEnabled"} {
 		if v, ok := d.Get(key); ok {
 			if _, ok := v.(bool); !ok {
 				return fmt.Errorf("%s must be a boolean", key)
@@ -53,6 +53,11 @@ func (d Document) validate() error {
 			if _, _, err := RelayEndpoint(addr); err != nil {
 				return fmt.Errorf("%s: %w", key, err)
 			}
+		}
+	}
+	if v, ok := d.Get("agents.resumePrompt"); ok {
+		if _, ok := v.(string); !ok {
+			return errors.New("agents.resumePrompt must be a string")
 		}
 	}
 	if raw, ok := d.Get("daemon.auth.password"); ok {
