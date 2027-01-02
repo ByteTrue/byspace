@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/ByteTrue/byspace/internal/local"
 )
 
 func TestManagedCodexStore(t *testing.T) {
@@ -57,7 +59,13 @@ func TestSharedProviderEntries(t *testing.T) {
 			if dir == "" {
 				t.Fatal("no managed directory")
 			}
-			for _, path := range []string{dir, filepath.Join(src, "skills"), filepath.Join(src, "commands")} {
+			if err := local.Prepare(toolHome(home, tc.id)); err != nil {
+				t.Fatal(err)
+			}
+			if err := local.Prepare(dir); err != nil {
+				t.Fatal(err)
+			}
+			for _, path := range []string{filepath.Join(src, "skills"), filepath.Join(src, "commands")} {
 				if err := os.MkdirAll(path, 0700); err != nil {
 					t.Fatal(err)
 				}

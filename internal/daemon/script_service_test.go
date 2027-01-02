@@ -20,13 +20,26 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
+	// On Windows, TMP may contain the short profile name (RUNNER~1).
+	// Git reports the long spelling, as do the workspace selection APIs.
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+		tmp, err := filepath.EvalSymlinks(os.TempDir())
+		if err != nil {
+			panic(err)
+		}
+		for _, key := range []string{"TMPDIR", "TEMP", "TMP"} {
+			if err := os.Setenv(key, tmp); err != nil {
+				panic(err)
+			}
+		}
+	}
 	os.Exit(m.Run())
 }
 
 // Run the public session protocol over an isolated owner desktop pipe.
 // The only provider in the fixture records which owned terminal it received.
 func TestScriptExposure(t *testing.T) {
-	home, root := t.TempDir(), t.TempDir()
+	home, root := privateProfileDir(t), t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	if e := os.Chmod(home, 0700); e != nil {

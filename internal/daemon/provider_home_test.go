@@ -5,14 +5,20 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"github.com/ByteTrue/byspace/internal/local"
 )
 
 // Go's TempDir may inherit a permissive umask. Managed profiles require
 // an owner-only directory even when the parent is a test fixture.
 func privateProfileDir(t *testing.T) string {
 	t.Helper()
-	dir := filepath.Join(t.TempDir(), "profile")
-	if err := os.Mkdir(dir, 0700); err != nil {
+	base := filepath.Join(t.TempDir(), "private")
+	if err := local.MkdirPrivate(base); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(base, "profile")
+	if err := local.MkdirPrivate(dir); err != nil {
 		t.Fatal(err)
 	}
 	return dir

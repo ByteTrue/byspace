@@ -1,7 +1,7 @@
 package desktop
 
 import (
-	"os"
+	"github.com/ByteTrue/byspace/internal/local"
 	"path/filepath"
 	"testing"
 )
@@ -10,7 +10,7 @@ import (
 func TempHome(t *testing.T) string {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "home")
-	if err := os.Mkdir(dir, 0700); err != nil {
+	if err := local.MkdirPrivate(dir); err != nil {
 		t.Fatal(err)
 	}
 	return dir

@@ -11,13 +11,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ByteTrue/byspace/internal/local"
 	"github.com/gorilla/websocket"
 	_ "github.com/ncruces/go-sqlite3/driver"
 )
 
 func TestWorkspaceStoreMigration(t *testing.T) {
 	f := isolated(t)
-	if err := os.Mkdir(f.home, 0700); err != nil {
+	if err := local.MkdirPrivate(f.home); err != nil {
 		t.Fatal(err)
 	}
 	name := filepath.Join(f.home, "access.json")

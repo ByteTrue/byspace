@@ -17,6 +17,8 @@ if (args.some((arg) => arg === "--home" || arg === "--host")) {
 
 const home = resolve(".dev", "byspace-home");
 for (const dir of [resolve(".dev"), home]) {
+  // Let the Go entry point create the data directory with its native owner.
+  if (dir === home && !existsSync(dir)) continue;
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   if (!lstatSync(dir).isDirectory()) throw new Error("Expected a local directory: " + dir);
 }

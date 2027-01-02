@@ -24,15 +24,17 @@ var binary string
 // Exercise the actual installed executable, including its child process roles.
 // No PATH, ambient deployment settings or developer home are inherited.
 func TestMain(m *testing.M) {
-	// macOS exposes a /var alias for /private/var. Use the same canonical
+	// Resolve macOS /var and Windows short profile names. Use the same canonical
 	// workspace root as the daemon when sending cwd-bound requests.
-	if runtime.GOOS == "darwin" {
+	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
 		tmp, err := filepath.EvalSymlinks(os.TempDir())
 		if err != nil {
 			panic(err)
 		}
-		if err := os.Setenv("TMPDIR", tmp); err != nil {
-			panic(err)
+		for _, key := range []string{"TMPDIR", "TEMP", "TMP"} {
+			if err := os.Setenv(key, tmp); err != nil {
+				panic(err)
+			}
 		}
 	}
 	dir, err := os.MkdirTemp("", "byspace-cli-")

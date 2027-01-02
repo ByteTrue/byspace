@@ -13,6 +13,9 @@ import (
 	"syscall"
 )
 
+// MkdirPrivate creates one new directory, failing if the path already exists.
+func MkdirPrivate(dir string) error { return os.Mkdir(dir, 0700) }
+
 func checkPrivate(dir string) error {
 	info, err := os.Lstat(dir)
 	if err != nil {

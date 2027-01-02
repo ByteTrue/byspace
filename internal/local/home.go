@@ -50,8 +50,21 @@ func Home(dir string) (string, error) {
 }
 
 func Prepare(home string) error {
-	if err := os.MkdirAll(home, 0700); err != nil {
+	info, err := os.Lstat(home)
+	if errors.Is(err, os.ErrNotExist) {
+		if err := os.MkdirAll(filepath.Dir(home), 0700); err != nil {
+			return err
+		}
+		if err := MkdirPrivate(home); err != nil && !errors.Is(err, os.ErrExist) {
+			return err
+		}
+		info, err = os.Lstat(home)
+	}
+	if err != nil {
 		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("expected a private directory: %s", home)
 	}
 	return checkPrivate(home)
 }

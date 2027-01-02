@@ -213,7 +213,7 @@ func Start(home string, l Launch) (*Handle, error) {
 		return nil, err
 	}
 	dir := filepath.Join(base, rand.Text())
-	if err = os.Mkdir(dir, 0700); err != nil {
+	if err = local.MkdirPrivate(dir); err != nil {
 		return nil, err
 	}
 	cmd := exec.Command(exe, "__pty", dir)
