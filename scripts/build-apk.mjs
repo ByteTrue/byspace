@@ -56,6 +56,7 @@ run(
   [
     ...(windows ? ["/d", "/c", ".\\gradlew.bat"] : []),
     "assembleRelease",
+    ...(windows ? ["--init-script", "../../../scripts/windows-apk.gradle"] : []),
     "--no-daemon",
     "--max-workers=2",
     "-Dorg.gradle.parallel=false",

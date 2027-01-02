@@ -1,0 +1,20 @@
+// Keep CMake's object paths under the Windows limit, including React Native
+// codegen's duplicated package path. Isolate native state by checkout.
+gradle.beforeProject { project ->
+    project.pluginManager.withPlugin("com.android.library") {
+        project.androidComponents.finalizeDsl { dsl ->
+            dsl.defaultConfig.externalNativeBuild.cmake.arguments.add("-DCMAKE_OBJECT_PATH_MAX=225")
+        }
+    }
+    if (project.path != ":app") return
+    project.pluginManager.withPlugin("com.android.application") {
+        project.androidComponents.finalizeDsl { dsl ->
+            def checkout = project.projectDir.canonicalPath
+            def key = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(checkout.getBytes("UTF-8")).encodeHex().toString().take(12)
+            dsl.externalNativeBuild.cmake.buildStagingDirectory =
+                new File(gradle.gradleUserHomeDir, "bs-${key}")
+            dsl.defaultConfig.externalNativeBuild.cmake.arguments.add("-DCMAKE_OBJECT_PATH_MAX=260")
+        }
+    }
+}

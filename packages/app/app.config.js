@@ -125,6 +125,11 @@ function resolveVariant(appVariant, isAndroidNightly) {
   return variants[appVariant] ?? variants.production;
 }
 
+function resolveVersionInput(config, nightly) {
+  const version = config?.version ?? pkg.version;
+  return nightly ? (readTrimmedEnv("BYSPACE_NIGHTLY_VERSION") ?? version) : version;
+}
+
 module.exports = ({ config } = {}) => {
   const appVariant = process.env.APP_VARIANT ?? "production";
   const isFdroidBuild = process.env.BYSPACE_FDROID_BUILD === "1";
@@ -134,9 +139,7 @@ module.exports = ({ config } = {}) => {
   const isAndroidNightly = process.env.BYSPACE_ANDROID_NIGHTLY === "1";
   const isMobileNightly = isIosNightly || isAndroidNightly;
 
-  const nightlyVersionInput = isMobileNightly
-    ? (readTrimmedEnv("BYSPACE_NIGHTLY_VERSION") ?? config?.version ?? pkg.version)
-    : (config?.version ?? pkg.version);
+  const nightlyVersionInput = resolveVersionInput(config, isMobileNightly);
   const nightlyCommit = readTrimmedEnv("BYSPACE_NIGHTLY_COMMIT");
 
   const buildProfile = resolveBuildProfile(isFdroidBuild);
@@ -176,7 +179,6 @@ module.exports = ({ config } = {}) => {
         foregroundImage: "./assets/images/android-icon-foreground.png",
         monochromeImage: "./assets/images/android-icon-monochrome.png",
       },
-      edgeToEdgeEnabled: true,
       predictiveBackGestureEnabled: false,
       softwareKeyboardLayoutMode: "resize",
       // Allow HTTP connections for local network hosts (required for release builds)
