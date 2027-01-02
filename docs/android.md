@@ -2,13 +2,13 @@
 
 ## App variants and EAS profiles
 
-`APP_VARIANT` and `PASEO_ANDROID_NIGHTLY` drive variants in `packages/app/app.config.js`:
+`APP_VARIANT` selects production or development. Set `BYSPACE_ANDROID_NIGHTLY=1` to override either variant in `packages/app/app.config.js`.
 
-| Variant       | App name      | Package ID         | Firebase config secret         |
-| ------------- | ------------- | ------------------ | ------------------------------ |
-| `production`  | Paseo         | `sh.paseo`         | `GOOGLE_SERVICES_FILE_PROD`    |
-| `development` | Paseo Debug   | `sh.paseo.debug`   | `GOOGLE_SERVICES_FILE_DEBUG`   |
-| `nightly`     | Paseo Nightly | `sh.paseo.nightly` | `GOOGLE_SERVICES_FILE_NIGHTLY` |
+| Variant          | App name        | Package ID                     | Firebase config secret                 |
+| ---------------- | --------------- | ------------------------------ | -------------------------------------- |
+| `production`     | BySpace         | `com.bytetrue.byspace`         | `BYSPACE_GOOGLE_SERVICES_FILE_PROD`    |
+| `development`    | BySpace Debug   | `com.bytetrue.byspace.debug`   | `BYSPACE_GOOGLE_SERVICES_FILE_DEBUG`   |
+| Nightly override | BySpace Nightly | `com.bytetrue.byspace.nightly` | `BYSPACE_GOOGLE_SERVICES_FILE_NIGHTLY` |
 
 EAS profiles in `packages/app/eas.json`: `development`, `production`, `production-apk`, `nightly-apk`, and `nightly-ios`.
 
@@ -25,24 +25,24 @@ EAS profiles in `packages/app/eas.json`: `development`, `production`, `productio
 
 Pin `android-sdk 21.0` in `.tool-versions`, not `latest`. The mise plugin's `latest` resolved to an ancient `1.0` bundle whose `sdkmanager` predates `emulator`.
 
-The Android emulator does not share host loopback (`localhost` is the emulator itself). Point both Metro and the daemon at `10.0.2.2`, or use `adb reverse`:
+Set `BYSPACE_SERVICE_DAEMON_PORT` to the port of the test daemon. In the Android emulator, `localhost` refers to the emulator. Use `10.0.2.2` to reach the host.
 
 ```bash
 REACT_NATIVE_PACKAGER_HOSTNAME=10.0.2.2 \
-  EXPO_PUBLIC_LOCAL_DAEMON=10.0.2.2:$PASEO_SERVICE_DAEMON_PORT \
+  EXPO_PUBLIC_LOCAL_DAEMON=10.0.2.2:$BYSPACE_SERVICE_DAEMON_PORT \
   npm run android
 ```
 
-Alternative: run `adb reverse tcp:8081 tcp:8081` and `adb reverse tcp:$PASEO_SERVICE_DAEMON_PORT tcp:$PASEO_SERVICE_DAEMON_PORT`, then pass `localhost`. Remember `EXPO_PUBLIC_LOCAL_DAEMON` is inlined at Metro bundle time (`npx expo start -c` on change).
+Alternative: run `adb reverse tcp:8081 tcp:8081` and `adb reverse tcp:$BYSPACE_SERVICE_DAEMON_PORT tcp:$BYSPACE_SERVICE_DAEMON_PORT`, then pass `localhost`. Remember `EXPO_PUBLIC_LOCAL_DAEMON` is inlined at Metro bundle time (`npx expo start -c` on change).
 
 ## Dogfood APKs and diagnostics
 
-`npm run build:apk` writes `artifacts/paseo-dogfood-universal.apk`; `npm run build:apk:arm64` writes `artifacts/paseo-dogfood-arm64.apk`. Both enable `PASEO_WATCHDOG_BUILD=1` and the React profiling renderer while keeping package ID `sh.paseo`.
+`npm run build:apk` writes `artifacts/byspace-dogfood-universal.apk`; `npm run build:apk:arm64` writes `artifacts/byspace-dogfood-arm64.apk`. Both enable `BYSPACE_WATCHDOG_BUILD=1` and the React profiling renderer while keeping package ID `com.bytetrue.byspace`.
 
-- Collect logs from Files → Downloads → **Paseo diagnostics** (eight rotating `.jsonl` files, ~5 MiB each). Reinstall can orphan older files.
+- Collect logs from Files → Downloads → **BySpace diagnostics** (eight rotating `.jsonl` files, ~5 MiB each). Reinstall can orphan older files.
 - `android.frame.metrics` uses native `monoMs`; JS events use `jsMonoMs`. Convert using `workspace.switch.press` (`monoMs = jsMonoMs - clockJsMonoMs + clockMonoMs`).
 - A heartbeat overdue by more than 500 ms (250 ms interval) logs a stall gap; it bounds unresponsive time rather than naming a blocked stack. `recorder.dropped` means the queue overflowed, so missing events do not prove inactivity.
-- Set `PASEO_REACT_PROFILING=0` to disable React commit timings. System trace markers (`perfetto`) require `PASEO_PROFILE_BUILD=1` and do not write Downloads files.
+- Set `BYSPACE_REACT_PROFILING=0` to disable React commit timings. System trace markers (`perfetto`) require `BYSPACE_PROFILE_BUILD=1` and do not write Downloads files.
 
 ## Native runtime traps
 
@@ -52,16 +52,16 @@ Alternative: run `adb reverse tcp:8081 tcp:8081` and `adb reverse tcp:$PASEO_SER
 
 ## F-Droid source-only builds
 
-`expo prebuild` edits `packages/app/package.json` in place under F-Droid mode, and `--clean` does not undo it. Always build in a disposable clone (`git clone --local --no-hardlinks`), and pass `PASEO_FDROID_BUILD=1` to **install, prebuild, and Gradle**:
+`expo prebuild` edits `packages/app/package.json` in place under F-Droid mode, and `--clean` does not undo it. Always build in a disposable clone (`git clone --local --no-hardlinks`), and pass `BYSPACE_FDROID_BUILD=1` to **install, prebuild, and Gradle**:
 
 ```bash
 BUILD_DIR="$(mktemp -d)" && git clone --local --no-hardlinks . "$BUILD_DIR" && cd "$BUILD_DIR"
-PASEO_FDROID_BUILD=1 npm ci
+BYSPACE_FDROID_BUILD=1 npm ci
 npm run build:app-deps
 cd packages/app
-PASEO_FDROID_BUILD=1 APP_VARIANT=production npx expo prebuild --platform android --clean --non-interactive
+BYSPACE_FDROID_BUILD=1 APP_VARIANT=production npx expo prebuild --platform android --clean --non-interactive
 cd android
-PASEO_FDROID_BUILD=1 ./gradlew assembleRelease --no-daemon --max-workers=1 -Dorg.gradle.parallel=false
+BYSPACE_FDROID_BUILD=1 ./gradlew assembleRelease --no-daemon --max-workers=1 -Dorg.gradle.parallel=false
 ```
 
 - Keep the Gradle run serial and daemon-free; parallel workers exhaust memory when compiling all Expo modules from source.

@@ -33,7 +33,11 @@ function resolvedModule(config: MetroConfig, moduleName: string, platform: strin
 describe("React profiling renderer selection", () => {
   // A shell set up for a diagnostic build must not change what "by default" means here.
   beforeEach(() => {
-    for (const name of ["PASEO_WATCHDOG_BUILD", "PASEO_REACT_PROFILING", "PASEO_WEB_PROFILING"]) {
+    for (const name of [
+      "BYSPACE_WATCHDOG_BUILD",
+      "BYSPACE_REACT_PROFILING",
+      "BYSPACE_WEB_PROFILING",
+    ]) {
       vi.stubEnv(name, undefined);
     }
   });
@@ -44,10 +48,10 @@ describe("React profiling renderer selection", () => {
 
   it.each([
     { build: "an ordinary build", flags: {}, profiling: false },
-    { build: "a watchdog build", flags: { PASEO_WATCHDOG_BUILD: "1" }, profiling: true },
+    { build: "a watchdog build", flags: { BYSPACE_WATCHDOG_BUILD: "1" }, profiling: true },
     {
       build: "a watchdog build that opts out",
-      flags: { PASEO_WATCHDOG_BUILD: "1", PASEO_REACT_PROFILING: "0" },
+      flags: { BYSPACE_WATCHDOG_BUILD: "1", BYSPACE_REACT_PROFILING: "0" },
       profiling: false,
     },
   ])(
@@ -65,11 +69,11 @@ describe("React profiling renderer selection", () => {
 
   it.each([
     ["by default", {}, "react-dom/profiling"],
-    ["when opted out", { PASEO_REACT_PROFILING: "0" }, "react-dom/client"],
+    ["when opted out", { BYSPACE_REACT_PROFILING: "0" }, "react-dom/client"],
   ])(
     "resolves the web profiling renderer %s",
     (_case, flags, expected) => {
-      stubBuildFlags({ PASEO_WEB_PROFILING: "1", ...flags });
+      stubBuildFlags({ BYSPACE_WEB_PROFILING: "1", ...flags });
       expect(resolvedModule(loadMetroConfig(), "react-dom/client", "web")).toBe(expected);
     },
     60_000,

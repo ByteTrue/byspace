@@ -10,11 +10,11 @@ import java.io.OutputStream
 internal class DownloadsLogStorage(private val context: Context, private val session: String) : LogStorage {
   private val resolver = context.contentResolver
   private val collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI
-  private val directory = "Download/Paseo diagnostics/"
+  private val directory = "Download/BySpace diagnostics/"
 
   override fun create(part: Int): String {
     val values = ContentValues().apply {
-      put(MediaStore.MediaColumns.DISPLAY_NAME, "paseo-diagnostics-${System.currentTimeMillis()}-${session.take(8)}-$part.jsonl")
+      put(MediaStore.MediaColumns.DISPLAY_NAME, "byspace-diagnostics-${System.currentTimeMillis()}-${session.take(8)}-$part.jsonl")
       put(MediaStore.MediaColumns.MIME_TYPE, "application/x-ndjson")
       put(MediaStore.MediaColumns.RELATIVE_PATH, directory)
     }

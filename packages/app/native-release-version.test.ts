@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 const easConfig = require("./eas.json");
 const loadAppConfig = require("./app.config");
@@ -13,13 +13,13 @@ const {
 
 const MANAGED_ENV_KEYS = [
   "APP_VARIANT",
-  "PASEO_FDROID_BUILD",
-  "PASEO_IOS_NIGHTLY",
-  "PASEO_ANDROID_NIGHTLY",
-  "PASEO_NIGHTLY_VERSION",
-  "PASEO_NIGHTLY_COMMIT",
-  "GOOGLE_SERVICES_FILE_PROD",
-  "GOOGLE_SERVICES_FILE_NIGHTLY",
+  "BYSPACE_FDROID_BUILD",
+  "BYSPACE_IOS_NIGHTLY",
+  "BYSPACE_ANDROID_NIGHTLY",
+  "BYSPACE_NIGHTLY_VERSION",
+  "BYSPACE_NIGHTLY_COMMIT",
+  "BYSPACE_GOOGLE_SERVICES_FILE_PROD",
+  "BYSPACE_GOOGLE_SERVICES_FILE_NIGHTLY",
 ] as const;
 
 const originalEnv = Object.fromEntries(MANAGED_ENV_KEYS.map((key) => [key, process.env[key]]));
@@ -39,6 +39,10 @@ function withEnv(
     }
   }
 }
+
+beforeEach(() => {
+  for (const key of MANAGED_ENV_KEYS) delete process.env[key];
+});
 
 afterEach(() => {
   for (const key of MANAGED_ENV_KEYS) {
@@ -159,28 +163,28 @@ describe("native release version", () => {
     expect(nightly.android.versionCode).toBeUndefined();
   });
 
-  it("builds iOS Nightly app.config.js with pinned 0.999.0 version, YYYYMMDDNN build number, and shared sh.paseo bundle ID", () => {
+  it("builds iOS Nightly app.config.js with pinned 0.999.0 version, YYYYMMDDNN build number, and shared com.bytetrue.byspace bundle ID", () => {
     withEnv({
-      PASEO_IOS_NIGHTLY: "1",
-      PASEO_NIGHTLY_VERSION: "0.21.4-nightly.20261214.2",
-      PASEO_NIGHTLY_COMMIT: "428d938735f8abcdef0123456789abcdef012345",
+      BYSPACE_IOS_NIGHTLY: "1",
+      BYSPACE_NIGHTLY_VERSION: "0.21.4-nightly.20261214.2",
+      BYSPACE_NIGHTLY_COMMIT: "428d938735f8abcdef0123456789abcdef012345",
     });
 
     const iosNightly = loadAppConfig({ config: { version: "0.21.3" } });
-    expect(iosNightly.name).toBe("Paseo");
+    expect(iosNightly.name).toBe("BySpace");
     expect(iosNightly.version).toBe("0.999.0");
-    expect(iosNightly.ios.bundleIdentifier).toBe("sh.paseo");
+    expect(iosNightly.ios.bundleIdentifier).toBe("com.bytetrue.byspace");
     expect(iosNightly.ios.buildNumber).toBe("2026121402");
     expect(iosNightly.android.versionCode).toBeUndefined();
     expect(iosNightly.extra.nightlyVersion).toBe("0.21.4-nightly.20261214.2");
     expect(iosNightly.extra.nightlyCommit).toBe("428d938735f8abcdef0123456789abcdef012345");
   });
 
-  it("supports iOS Nightly from a stamped package version when PASEO_NIGHTLY_VERSION is unset", () => {
+  it("supports iOS Nightly from a stamped package version when BYSPACE_NIGHTLY_VERSION is unset", () => {
     withEnv({
-      PASEO_IOS_NIGHTLY: "1",
-      PASEO_NIGHTLY_VERSION: undefined,
-      PASEO_NIGHTLY_COMMIT: undefined,
+      BYSPACE_IOS_NIGHTLY: "1",
+      BYSPACE_NIGHTLY_VERSION: undefined,
+      BYSPACE_NIGHTLY_COMMIT: undefined,
     });
 
     const iosNightly = loadAppConfig({ config: { version: "0.21.4-nightly.20261214.3" } });
@@ -189,51 +193,51 @@ describe("native release version", () => {
     expect(iosNightly.extra.nightlyVersion).toBe("0.21.4-nightly.20261214.3");
   });
 
-  it("builds Android Nightly app.config.js with sh.paseo.nightly, Paseo Nightly name, YYYYMMDDNN versionCode, and optional Firebase file", () => {
+  it("builds Android Nightly app.config.js with com.bytetrue.byspace.nightly, BySpace Nightly name, YYYYMMDDNN versionCode, and optional Firebase file", () => {
     withEnv({
-      PASEO_ANDROID_NIGHTLY: "1",
-      PASEO_NIGHTLY_VERSION: "0.21.4-nightly.20261214.1",
-      PASEO_NIGHTLY_COMMIT: "428d938735f8",
-      GOOGLE_SERVICES_FILE_PROD: "/tmp/prod-google-services.json",
-      GOOGLE_SERVICES_FILE_NIGHTLY: undefined,
+      BYSPACE_ANDROID_NIGHTLY: "1",
+      BYSPACE_NIGHTLY_VERSION: "0.21.4-nightly.20261214.1",
+      BYSPACE_NIGHTLY_COMMIT: "428d938735f8",
+      BYSPACE_GOOGLE_SERVICES_FILE_PROD: "/tmp/prod-google-services.json",
+      BYSPACE_GOOGLE_SERVICES_FILE_NIGHTLY: undefined,
     });
 
     const withoutFirebase = loadAppConfig({ config: { version: "0.21.3" } });
-    expect(withoutFirebase.name).toBe("Paseo Nightly");
+    expect(withoutFirebase.name).toBe("BySpace Nightly");
     expect(withoutFirebase.version).toBe("0.21.4-nightly.20261214.1");
-    expect(withoutFirebase.android.package).toBe("sh.paseo.nightly");
+    expect(withoutFirebase.android.package).toBe("com.bytetrue.byspace.nightly");
     expect(withoutFirebase.android.versionCode).toBe(2026121401);
     expect(withoutFirebase.android.googleServicesFile).toBeUndefined();
     expect(withoutFirebase.ios.buildNumber).toBeUndefined();
     expect(withoutFirebase.extra.nightlyVersion).toBe("0.21.4-nightly.20261214.1");
     expect(withoutFirebase.extra.nightlyCommit).toBe("428d938735f8");
 
-    withEnv({ GOOGLE_SERVICES_FILE_NIGHTLY: "/tmp/nightly-google-services.json" });
+    withEnv({ BYSPACE_GOOGLE_SERVICES_FILE_NIGHTLY: "/tmp/nightly-google-services.json" });
     const withFirebase = loadAppConfig({ config: { version: "0.21.3" } });
     expect(withFirebase.android.googleServicesFile).toBe("/tmp/nightly-google-services.json");
   });
 
   it("rejects conflicting or non-nightly mobile Nightly env flags", () => {
     withEnv({
-      PASEO_IOS_NIGHTLY: "1",
-      PASEO_ANDROID_NIGHTLY: "1",
-      PASEO_NIGHTLY_VERSION: "0.21.4-nightly.20261214.1",
+      BYSPACE_IOS_NIGHTLY: "1",
+      BYSPACE_ANDROID_NIGHTLY: "1",
+      BYSPACE_NIGHTLY_VERSION: "0.21.4-nightly.20261214.1",
     });
     expect(() => loadAppConfig({ config: { version: "0.21.3" } })).toThrow(/mutually exclusive/i);
 
     withEnv({
-      PASEO_IOS_NIGHTLY: "1",
-      PASEO_ANDROID_NIGHTLY: undefined,
-      PASEO_NIGHTLY_VERSION: undefined,
+      BYSPACE_IOS_NIGHTLY: "1",
+      BYSPACE_ANDROID_NIGHTLY: undefined,
+      BYSPACE_NIGHTLY_VERSION: undefined,
     });
     expect(() => loadAppConfig({ config: { version: "0.21.3" } })).toThrow(/unsupported version/i);
   });
 
   it("keeps F-Droid build config untouched", () => {
-    withEnv({ PASEO_FDROID_BUILD: "1" });
+    withEnv({ BYSPACE_FDROID_BUILD: "1" });
     const fdroid = loadAppConfig({ config: { version: "0.21.4" } });
     expect(fdroid.version).toBe("0.21.4");
-    expect(fdroid.android.package).toBe("sh.paseo");
+    expect(fdroid.android.package).toBe("com.bytetrue.byspace");
     expect(fdroid.android.versionCode).toBe(21004);
     expect(fdroid.extra.fdroidBuild).toBe(true);
   });
@@ -245,7 +249,7 @@ describe("native release version", () => {
       environment: "production",
       env: {
         APP_VARIANT: "production",
-        PASEO_IOS_NIGHTLY: "1",
+        BYSPACE_IOS_NIGHTLY: "1",
       },
     });
     expect(easConfig.build["nightly-apk"]).toMatchObject({
@@ -253,7 +257,7 @@ describe("native release version", () => {
       environment: "production",
     });
     expect(easConfig.build["nightly-apk"].env).toEqual({
-      PASEO_ANDROID_NIGHTLY: "1",
+      BYSPACE_ANDROID_NIGHTLY: "1",
     });
   });
 });

@@ -17,9 +17,9 @@ const app = path.join(root, "packages/app");
 const env = {
   ...process.env,
   APP_VARIANT: "production",
-  PASEO_WATCHDOG_BUILD: "1",
-  PASEO_DIAGNOSTIC_BUILD_TIME: new Date().toISOString(),
-  PASEO_DIAGNOSTIC_REVISION:
+  BYSPACE_WATCHDOG_BUILD: "1",
+  BYSPACE_DIAGNOSTIC_BUILD_TIME: new Date().toISOString(),
+  BYSPACE_DIAGNOSTIC_REVISION:
     execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: root, encoding: "utf8" }).trim() +
     (execFileSync("git", ["status", "--porcelain"], { cwd: root, encoding: "utf8" }).trim()
       ? "-dirty"
@@ -30,14 +30,31 @@ function run(command, args, cwd) {
   if (result.error) throw result.error;
   if (result.status !== 0) process.exit(result.status ?? 1);
 }
-run("npm", ["run", "build:app-deps"], root);
-run("npx", ["expo", "prebuild", "--platform", "android", "--no-install"], app);
+const windows = process.platform === "win32";
+const shell = process.env.ComSpec || "cmd.exe";
+if (windows) {
+  run(shell, ["/d", "/c", "npm.cmd", "run", "build:app-deps"], root);
+} else {
+  run("npm", ["run", "build:app-deps"], root);
+}
+run(
+  process.execPath,
+  [
+    fileURLToPath(import.meta.resolve("expo/bin/cli")),
+    "prebuild",
+    "--platform",
+    "android",
+    "--no-install",
+  ],
+  app,
+);
 // Gradle does not track Metro's environment flags. Always regenerate the JS artifact
 // so a previous build cannot leave behind a bundle with a different React renderer.
 rmSync(path.join(app, "android/app/build/generated/assets"), { recursive: true, force: true });
 run(
-  "./gradlew",
+  windows ? shell : "./gradlew",
   [
+    ...(windows ? ["/d", "/c", ".\\gradlew.bat"] : []),
     "assembleRelease",
     "--no-daemon",
     "--max-workers=2",
@@ -46,7 +63,7 @@ run(
   ],
   path.join(app, "android"),
 );
-const destination = path.join(root, `artifacts/paseo-dogfood-${target}.apk`);
+const destination = path.join(root, `artifacts/byspace-dogfood-${target}.apk`);
 mkdirSync(path.dirname(destination), { recursive: true });
 copyFileSync(path.join(app, "android/app/build/outputs/apk/release/app-release.apk"), destination);
-console.log(`\nDiagnostic release APK: ${destination}\nLogs: Downloads/Paseo diagnostics\n`);
+console.log(`\nDiagnostic release APK: ${destination}\nLogs: Downloads/BySpace diagnostics\n`);
