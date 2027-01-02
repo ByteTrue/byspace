@@ -90,7 +90,7 @@ func (a *access) providerLaunchWithOptions(id string, options result) (launchPro
 				cancel()
 				return nil, e
 			}
-			if wire == "pi" && len(tools) > 0 {
+			if wire == "pi" && session != nil {
 				var name string
 				extra, name, e = piToolArgs(home, extra, tools)
 				if e != nil {

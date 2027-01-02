@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"encoding/json"
 	"maps"
 	"slices"
 	"strings"
@@ -27,7 +28,15 @@ func (r *agentRun) nativeUI(p result) bool {
 	}
 	switch p["method"] {
 	case "confirm":
-		return r.nativePermission(id, title, result{"message": p["message"]}, nil, "confirm")
+		input := result{"message": p["message"]}
+		if r.client.protocol == "pi" && (title == "Pi: edit" || title == "Pi: write" || title == "Pi: bash") {
+			var args result
+			if json.Unmarshal([]byte(str(p["message"])), &args) != nil || len(args) == 0 {
+				return !r.writeNative(result{"type": "extension_ui_response", "id": id, "confirmed": false})
+			}
+			input = args
+		}
+		return r.nativePermission(id, title, input, nil, "confirm")
 	case "select":
 		options := array(p["options"])
 		if strings.HasPrefix(title, "Allow tool: ") && slices.Contains(options, any("Deny")) {

@@ -41,6 +41,8 @@ type codexProcess struct {
 	messages     chan codexMessage
 	done         chan struct{}
 	next         int
+
+	piConfirmReady bool
 }
 
 func object(v any) result { x, _ := v.(result); return x }

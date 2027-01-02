@@ -26,6 +26,9 @@ func servePi(name string) {
 		return
 	}
 	file := filepath.Join(dir, "session.jsonl")
+	if name == "pi" && arg("--extension") != "" {
+		enc.Encode(obj{"type": "extension_ui_request", "method": "setStatus", "id": "guard", "statusKey": "byspace.confirm", "statusText": "ready"})
+	}
 	auto := true
 	profiles := false
 	if os.WriteFile(file, nil, 0600) != nil {

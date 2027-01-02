@@ -45,7 +45,7 @@ func nativeArgs(id, home string, s result) ([]string, error) {
 			args = append(args, "--no-session-persistence")
 		}
 	case "pi":
-		// Pi has no built-in per-write authorization. Never enable unrestricted tools by default.
+		// Discovery stays read-only. Session tools require the extension handshake.
 		args = []string{"--mode", "rpc", "--no-extensions", "--tools", "read,grep,find,ls"}
 	case "omp":
 		approval := "always-ask"
@@ -132,6 +132,10 @@ func (c *codexProcess) exchange(frame result) (result, error) {
 				return nil, errors.New(c.protocol + " disconnected")
 			}
 			p := m.Params
+			if c.protocol == "pi" && m.Method == "extension_ui_request" && p["method"] == "setStatus" && p["statusKey"] == "byspace.confirm" && p["statusText"] == "ready" {
+				c.piConfirmReady = true
+				continue
+			}
 			if m.Method == "control_response" {
 				v := object(p["response"])
 				if v["request_id"] != id {
@@ -266,6 +270,9 @@ func (c *codexProcess) openNative(s result) (string, error) {
 	state, e := c.exchange(result{"type": "get_state"})
 	if e != nil {
 		return "", e
+	}
+	if c.protocol == "pi" && !c.piConfirmReady {
+		return "", errors.New("Pi did not load the BySpace tool confirmation extension")
 	}
 	id := str(state["sessionId"])
 	old := object(s["persistence"])
