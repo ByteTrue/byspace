@@ -284,7 +284,7 @@ func (r *agentRun) ask(m codexMessage) bool {
 		}
 		tool := object(p["toolCall"])
 		request["title"], request["name"] = str(tool["title"]), "ACP"
-		request["input"] = object(tool["rawInput"])
+		request["input"] = tool["rawInput"]
 		request["detail"] = result{"type": "plain_text", "text": str(tool["title"])}
 	case "item/tool/call":
 		request["name"], request["title"], request["input"] = p["tool"], "BySpace: "+str(p["tool"]), p["arguments"]
@@ -345,6 +345,14 @@ func (r *agentRun) ask(m codexMessage) bool {
 			return true
 		default:
 			return false
+		}
+	}
+	// The SDK accepts only object inputs. An absent ACP rawInput must
+	// not become JSON null and invalidate every snapshot containing it.
+	if input := request["input"]; object(input) == nil {
+		delete(request, "input")
+		if input != nil && m.Method == "session/request_permission" {
+			request["input"] = result{"rawInput": input}
 		}
 	}
 	if r.pending == nil {

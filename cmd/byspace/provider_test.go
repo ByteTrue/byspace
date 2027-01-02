@@ -148,6 +148,11 @@ func TestProviderPermissionCancelExit(t *testing.T) {
 			got := toolConversation(t, c, provider, "permission")
 			id := got["agent"].(record)["id"].(string)
 			pending := awaitProvider(t, c, id, "permission")["pendingPermissions"].([]any)[0].(record)
+			if v, exists := pending["input"]; exists {
+				if _, ok := v.(record); !ok {
+					t.Fatalf("permission input must be absent or an object, got %T", v)
+				}
+			}
 			send(t, c, record{"type": "session", "message": record{"type": "agent_permission_response", "agentId": id, "requestId": pending["id"], "response": record{"behavior": "deny"}}})
 			if msg := receive(t, c)["message"].(record); msg["type"] != "agent_permission_resolved" {
 				t.Fatal(msg)
