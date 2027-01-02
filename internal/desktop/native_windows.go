@@ -53,4 +53,17 @@ func editors() []editor {
 
 const appOrigin = "http://wails.localhost"
 
-func bindOutput(*Host) {}
+func standaloneConsole(count uintptr, first, self uint32) bool {
+	return count == 1 && first == self
+}
+
+func bindOutput(*Host) {
+	// The portable executable is also the CLI. Only the desktop entry
+	// detaches, and only when Windows gave it a console of its own.
+	kernel := windows.NewLazySystemDLL("kernel32.dll")
+	var pid uint32
+	count, _, _ := kernel.NewProc("GetConsoleProcessList").Call(uintptr(unsafe.Pointer(&pid)), 1)
+	if standaloneConsole(count, pid, uint32(os.Getpid())) {
+		kernel.NewProc("FreeConsole").Call()
+	}
+}

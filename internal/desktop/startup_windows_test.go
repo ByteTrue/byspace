@@ -6,6 +6,18 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
+func TestStandaloneDesktopConsole(t *testing.T) {
+	for _, tc := range []struct {
+		count uintptr
+		first uint32
+		want  bool
+	}{{0, 0, false}, {1, 77, true}, {1, 88, false}, {2, 77, false}, {3, 88, false}} {
+		if standaloneConsole(tc.count, tc.first, 77) != tc.want {
+			t.Fatal(tc)
+		}
+	}
+}
+
 func TestWindowsPasteMenu(t *testing.T) {
 	m := (&shell{}).desktopMenu()
 	defer m.Destroy()
