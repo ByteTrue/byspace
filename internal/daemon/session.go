@@ -134,7 +134,7 @@ func (a *access) serverInfo(p *peer) result {
 			"directorySync": true, "workspaceLabels": true, "workspaceSortTimes": true, "workspaceMultiplicity": true, "projectlessWorkspaces": true, "workspacePinning": true, "workspaceMarkUnread": true, "workspaceBaseBranch": true,
 			"projectGithubClone": true, "stableProjectIdentity": true, "projectAdd": true, "projectRemove": true, "projectList": true, "projectCreateDirectory": true,
 			"frameCodecs": []string{"deflate-raw"}, "binaryChunkingV1": true,
-			"daemonStatusRpc": true, "relayControls": true, "relayConfig": true, "relayProtectedSecurity": true,
+			"daemonStatusRpc": true, "daemonConfigReload": a.reloadConfig != nil, "relayControls": true, "relayConfig": true, "relayProtectedSecurity": true,
 			"connectedClients": true, "daemonAccounts": true, "ownedSubscriptions": true,
 			"daemonPasswordManagement": true, "independentHostPassword": true,
 		},
@@ -462,6 +462,22 @@ func (a *access) dispatch(p *peer, r AccessRequest) {
 		}
 		a.clientsChanged()
 		return
+	case "daemon.config.reload.request":
+		if !caller.can("daemon.manage") {
+			err = denied
+			break
+		}
+		if a.reloadConfig == nil {
+			err = invalid
+			break
+		}
+		data, err = a.reloadConfig()
+		if err != nil {
+			err = errors.New("handler_error: Cannot reload daemon configuration. Check the configuration on the host.")
+			break
+		}
+		// The CLI restart command includes the owner's private data path.
+		delete(data, "restartCommand")
 	case "daemon.auth.password.set.request":
 		data, err = a.changePassword(p, r)
 		before = a.revision

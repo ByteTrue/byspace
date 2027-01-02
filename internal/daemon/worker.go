@@ -96,6 +96,25 @@ func ServeWorker(ctx context.Context, home string, in io.Reader, out io.Writer) 
 		acl.configureUsage(live)
 		acl.applyRelay(nil)
 	}
+	// Both supervisor and SDK reloads run under acl.mu. Only the worker
+	// loop owns the listener map, so coalesce changes and read the latest
+	// addresses there, outside any peer request.
+	listenersChanged := make(chan struct{}, 1)
+	acl.reloadConfig = func() (result, error) {
+		data, err := live.Reload()
+		if err != nil {
+			return nil, err
+		}
+		if err = acl.loadPassword(live, false); err == nil {
+			err = acl.loadMCP()
+		}
+		updatePolicy()
+		select {
+		case listenersChanged <- struct{}{}:
+		default:
+		}
+		return data, err
+	}
 	updatePolicy()
 	resume, _ := live.Value("agents.resumeOnStartup")
 	text, ok := live.Value("agents.resumePrompt")
@@ -158,6 +177,11 @@ func ServeWorker(ctx context.Context, home string, in io.Reader, out io.Writer) 
 		select {
 		case <-ctx.Done():
 			return nil
+		case <-listenersChanged:
+			acl.mu.Lock()
+			addresses = live.Addresses()
+			acl.mu.Unlock()
+			extra.apply(addresses[1:], srv.Handler)
 		case <-retry.C:
 			extra.apply(addresses[1:], srv.Handler)
 		case err := <-failed:
@@ -194,14 +218,7 @@ func ServeWorker(ctx context.Context, home string, in io.Reader, out io.Writer) 
 
 			case "reload":
 				acl.mu.Lock()
-				data, err = live.Reload()
-				if err == nil {
-					err = acl.loadPassword(live, false)
-					if err == nil {
-						err = acl.loadMCP()
-					}
-				}
-				updatePolicy()
+				data, err = acl.reloadConfig()
 				addresses = live.Addresses()
 				acl.mu.Unlock()
 				extra.apply(addresses[1:], srv.Handler)

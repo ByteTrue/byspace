@@ -122,6 +122,7 @@ type accessData struct {
 // worker, access changes and observations are serialized; never publish a
 // change, including consuming an invite, before its durable replacement.
 type access struct {
+	reloadConfig        func() (result, error)
 	workerInstance      string
 	restartPending      bool
 	pushes              chan pushBatch

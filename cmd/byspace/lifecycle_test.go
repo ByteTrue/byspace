@@ -132,6 +132,52 @@ func (f *fixture) request(addr, path string, status int) string {
 	return string(b)
 }
 
+func TestReloadFromSDK(t *testing.T) {
+	f, addr := startPrivate(t)
+	owner, info := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	if info["features"].(record)["daemonConfigReload"] != true {
+		t.Fatal("SDK cannot request reload")
+	}
+	invite := rpc(t, owner, record{"type": "access.invitation.create.request", "targetKind": "new_account", "targetLabel": "Reader", "targetPermissions": []string{"daemon.read"}}, "access.invitation.create.response")
+	reader, _ := invited(t, addr, invite["token"])
+	file := filepath.Join(f.home, "config.json")
+	save := func(data string) {
+		t.Helper()
+		if err := os.WriteFile(file, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	original, err := os.ReadFile(file)
+	var doc record
+	if err != nil || json.Unmarshal(original, &doc) != nil {
+		t.Fatal("cannot read fixture configuration")
+	}
+	daemon := doc["daemon"].(record)
+	daemon["listen"], daemon["terminalProfiles"] = "[::1]:0", []string{}
+	changed, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	save(string(changed))
+	request := record{"type": "daemon.config.reload.request"}
+	if rpc(t, reader, request, "rpc_error")["code"] != "permission_denied" {
+		t.Fatal("read-only peer could reload configuration")
+	}
+	report := rpc(t, owner, request, "daemon.config.reload.response")
+	if report["requestId"] != "call" || report["restartCommand"] != nil ||
+		fmt.Sprint(report["appliedPaths"]) != "[daemon.terminalProfiles]" ||
+		fmt.Sprint(report["restartRequiredPaths"]) != "[daemon.listen]" || report["overrideControlledPaths"] == nil {
+		t.Fatal(report)
+	}
+	save("{")
+	if rpc(t, owner, request, "rpc_error")["code"] != "handler_error" {
+		t.Fatal("invalid config acknowledged")
+	}
+	if got := f.ok("status"); got["listen"] != addr || fmt.Sprint(got["terminalProfiles"]) != "[]" {
+		t.Fatal(got)
+	}
+}
+
 func TestReloadAndRestart(t *testing.T) {
 	f := isolated(t)
 	f.ok("daemon", "config", "set", "daemon.listen", "127.0.0.1:0")
