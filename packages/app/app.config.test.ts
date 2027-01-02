@@ -259,7 +259,7 @@ describe("app icons", () => {
     const prevCwd = process.cwd();
     const root = mkdtempSync(join(tmpdir(), "paseo-ios-icons-"));
     try {
-      symlinkSync(resolve(__dirname, "assets"), join(root, "assets"));
+      symlinkSync(resolve(__dirname, "assets"), join(root, "assets"), "junction");
       mkdirSync(join(root, "ios/Paseo.xcodeproj"), { recursive: true });
       mkdirSync(join(root, "ios/Paseo"), { recursive: true });
       writeFileSync(join(root, "ios/Paseo/AppDelegate.swift"), "import Expo\n");
@@ -298,7 +298,7 @@ describe("app icons", () => {
     const prevCwd = process.cwd();
     const root = mkdtempSync(join(tmpdir(), "paseo-android-icons-"));
     try {
-      symlinkSync(resolve(__dirname, "assets"), join(root, "assets"));
+      symlinkSync(resolve(__dirname, "assets"), join(root, "assets"), "junction");
       mkdirSync(join(root, "android/app/src/main/res/values"), { recursive: true });
       mkdirSync(join(root, "android/app/src/main/java/sh/paseo"), { recursive: true });
       writeFileSync(
@@ -410,17 +410,18 @@ describe("F-Droid shared-root Android autolinking", () => {
     mkdirSync(join(androidDir, "app/src/main/res/values"), { recursive: true });
     mkdirSync(join(androidDir, "app/src/main/java/sh/paseo"), { recursive: true });
 
-    symlinkSync(resolve(__dirname, "../../node_modules"), join(workspaceRoot, "node_modules"));
-    symlinkSync(resolve(__dirname, "node_modules"), join(appDir, "node_modules"));
-    symlinkSync(resolve(__dirname, "modules"), join(appDir, "modules"));
-    symlinkSync(resolve(__dirname, "assets"), join(appDir, "assets"));
-    symlinkSync(resolve(__dirname, "plugins"), join(appDir, "plugins"));
-    symlinkSync(resolve(__dirname, "app.config.js"), join(appDir, "app.config.js"));
-    symlinkSync(
-      resolve(__dirname, "native-release-version.js"),
-      join(appDir, "native-release-version.js"),
-    );
-    copyFileSync(resolve(__dirname, "package.json"), join(appDir, "package.json"));
+    // Directory junctions work on Windows without enabling privileged symlinks.
+    for (const dir of ["../../node_modules", "node_modules", "modules", "assets", "plugins"]) {
+      symlinkSync(resolve(__dirname, dir), join(appDir, dir), "junction");
+    }
+    for (const file of [
+      "app.config.js",
+      "native-release-version.js",
+      "react-profiling.js",
+      "package.json",
+    ]) {
+      copyFileSync(resolve(__dirname, file), join(appDir, file));
+    }
     writeFileSync(join(androidDir, "settings.gradle"), SETTINGS_GRADLE_TEMPLATE);
     writeFileSync(join(androidDir, "app/build.gradle"), APP_BUILD_GRADLE_TEMPLATE);
     writeFileSync(join(androidDir, "app/proguard-rules.pro"), "");
