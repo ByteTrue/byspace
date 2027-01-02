@@ -28,6 +28,9 @@ func LoginProvider(ctx context.Context, home, id string, out, stderr io.Writer) 
 	providers, _ := d.Get("agents.providers")
 	a := access{home: home}
 	a.sessions.instances = object(providers)
+	if explicitCredential(object(a.sessions.instances[id])) {
+		return errors.New("This provider uses a credential configured on the host desktop")
+	}
 	if a.codexInstance(id) {
 		return a.loginCodex(ctx, id, out, stderr)
 	}
@@ -194,7 +197,7 @@ func supportedToolSettings(id string, cfg result) bool {
 		}
 		switch key {
 		case "credentialSource":
-			if value != "cli_login" {
+			if value != "cli_login" && (hasProviderOverride(cfg) || value != "api_key" && !(id == "claude" && value == "oauth_token")) {
 				return false
 			}
 		case "baseUrl":

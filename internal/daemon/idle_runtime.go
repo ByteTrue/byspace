@@ -69,6 +69,11 @@ func (a *access) replaceInstances(next result) {
 			base != "" && !reflect.DeepEqual(runtimeSettings(old[base], true), runtimeSettings(next[base], true))
 		return changes[id]
 	}
+	a.invalidateProviders(changed)
+	a.sessions.instances = next
+}
+
+func (a *access) invalidateProviders(changed func(string) bool) {
 	for id, idle := range a.sessions.idle {
 		if changed(str(idle.agent["provider"])) {
 			a.releaseIdle(id)
@@ -97,7 +102,6 @@ func (a *access) replaceInstances(next result) {
 			a.forgetToolCatalog(id)
 		}
 	}
-	a.sessions.instances = next
 }
 
 func (r *agentRun) reusable() bool {

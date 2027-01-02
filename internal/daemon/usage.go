@@ -67,7 +67,7 @@ func (a *access) configureUsage(live *config.Live) {
 		for _, raw := range array(v) {
 			id := str(raw)
 			// Usage readers have no grant for a custom API endpoint.
-			if profileEndpoint(object(a.sessions.instances[id])) != "" {
+			if cfg := object(a.sessions.instances[id]); profileEndpoint(cfg) != "" || explicitCredential(cfg) {
 				continue
 			}
 			source, label := id, usageLabels[id]

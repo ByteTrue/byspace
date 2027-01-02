@@ -119,6 +119,13 @@ func validProviderPatch(id string, cfg result) bool {
 			if object(v) == nil {
 				return false
 			}
+			if k == "instanceSettings" {
+				for field := range object(v) {
+					if field == "apiKey" || field == "oauthToken" {
+						return false
+					}
+				}
+			}
 			if k == "env" {
 				for key, item := range object(v) {
 					if _, ok := item.(string); !ok || key == "" || strings.ContainsAny(key, "=\x00") || strings.ContainsRune(str(item), 0) {
@@ -243,6 +250,11 @@ func (a *access) patchProviders(p *peer, patch result) (result, error) {
 		a.refreshProviderCatalogs(p, refresh, "", a.publishProviderSnapshots)
 	} else {
 		a.publishProviderSnapshots()
+	}
+	for _, item := range array(patch["removeProviders"]) {
+		if _, err := a.db.Exec("DELETE FROM provider_instance_secrets WHERE instance=?", str(item)); err != nil {
+			return nil, errors.New("PROFILE_CLEANUP_FAILED: Could not clear the removed profile credentials")
+		}
 	}
 	if err := retireProfiles(a.home, retired); err != nil {
 		return nil, errors.New("PROFILE_CLEANUP_FAILED: Provider removed but its managed folder could not be deleted")

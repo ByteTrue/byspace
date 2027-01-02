@@ -76,12 +76,15 @@ func validEndpoint(value any) bool {
 }
 
 func privateProfile(cfg result) bool {
-	return customDirectory(cfg) != "" || profileEndpoint(cfg) != ""
+	return customDirectory(cfg) != "" || profileEndpoint(cfg) != "" || explicitCredential(cfg)
 }
 
 // Never copy arbitrary settings, paths or credentials into shared snapshots.
 func directoryValues(cfg result, private bool) result {
 	values := result{}
+	if private && credentialSource(cfg) != "" {
+		values["credentialSource"] = credentialSource(cfg)
+	}
 	if private && profileEndpoint(cfg) != "" {
 		values["baseUrl"] = profileEndpoint(cfg)
 	}
@@ -150,10 +153,13 @@ func (a *access) describeProfileDirectories(entries []result, private bool) {
 			"visibleWhen": result{"key": key, "equals": result{"mode": "managed"}},
 		}
 		fields := []result{field, share}
+		status := result{}
 		if private {
+			fields = append(fields, credentialFields(base)...)
+			status = a.profileSecretStatus(id, base, cfg)
 			fields = append(fields, result{"type": "text", "key": "baseUrl", "label": "Base URL", "description": "Use a trusted API endpoint for this profile. Leave empty for the CLI default."})
 		}
-		s := result{"fields": fields, "values": directoryValues(cfg, private), "secretStatus": result{}}
+		s := result{"fields": fields, "values": directoryValues(cfg, private), "secretStatus": status}
 		if private {
 			dir := profileHome(a.home, id, cfg)
 			if base == "claude" {

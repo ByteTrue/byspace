@@ -150,7 +150,8 @@ func TestProfileSelection(t *testing.T) {
 		}
 		delete(settings, key)
 		settings["credentialSource"] = "api_key"
-		if supportedToolSettings(provider, cfg) {
+		a := access{}
+		if _, err := a.profileAuth(provider, provider, cfg); err == nil {
 			t.Fatal("unexpected CLI login fallback", provider)
 		}
 	}

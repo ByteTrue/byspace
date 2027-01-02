@@ -96,6 +96,26 @@ func (a *access) providerFrame(p *peer, raw []byte) bool {
 		return false
 	}
 	switch r.Type {
+	case "provider.instance.secrets.set.request":
+		var update struct{ Secrets result }
+		var status result
+		var err error
+		if json.Unmarshal(raw, &update) != nil {
+			err = invalid
+		} else {
+			status, err = a.saveProfileSecrets(p, r.Provider, update.Secrets)
+		}
+		out := result{"provider": r.Provider, "requestId": r.RequestID, "secretStatus": nil, "error": nil}
+		if err != nil {
+			out["error"] = "Cannot save provider credential. Use the host desktop and a supported field."
+		} else {
+			out["secretStatus"] = status
+		}
+		p.emit("provider.instance.secrets.set.response", out)
+		if err == nil {
+			a.publishProviderSnapshots()
+		}
+		return true
 	case "list_available_providers_request", "get_providers_snapshot_request", "refresh_providers_snapshot_request", "list_provider_models_request", "list_provider_modes_request", "list_provider_features_request", "provider.controls.list.request", "provider.installation.inspect.request", "provider.installation.check_updates.request", "provider_diagnostic_request", "provider.installation.update.subscribe.request", "provider.installation.update.request":
 	default:
 		return false

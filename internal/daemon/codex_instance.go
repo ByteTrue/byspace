@@ -119,6 +119,9 @@ func (a *access) orderedProviderEntries(base result, cwd string, display bool) [
 		if cfg["shownModels"] != nil {
 			item["shownModels"] = cfg["shownModels"]
 		}
+		if explicitCredential(cfg) {
+			delete(item, "signInCommand")
+		}
 		spec, err := a.codexSpecFor(id)
 		if err != nil {
 			delete(item, "signInCommand")
@@ -143,6 +146,21 @@ func (a *access) orderedProviderEntries(base result, cwd string, display bool) [
 		entries = append(entries, item)
 	}
 	entries = append(entries, a.toolEntries(cwd)...)
+	for _, entry := range entries {
+		id := str(entry["provider"])
+		cfg := object(a.sessions.instances[id])
+		if entry["enabled"] == false || !explicitCredential(cfg) {
+			continue
+		}
+		base := cmp.Or(str(entry["extends"]), id)
+		key := "apiKey"
+		if credentialSource(cfg) == "oauth_token" {
+			key = "oauthToken"
+		}
+		if (base == "claude" || base == "codex") && a.profileSecretStatus(id, base, cfg)[key] != true {
+			entry["status"], entry["error"] = "unavailable", missingProfileCredential
+		}
+	}
 	return a.arrangeProviders(entries, display)
 }
 

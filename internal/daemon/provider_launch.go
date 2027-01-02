@@ -65,6 +65,10 @@ func (a *access) providerLaunchWithOptions(id string, options result) (launchPro
 		protocol = "MSP"
 	}
 	home := profileHome(a.home, id, cfg)
+	auth, err := a.profileAuth(id, tool.id, cfg)
+	if err != nil {
+		return nil, err
+	}
 	return func(parent context.Context, cwd string, session result) (*codexProcess, error) {
 		if e := prepareProviderHome(tool.id, cfg, home); e != nil {
 			return nil, e
@@ -123,7 +127,7 @@ func (a *access) providerLaunchWithOptions(id string, options result) (launchPro
 		}
 		cmd := exec.CommandContext(ctx, path, args...)
 		cmd.Dir = cwd
-		cmd.Env = configuredToolEnv(tool.id, cfg, home)
+		cmd.Env = append(configuredToolEnv(tool.id, cfg, home), auth...)
 		for key, value := range object(cfg["env"]) {
 			cmd.Env = append(cmd.Env, key+"="+str(value))
 		}
