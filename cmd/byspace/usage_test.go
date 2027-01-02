@@ -168,8 +168,11 @@ func TestUsageAccountRejection(t *testing.T) {
 func TestUsageObservation(t *testing.T) {
 	f, addr := usageFixture(t)
 	owner, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
-	watch, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
-	rpc(t, watch, record{"type": "session.events.set_subscription.request", "events": []string{"status.usage_report_changed"}}, "session.events.set_subscription.response")
+	watch, info := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	if info["features"].(record)["usageReportUpdates"] != true {
+		t.Fatal("usage clients cannot subscribe without the capability")
+	}
+	sub := rpc(t, watch, record{"type": "session.events.set_subscription.request", "events": []string{"status.usage_report_changed"}}, "session.events.set_subscription.response")
 	var original record
 	for _, row := range usageList(f) {
 		if row["sourceId"] == "codex" {
@@ -201,7 +204,7 @@ func TestUsageObservation(t *testing.T) {
 		t.Fatal("missing quota windows", want)
 	}
 	event := receive(t, watch)["message"].(record)["payload"].(record)
-	if event["status"] != "usage_report_changed" || event["report"].(record)["id"] != original["id"] {
+	if event["subscriptionId"] == nil || event["subscriptionId"] != sub["subscriptionId"] || event["status"] != "usage_report_changed" || event["report"].(record)["id"] != original["id"] {
 		t.Fatal(event)
 	}
 	if got := usageList(f, "--agent", id, "--refresh")[0]["report"].(record)["windows"].([]any)[0].(record)["usedPct"]; got != 42.0 {

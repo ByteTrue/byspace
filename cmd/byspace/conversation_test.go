@@ -468,7 +468,11 @@ func TestConversationBeforeWithoutCursor(t *testing.T) {
 	}
 }
 func TestConversationTurnBoundaries(t *testing.T) {
-	_, a, b, id := conversation(t, "wait for approval")
+	f, a, b, id := conversation(t, "wait for approval")
+	_, info := invited(t, f.ok("status")["listen"].(string), f.ok("access", "invite", "--add-device", "owner")["token"])
+	if info["features"].(record)["wholeTurnTimeline"] != true {
+		t.Fatal("SDK drops wholeTurns without server support")
+	}
 	for i := 0; i < 100; i++ {
 		snapshot := rpc(t, a, record{"type": "fetch_agent_request", "agentId": id}, "fetch_agent_response")["agent"].(record)
 		if len(snapshot["pendingPermissions"].([]any)) > 0 {
