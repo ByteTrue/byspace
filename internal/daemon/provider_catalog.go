@@ -87,6 +87,9 @@ func (a *access) resolveTool(id string) (providerTool, result, bool) {
 
 func catalogModels(id string, cfg result, discovered []result) []result {
 	var rows []result
+	if discovered != nil || cfg["models"] != nil {
+		rows = []result{}
+	}
 	if cfg["models"] == nil {
 		for _, v := range discovered {
 			m := maps.Clone(v)
@@ -256,9 +259,21 @@ func acpCatalog(data result) toolCatalog {
 	}
 	return out
 }
+// PASEO uses the snapshot directory unless the adapter advertises a
+// shared catalog key. Resolve the base tool so copies keep the same scope.
+func workspaceCatalog(base string) bool {
+	switch base {
+	case "opencode", "pi", "omp", "hoplite":
+		return true
+	}
+	return false
+}
+
 func (a *access) catalogKey(id, cwd string) string {
-	if t, _, ok := a.resolveTool(id); ok && t.id == "hoplite" {
-		return id + "\x00" + filepath.FromSlash(cwd)
+	if cwd != "" {
+		if t, _, ok := a.resolveTool(id); ok && workspaceCatalog(t.id) {
+			return id + "\x00" + filepath.FromSlash(cwd)
+		}
 	}
 	return id
 }
@@ -274,7 +289,7 @@ func (a *access) rememberCatalog(id, cwd string, data result) {
 	prev := a.sessions.catalogs[key]
 	if out.models == nil {
 		out.models = prev.models
-	} else if len(out.models) == 0 {
+	} else if key == id && len(out.models) == 0 {
 		a.forgetToolCatalog(id)
 	}
 	if len(out.modes) == 0 {

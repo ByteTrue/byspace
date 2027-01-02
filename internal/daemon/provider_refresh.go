@@ -158,11 +158,15 @@ func (a *access) runCatalogProbe(ctx context.Context, job *catalogProbe, cwd str
 		return
 	}
 	if len(catalog.models) > 0 {
-		a.saveToolCatalog(id, catalog)
+		if key == id {
+			a.saveToolCatalog(id, catalog)
+		}
 	} else if catalog.models != nil || t.id == "opencode" {
 		// A successful empty snapshot supersedes the last connected account.
 		// Transport failures return above and keep its last known catalog.
-		a.forgetToolCatalog(id)
+		if key == id {
+			a.forgetToolCatalog(id)
+		}
 	} else {
 		catalog.models = prev.models
 	}

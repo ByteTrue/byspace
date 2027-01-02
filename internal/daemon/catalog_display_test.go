@@ -2,6 +2,15 @@ package daemon
 
 import "testing"
 
+func TestCatalogDistinguishesEmptyFromUnknown(t *testing.T) {
+	if catalogModels("pi", nil, nil) != nil {
+		t.Fatal("unprobed provider appeared complete")
+	}
+	if catalogModels("pi", nil, []result{}) == nil || catalogModels("pi", result{"models": []any{}}, nil) == nil {
+		t.Fatal("selector cannot distinguish completed empty catalogs")
+	}
+}
+
 func TestEmptyCatalogUpdate(t *testing.T) {
 	for _, empty := range []result{
 		{"models": result{"availableModels": []any{}}},

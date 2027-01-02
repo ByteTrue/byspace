@@ -61,16 +61,34 @@ func TestProviderPickerPublishesFastCatalog(t *testing.T) {
 }
 
 func TestProviderPickerBeforeFirstWorkspace(t *testing.T) {
-	_, c := toolFixture(t, "pi", "opencode")
+	f, c := toolFixture(t, "pi", "opencode", "omp")
+	rpc(t, c, record{"type": "set_daemon_config_request", "config": record{"providers": record{"omp": record{"enabled": true}}}}, "set_daemon_config_response")
 	root := t.TempDir()
 	rpc(t, c, record{"type": "project.add.request", "cwd": root}, "project.add.response")
-	send(t, c, record{"type": "session", "message": record{"type": "refresh_providers_snapshot_request", "requestId": "picker", "cwd": filepath.ToSlash(root), "providers": []string{"opencode", "pi"}}})
+	send(t, c, record{"type": "session", "message": record{"type": "refresh_providers_snapshot_request", "requestId": "picker", "cwd": filepath.ToSlash(root), "providers": []string{"opencode", "pi", "omp"}}})
 	for receive(t, c)["message"].(record)["type"] != "refresh_providers_snapshot_response" {
 	}
-	rows := providerEntries(t, c)
-	for _, id := range []string{"pi", "opencode"} {
+	rows := providerEntriesAt(t, c, root)
+	other := t.TempDir()
+	rpc(t, c, record{"type": "project.add.request", "cwd": other}, "project.add.response")
+	for _, id := range []string{"pi", "opencode", "omp"} {
 		if models, _ := rows[id]["models"].([]any); len(models) == 0 {
 			t.Errorf("no models before workspace creation: %v", rows[id])
+		}
+	}
+	for _, cwd := range []string{other, ""} {
+		snapshot := providerEntriesAt(t, c, cwd)
+		for _, id := range []string{"pi", "opencode", "omp"} {
+			if snapshot[id]["models"] != nil {
+				t.Errorf("%s project models leaked to %q", id, cwd)
+			}
+		}
+	}
+	f.ok("stop")
+	f.ok("start")
+	for _, v := range f.ok("provider", "ls")["entries"].([]any) {
+		if row := v.(record); row["models"] != nil {
+			t.Errorf("%s project models persisted as global", row["provider"])
 		}
 	}
 }

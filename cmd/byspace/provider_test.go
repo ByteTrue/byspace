@@ -13,8 +13,13 @@ import (
 
 func providerEntries(t *testing.T, c *websocket.Conn) map[string]record {
 	t.Helper()
+	return providerEntriesAt(t, c, "")
+}
+
+func providerEntriesAt(t *testing.T, c *websocket.Conn, cwd string) map[string]record {
+	t.Helper()
 	entries := map[string]record{}
-	for _, item := range rpc(t, c, record{"type": "get_providers_snapshot_request"}, "get_providers_snapshot_response")["entries"].([]any) {
+	for _, item := range rpc(t, c, record{"type": "get_providers_snapshot_request", "cwd": cwd}, "get_providers_snapshot_response")["entries"].([]any) {
 		row := item.(record)
 		entries[row["provider"].(string)] = row
 	}
