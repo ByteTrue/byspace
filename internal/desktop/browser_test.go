@@ -10,7 +10,7 @@ import (
 )
 
 func TestBrowserProfiles(t *testing.T) {
-	home := t.TempDir()
+	home := desktop.TempHome(t)
 	invoke := func(cmd, args string) string {
 		h, e := desktop.New(home)
 		if e != nil {
@@ -56,7 +56,7 @@ func (s *surface) Do(ctx context.Context, id int, cmd string, in desktop.GuestAc
 	return "", nil
 }
 func TestWorkspaceGuest(t *testing.T) {
-	h, _ := desktop.New(t.TempDir())
+	h, _ := desktop.New(desktop.TempHome(t))
 	const app = "http://wails.localhost/"
 	var paths []string
 	for _, workspace := range []string{"first", "second", "first"} {
@@ -92,7 +92,7 @@ func TestWorkspaceGuest(t *testing.T) {
 }
 
 func TestWebKitWorkspaceRequiresSeparateGuestAndConsent(t *testing.T) {
-	h, err := desktop.New(t.TempDir())
+	h, err := desktop.New(desktop.TempHome(t))
 	if err != nil {
 		t.Fatal(err)
 	}

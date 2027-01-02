@@ -12,7 +12,7 @@ import (
 )
 
 func TestWebKitStoreReopenAndClear(t *testing.T) {
-	home := t.TempDir()
+	home := TempHome(t)
 	h, err := New(home)
 	if err != nil {
 		t.Fatal(err)

@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -23,6 +24,17 @@ var binary string
 // Exercise the actual installed executable, including its child process roles.
 // No PATH, ambient deployment settings or developer home are inherited.
 func TestMain(m *testing.M) {
+	// macOS exposes a /var alias for /private/var. Use the same canonical
+	// workspace root as the daemon when sending cwd-bound requests.
+	if runtime.GOOS == "darwin" {
+		tmp, err := filepath.EvalSymlinks(os.TempDir())
+		if err != nil {
+			panic(err)
+		}
+		if err := os.Setenv("TMPDIR", tmp); err != nil {
+			panic(err)
+		}
+	}
 	dir, err := os.MkdirTemp("", "byspace-cli-")
 	if err != nil {
 		panic(err)

@@ -17,7 +17,7 @@ import (
 )
 
 func TestWindowSettingsAndIsolation(t *testing.T) {
-	dir := t.TempDir()
+	dir := desktop.TempHome(t)
 	host, err := desktop.New(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -64,7 +64,7 @@ func TestSSHRequiresConsentAndReportsFailure(t *testing.T) {
 	t.Setenv("PATH", dir)
 	t.Setenv("HOME", dir)
 	t.Setenv("USERPROFILE", dir)
-	h, err := desktop.New(t.TempDir())
+	h, err := desktop.New(desktop.TempHome(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +144,7 @@ func TestBySpaceNavigation(t *testing.T) {
 }
 
 func TestUpdateFailurePersistsDiagnosticWithoutInstalling(t *testing.T) {
-	dir := t.TempDir()
+	dir := desktop.TempHome(t)
 	h, err := desktop.New(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -165,7 +165,7 @@ func TestUpdateFailurePersistsDiagnosticWithoutInstalling(t *testing.T) {
 }
 
 func TestAttachmentPreviewConfinedToDesktopStore(t *testing.T) {
-	home := t.TempDir()
+	home := desktop.TempHome(t)
 	h, err := desktop.New(home)
 	if err != nil {
 		t.Fatal(err)
@@ -213,7 +213,7 @@ func TestIsolatedUpdateSourceDoesNotRedirect(t *testing.T) {
 	desktop.UpdateOrigin = source.URL
 	http.DefaultTransport = source.Client().Transport
 	defer func() { desktop.UpdateOrigin = oldOrigin; http.DefaultTransport = oldTransport }()
-	dir := t.TempDir()
+	dir := desktop.TempHome(t)
 	h, err := desktop.New(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -238,7 +238,7 @@ func TestIsolatedUpdateSourceDoesNotRedirect(t *testing.T) {
 }
 
 func TestWindowsPreservesUpstreamBadgeAndMuteGates(t *testing.T) {
-	h, err := desktop.New(t.TempDir())
+	h, err := desktop.New(desktop.TempHome(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -255,7 +255,7 @@ func TestWebKitSandboxDiagnostics(t *testing.T) {
 	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		t.Skip("WebKit platforms")
 	}
-	h, err := desktop.New(t.TempDir())
+	h, err := desktop.New(desktop.TempHome(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -277,7 +277,7 @@ func TestDesktopRejectsWrongUpdatePlatform(t *testing.T) {
 	desktop.UpdateOrigin = source.URL
 	http.DefaultTransport = source.Client().Transport
 	defer func() { desktop.UpdateOrigin = oldOrigin; http.DefaultTransport = oldTransport }()
-	h, err := desktop.New(t.TempDir())
+	h, err := desktop.New(desktop.TempHome(t))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -55,7 +55,7 @@ func TestDesktopMuteDeviceRestore(t *testing.T) {
 				actions = append(actions, cmd)
 				return "", nil
 			}
-			h, err := New(t.TempDir())
+			h, err := New(TempHome(t))
 			if err != nil {
 				t.Fatal(err)
 			}

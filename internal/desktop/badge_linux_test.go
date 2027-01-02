@@ -43,7 +43,7 @@ func TestDesktopBadgeOnPrivateBus(t *testing.T) {
 	if err := monitor.AddMatchSignal(dbus.WithMatchInterface("com.canonical.Unity.LauncherEntry"), dbus.WithMatchMember("Update")); err != nil {
 		t.Fatal(err)
 	}
-	h, err := New(t.TempDir())
+	h, err := New(TempHome(t))
 	if err != nil {
 		t.Fatal(err)
 	}

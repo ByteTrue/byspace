@@ -9,7 +9,7 @@ import (
 
 func TestLocalPreferenceRecovery(t *testing.T) {
 	for _, bad := range []string{`{"releaseChannel":"nightly",`, `{"releaseChannel":"nightly","notifications":{"playSound":4}}`, `null`, `{"updates":{"mode":"unknown"}}`, `{"updates":null}`, `{"daemon":{"manageBuiltInDaemon":null}}`} {
-		dir := t.TempDir()
+		dir := TempHome(t)
 		path := filepath.Join(dir, "desktop.json")
 		if err := os.WriteFile(path, []byte(bad), 0600); err != nil {
 			t.Fatal(err)
@@ -41,7 +41,7 @@ func TestLocalPreferenceRecoverMute(t *testing.T) {
 		sound string
 		want  bool
 	}{{"false", false}, {"null", true}, {"\"false\"", true}, {"0", true}} {
-		dir := t.TempDir()
+		dir := TempHome(t)
 		path := filepath.Join(dir, "desktop.json")
 		bad := `{"notifications":{"playSound":` + tc.sound + `},"updates":{"mode":"unknown"},"daemon":{"manageBuiltInDaemon":true,"keepRunningAfterQuit":true}}`
 		if err := os.WriteFile(path, []byte(bad), 0600); err != nil {
@@ -68,7 +68,7 @@ func TestLocalPreferenceRecoverMute(t *testing.T) {
 }
 
 func TestLocalPreferencePersistence(t *testing.T) {
-	dir := t.TempDir()
+	dir := TempHome(t)
 	h, e := New(dir)
 	if e != nil {
 		t.Fatal(e)

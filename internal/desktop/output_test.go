@@ -11,7 +11,7 @@ import (
 )
 
 func TestDesktopOutputOwnedByOpenWindows(t *testing.T) {
-	h, err := desktop.New(t.TempDir())
+	h, err := desktop.New(desktop.TempHome(t))
 	if err != nil {
 		t.Fatal(err)
 	}

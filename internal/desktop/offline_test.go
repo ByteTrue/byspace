@@ -38,7 +38,7 @@ func testOfflinePackage(t *testing.T, running bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	home := t.TempDir()
+	home := desktop.TempHome(t)
 	h, err := desktop.New(home)
 	if err != nil {
 		t.Fatal(err)
