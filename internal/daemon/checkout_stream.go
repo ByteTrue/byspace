@@ -115,7 +115,8 @@ func (a *access) watchReview(p *peer, r checkoutRequest) {
 						p.emit("checkout_diff_update", out)
 					}
 				}
-				if e == nil && revision > 1 && p.wants("checkout_status_update") {
+				// External edits may predate the first diff but postdate the cached status.
+				if e == nil && p.wants("checkout_status_update") {
 					a.scheduleCheckoutRead(p, checkoutRequest{Cwd: r.Cwd, SubscriptionID: id, Type: "local"}, nil)
 				}
 				if e != nil {

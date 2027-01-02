@@ -102,6 +102,17 @@ func (a *access) checkoutFrame(p *peer, raw []byte) bool {
 	}
 	return true
 }
+
+// The app caches status until pushed, even while the Changes pane is closed.
+// Editor actions only affect local Git state, so don't query the forge.
+func (a *access) refreshEditedCheckout(cwd string) {
+	for other := range a.peers {
+		if other.wants("checkout_status_update") && a.caller(other).can("workspace.read") {
+			a.scheduleCheckoutRead(other, checkoutRequest{Cwd: cwd, Type: "local"}, nil)
+		}
+	}
+}
+
 func (a *access) readCheckout(r checkoutRequest, err error) result {
 	if r.Type == "checkout.diff.get.request" {
 		d := reviewDiff(r, err)

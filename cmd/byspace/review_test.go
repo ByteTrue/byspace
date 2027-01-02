@@ -34,6 +34,51 @@ func TestReviewStatus(t *testing.T) {
 		t.Fatal(other)
 	}
 }
+func TestReviewEditorUpdatesOtherClient(t *testing.T) {
+	f := newWorktreeFixture(t)
+	f.create(record{"kind": "directory", "path": f.root})
+	other, _ := invited(t, f.addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	rpc(t, other, record{"type": "session.events.set_subscription.request", "events": []string{"checkout_status_update"}}, "session.events.set_subscription.response")
+	cwd := filepath.ToSlash(f.root)
+	status := rpc(t, other, record{"type": "checkout_status_request", "cwd": cwd}, "checkout_status_response")
+	if status["isDirty"] != false {
+		t.Fatal(status)
+	}
+	file := rpc(t, f.c, record{"type": "fs.file.subscribe.request", "cwd": cwd, "path": "app/example.txt"}, "fs.file.subscribe.response")["initial"].(record)
+	saved := rpc(t, f.c, record{"type": "fs.file.write.request", "cwd": cwd, "path": "app/example.txt", "content": "editor change", "expectedRevision": file["revision"], "expectedModifiedAt": file["modifiedAt"]}, "fs.file.write.response")["result"].(record)
+	if saved["status"] != "written" {
+		t.Fatal(saved)
+	}
+	other.SetReadDeadline(time.Now().Add(5 * time.Second))
+	event := receive(t, other)["message"].(record)
+	data := event["payload"].(record)
+	if event["type"] != "checkout_status_update" || data["isDirty"] != true || filepath.FromSlash(data["cwd"].(string)) != f.root {
+		t.Fatal(event)
+	}
+}
+
+func TestReviewOpeningDiffRefreshesCachedStatus(t *testing.T) {
+	f := newWorktreeFixture(t)
+	f.create(record{"kind": "directory", "path": f.root})
+	rpc(t, f.c, record{"type": "session.events.set_subscription.request", "events": []string{"checkout_status_update"}}, "session.events.set_subscription.response")
+	if status := f.checkout("checkout_status_request", f.root, nil); status["isDirty"] != false {
+		t.Fatal(status)
+	}
+	f.write("app/example.txt", "external change")
+	f.checkout("diff.subscribe.request", f.root, record{"base": record{"kind": "rev", "rev": "HEAD"}, "head": record{"kind": "worktree"}})
+	f.c.SetReadDeadline(time.Now().Add(5 * time.Second))
+	for _, op := range []byte{64, 65, 66} {
+		kind, b, err := f.c.ReadMessage()
+		if err != nil || kind != 2 || len(b) == 0 || b[0] != op {
+			t.Fatalf("%v %x", err, b)
+		}
+	}
+	event := receive(t, f.c)["message"].(record)
+	if event["type"] != "checkout_status_update" || event["payload"].(record)["isDirty"] != true {
+		t.Fatal(event)
+	}
+}
+
 func TestReviewChanges(t *testing.T) {
 	f := newWorktreeFixture(t)
 	f.create(record{"kind": "directory", "path": f.root})

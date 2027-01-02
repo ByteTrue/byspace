@@ -35,6 +35,7 @@ func (a *access) mutateEntry(p *peer, r fileRequest) {
 		var next string
 		next, e = changeEntry(root, r)
 		if e == nil {
+			a.refreshEditedCheckout(r.Cwd)
 			out["success"] = true
 			if field != "" {
 				out[field] = next

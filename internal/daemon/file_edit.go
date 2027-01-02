@@ -51,6 +51,8 @@ func (a *access) editFile(p *peer, r fileRequest) {
 		v, e := a.saveFile(r)
 		if e != nil {
 			v = result{"status": "error", "error": e.Error()}
+		} else if v["status"] == "written" {
+			a.refreshEditedCheckout(r.Cwd)
 		}
 		out["result"] = v
 		return
