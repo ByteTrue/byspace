@@ -79,6 +79,7 @@ import {
   createFixedBrowserViewport,
   normalizeWorkspaceBrowserUrl,
   RESPONSIVE_BROWSER_VIEWPORT,
+  useBrowserHydrated,
   useBrowserStore,
 } from "@/desktop/browser/store";
 import {
@@ -835,7 +836,11 @@ export function BrowserPane({
     routingMode: browser?.routingMode,
     profileSlug,
   });
-  const activePartition = proxyState.kind === "ready" ? proxyState.partition : null;
+  // A resident webview consumes its initial URL only once. Restored panes can
+  // mount before the browser store returns their URL and profile.
+  const hydrated = useBrowserHydrated();
+  const activePartition =
+    (browser || hydrated) && proxyState.kind === "ready" ? proxyState.partition : null;
   const browserViewport = browser?.viewport ?? RESPONSIVE_BROWSER_VIEWPORT;
   const browserViewportRef = useRef(browserViewport);
   browserViewportRef.current = browserViewport;
@@ -1648,7 +1653,7 @@ export function BrowserPane({
           ),
       ).then((status) => {
         editorRef.current = null;
-        if (editor.signal.aborted) return;
+        if (editor.signal.aborted) return undefined;
         if (status === "copied")
           toastRef.current?.show(t("workspace.browser.controls.screenshotCopied"), {
             variant: "success",
@@ -1657,6 +1662,7 @@ export function BrowserPane({
           toastRef.current?.error(t("workspace.browser.controls.visiblePageFailed"));
         if (status === "writeFailed")
           toastRef.current?.error(t("workspace.browser.controls.screenshotFailed"));
+        return undefined;
       });
     }
   }, [

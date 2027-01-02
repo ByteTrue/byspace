@@ -82,19 +82,30 @@
   // Electron half-levels are multiplicative. Wails ZoomOut clamps at 1.
   // Serialize read/modify/write for key repeats and menu clicks alike.
   let zoomQueue = Promise.resolve();
-  function adjustZoom(action) {
-    if (capturing || !["ZoomIn", "ZoomOut", "ZoomReset"].includes(action)) return;
-    zoomQueue = zoomQueue.then(async () => {
-      const win = await currentWindow();
-      let factor = 1;
-      if (action !== "ZoomReset") {
-        const previous = await win.GetZoom();
-        if (!Number.isFinite(previous) || previous <= 0) return;
-        const step = Math.sqrt(1.2);
-        factor = action === "ZoomIn" ? previous * step : previous / step;
-      }
-      if (!capturing) await win.SetZoom(Math.min(5, Math.max(0.25, factor)));
-    }).catch(() => console.warn("Window zoom unavailable"));
+  function adjustZoom(direction) {
+    if (capturing || !["ZoomIn", "ZoomOut", "ZoomReset"].includes(direction)) return;
+    zoomQueue = zoomQueue
+      .then(async () => {
+        const win = await currentWindow();
+        let factor = 1;
+        if (direction !== "ZoomReset") {
+          const previous = await win.GetZoom();
+          if (!Number.isFinite(previous) || previous <= 0) return undefined;
+          const step = Math.sqrt(1.2);
+          factor = direction === "ZoomIn" ? previous * step : previous / step;
+        }
+        if (!capturing) await win.SetZoom(Math.min(5, Math.max(0.25, factor)));
+        return undefined;
+      })
+      .catch(() => console.warn("Window zoom unavailable"));
+  }
+  function zoomShortcut(e) {
+    if (e.key === "+") return "ZoomIn";
+    if (e.shiftKey) return null;
+    if (e.key === "=") return "ZoomIn";
+    if (e.key === "-") return "ZoomOut";
+    if (e.key === "0") return "ZoomReset";
+    return null;
   }
   if (platform === "windows") {
     on("desktop-zoom", adjustZoom);
@@ -113,14 +124,7 @@
     )
       return;
     if (platform === "windows" && e.isTrusted && !e.metaKey) {
-      const zoom =
-        e.key === "+" || (!e.shiftKey && e.key === "=")
-          ? "ZoomIn"
-          : !e.shiftKey && e.key === "-"
-          ? "ZoomOut"
-          : !e.shiftKey && e.key === "0"
-          ? "ZoomReset"
-          : null;
+      const zoom = zoomShortcut(e);
       if (zoom) {
         e.preventDefault();
         adjustZoom(zoom);
@@ -194,7 +198,8 @@
   }
   function prepareGuest(element) {
     const id = ++guestSequence;
-    const state = { url: element.src || "about:blank", back: false, forward: false };
+    const initialUrl = element.src || "about:blank";
+    const state = { url: initialUrl, back: false, forward: false };
     const command = (name, args) => sendGuest(name, { ...args, webContentsId: id });
     const emit = (event, detail) => element.dispatchEvent(Object.assign(new Event(event), detail));
     const failure = (error) =>
@@ -214,10 +219,16 @@
       getURL: () => state.url,
       canGoBack: () => state.back,
       canGoForward: () => state.forward,
-      loadURL: (url) => command("navigate", { url }),
+      loadURL: async (url) => {
+        await command("navigate", { url });
+        entry.retryInitial = false;
+      },
       goBack: () => command("back").catch(failure),
       goForward: () => command("forward").catch(failure),
-      reload: () => command("reload").catch(failure),
+      // A refused restore leaves the native controller on about:blank.
+      // Refresh must ask for approval again through the normal navigation path.
+      reload: () =>
+        (entry.retryInitial ? element.loadURL(initialUrl) : command("reload")).catch(failure),
       stop: () => command("stop").catch(failure),
     });
     let previous;
@@ -252,7 +263,10 @@
             .then(() => {
               if (visible && !entry.initialized) {
                 entry.initialized = true;
-                if (state.url !== "about:blank") return element.loadURL(state.url);
+                if (initialUrl !== "about:blank") {
+                  entry.retryInitial = true;
+                  return element.loadURL(initialUrl);
+                }
               }
               return undefined;
             })

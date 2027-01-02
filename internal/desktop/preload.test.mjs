@@ -99,6 +99,7 @@ test("only a mounted workspace guest receives its native events and navigation",
   window.requestAnimationFrame = (f) => frames.push(f);
   window.devicePixelRatio = 1.5;
   const view = Object.assign(new EventTarget(), {
+    src: "http://127.0.0.1:3000/",
     isConnected: true,
     parentElement: {
       style: { pointerEvents: "auto" },
@@ -127,6 +128,21 @@ test("only a mounted workspace guest receives its native events and navigation",
   frames.shift()();
   await Promise.resolve();
   assert.equal(messages.at(-1).args.left, 30);
+  const flush = () => new Promise((resolve) => setImmediate(resolve));
+  window.__byspaceReply({ id: messages.at(-1).id });
+  await flush();
+  assert.equal(messages.at(-1).command, "guest.navigate");
+  assert.equal(messages.at(-1).args.url, view.src);
+  window.__byspaceReply({ id: messages.at(-1).id, error: "Navigation cancelled" });
+  await flush();
+  const beforeRetry = messages.length;
+  view.reload();
+  await flush();
+  assert.equal(messages.length, beforeRetry + 1);
+  assert.equal(messages.at(-1).command, "guest.navigate");
+  assert.equal(messages.at(-1).args.url, view.src);
+  window.__byspaceReply({ id: messages.at(-1).id });
+  await flush();
   const state = {
     webContentsId: first.args.webContentsId,
     url: "http://127.0.0.1:3000/",
@@ -138,6 +154,9 @@ test("only a mounted workspace guest receives its native events and navigation",
   window.__byspaceReply({ event: "guest", value: state });
   assert.equal(view.getURL(), state.url);
   assert.equal(view.canGoBack(), true);
+  view.reload();
+  await flush();
+  assert.equal(messages.at(-1).command, "guest.reload");
   const events = [];
   view.addEventListener("did-stop-loading", () => events.push("stopped"));
   view.addEventListener("did-fail-load", ({ errorCode }) => events.push(errorCode));
