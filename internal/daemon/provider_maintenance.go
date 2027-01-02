@@ -146,14 +146,14 @@ func (a *access) updateTool(p *peer, id string, out result) {
 	}()
 }
 
-// Only provider location selectors belong here. The interactive terminal
+// Only provider configuration selectors belong here. The interactive terminal
 // can launch any installed CLI, while each agent gets just its own selectors.
 var providerLocations = map[string][]string{
 	"codex":        {"CODEX_HOME"},
 	"pi":           {"PI_CODING_AGENT_DIR", "PI_CODING_AGENT_SESSION_DIR"},
 	"omp":          {"PI_CODING_AGENT_DIR", "PI_CODING_AGENT_SESSION_DIR", "OMP_PROFILE", "PI_PROFILE", "PI_CONFIG_DIR"},
 	"claude":       {"CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR"},
-	"opencode":     {"OPENCODE_CONFIG_DIR", "OPENCODE_CONFIG"},
+	"opencode":     {"OPENCODE_CONFIG_DIR", "OPENCODE_CONFIG", "OPENCODE_DISABLE_PROJECT_CONFIG", "OPENCODE_DISABLE_DEFAULT_PLUGINS"},
 	"copilot":      {"COPILOT_HOME"},
 	"goose":        {"GOOSE_PATH_ROOT"},
 	"hermes":       {"HERMES_HOME"},

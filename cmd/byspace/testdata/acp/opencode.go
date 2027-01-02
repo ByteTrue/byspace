@@ -11,6 +11,9 @@ import (
 func serveOpenCode() {
 	pass := os.Getenv("OPENCODE_SERVER_PASSWORD")
 	if os.Getenv("BYSPACE_TEST_PROFILE") == "opencode" {
+		if os.Getenv("OPENCODE_DISABLE_PROJECT_CONFIG") != "" || os.Getenv("OPENCODE_DISABLE_DEFAULT_PLUGINS") != "" {
+			os.Exit(78)
+		}
 		var cfg obj
 		if json.Unmarshal([]byte(os.Getenv("OPENCODE_CONFIG_CONTENT")), &cfg) != nil || cfg["model"] != "demo/fast" || cfg["permission"] != "ask" || os.Getenv("OPENCODE_PASSWORD") != pass {
 			os.Exit(78)
