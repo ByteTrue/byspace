@@ -291,17 +291,23 @@ test("workspace contract: local metadata update and rejection keep the right sna
       const result = handle.setMetadata(patch);
       const request = parseSentSessionMessage(ws.sent.at(-1));
       if (request?.type !== "workspace.metadata.update.request") await result;
-      expect(request).toMatchObject({ type: "workspace.metadata.update.request", workspaceId: handle.id, patch });
-      ws.message(sessionMessage({
-        type: "workspace.metadata.update.response",
-        payload: {
-          requestId: request.requestId,
-          workspaceId: handle.id,
-          accepted,
-          metadata: accepted ? { title: "next" } : null,
-          error: accepted ? null : "Workspace not found",
-        },
-      }));
+      expect(request).toMatchObject({
+        type: "workspace.metadata.update.request",
+        workspaceId: handle.id,
+        patch,
+      });
+      ws.message(
+        sessionMessage({
+          type: "workspace.metadata.update.response",
+          payload: {
+            requestId: request.requestId,
+            workspaceId: handle.id,
+            accepted,
+            metadata: accepted ? { title: "next" } : null,
+            error: accepted ? null : "Workspace not found",
+          },
+        }),
+      );
       if (accepted) await result;
       else await expect(result).rejects.toThrow("Workspace not found");
       expect(handle.metadata).toEqual({ title: "next" });
@@ -316,7 +322,9 @@ test("workspace contract: missing support refuses before transmission", async ()
   try {
     const count = ws.sent.length;
     await expect(client.workspaces.ref("w").setMetadata({})).rejects.toThrow("Update the host");
-    await expect(client.workspaces.list({ filter: { includeBackground: true } })).rejects.toThrow("Update the host");
+    await expect(client.workspaces.list({ filter: { includeBackground: true } })).rejects.toThrow(
+      "Update the host",
+    );
     expect(ws.sent).toHaveLength(count);
   } finally {
     await client.close();
@@ -335,14 +343,16 @@ test("workspace contract: list cancellation before and during a single request",
       if (ws.sent.length > count) {
         const request = parseSentSessionMessage(ws.sent.at(-1));
         expect(request).not.toHaveProperty("signal");
-        ws.message(sessionMessage({
-          type: "fetch_workspaces_response",
-          payload: {
-            requestId: request.requestId,
-            entries: [],
-            pageInfo: { nextCursor: null, prevCursor: null, hasMore: false },
-          },
-        }));
+        ws.message(
+          sessionMessage({
+            type: "fetch_workspaces_response",
+            payload: {
+              requestId: request.requestId,
+              entries: [],
+              pageInfo: { nextCursor: null, prevCursor: null, hasMore: false },
+            },
+          }),
+        );
       }
       await expect(pending).rejects.toMatchObject({ name: "AbortError" });
       expect(ws.sent).toHaveLength(count + (early ? 0 : 1));

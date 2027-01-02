@@ -18,6 +18,20 @@ import { emptyPluginContributions } from "../empty-contributions";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
+// Exercise the selection controller with a local probe. The shipped installation
+// provider intentionally refuses to mount external contributions.
+vi.mock("@/plugins/installation-provider", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/plugins/installation-provider")>()),
+  PluginInstallationProvider: ({ children }: { children: React.ReactNode }) => children,
+}));
+
+// Production has an empty catalog. Route only this controller test through
+// the fixture snapshot so select, toggle and fallback render in the browser.
+vi.mock("../registry", async (importOriginal) => {
+  const registry = await importOriginal<typeof import("../registry")>();
+  return { ...registry, useInstalledPlugins: () => registry.pluginRegistry.getSnapshot() };
+});
+
 beforeEach(() => vi.stubGlobal("React", React));
 
 const noop = () => {};
@@ -69,6 +83,26 @@ function makePlugin(
     sidebarViews,
   };
 }
+
+it("keeps stale contributions unmounted in the shipped installation provider", async () => {
+  const { PluginInstallationProvider } = await vi.importActual<
+    typeof import("../installation-provider")
+  >("../installation-provider");
+  const plugin = makePlugin("stale", "srv-1", []);
+  const Probe = vi.fn(() => <Text>Stale panel</Text>);
+  container = document.createElement("div");
+  document.body.appendChild(container);
+  root = createRoot(container);
+  await act(async () => {
+    root?.render(
+      <PluginInstallationProvider plugin={plugin}>
+        <Probe />
+      </PluginInstallationProvider>,
+    );
+  });
+  expect(Probe).not.toHaveBeenCalled();
+  expect(container.textContent).toBe("");
+});
 
 describe("SidebarViewSlot with client.sidebarView controller", () => {
   it("switches between default fallback and the plugin view via select, toggle, and selectDefault", async () => {

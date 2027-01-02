@@ -14,13 +14,10 @@ import type { FileDropZoneProps } from "./types";
  * descendant calling `useFileDrop` — the drop area, the backdrop, and the consumer are
  * decoupled, so a consumer's layout can never collapse the backdrop.
  */
-export function FileDropZone({
-  children,
-  disabled = false,
-  style,
-}: FileDropZoneProps) {
-  const { isDragging, getEligibleSink, getRegisteredSink, ctx } =
-    useFileDropZoneController({ disabled });
+export function FileDropZone({ children, disabled = false, style }: FileDropZoneProps) {
+  const { isDragging, getEligibleSink, getRegisteredSink, ctx } = useFileDropZoneController({
+    disabled,
+  });
 
   const containerRef = useDropListeners({
     isDragging,
@@ -44,10 +41,7 @@ export function FileDropZone({
 
   return (
     <FileDropContext.Provider value={ctx}>
-      <View
-        ref={containerRef as unknown as RefObject<View>}
-        style={targetStyle}
-      >
+      <View ref={containerRef as unknown as RefObject<View>} style={targetStyle}>
         {children}
         <FileDropBackdrop />
       </View>

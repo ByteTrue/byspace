@@ -170,7 +170,7 @@ function glyphCenterX(container: HTMLElement, selector: string): number {
 describe("LeftSidebar footer glyph rails", () => {
   it.each([
     { label: "default width", width: 320, overflowExpected: false },
-    { label: "minimum width", width: 200, overflowExpected: true },
+    { label: "minimum width", width: 200, overflowExpected: false },
   ])(
     "aligns first and last footer glyphs with top-bar outer rails at $label ($width pt)",
     async ({ width, overflowExpected }) => {

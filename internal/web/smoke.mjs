@@ -107,7 +107,10 @@ try {
       if (await ssl.isChecked()) await ssl.press("Space");
       await page.getByTestId("direct-host-submit").click();
       try {
-        await page.getByText(/Invite required|Only invited accounts/i).first().waitFor();
+        await page
+          .getByText(/Invite required|Only invited accounts/i)
+          .first()
+          .waitFor();
         assert(attempts > before, "The direct form must contact the embedded Daemon");
       } finally {
         await record("authorization", response.status());

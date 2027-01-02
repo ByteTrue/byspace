@@ -315,6 +315,32 @@ export function ComposerTrackRow({
     selectItem(onPress, closeOnSelect);
   }, [closeOnSelect, depth, onPress, openSub, opensPage, selectItem]);
 
+  // RN Web activates menuitem on Enter but leaves Space to the browser.
+  const spaceKeyProps = useMemo(() => {
+    if (!isWeb || disabled) return {};
+    return {
+      onKeyDown(event: {
+        key: string;
+        repeat?: boolean;
+        defaultPrevented?: boolean;
+        preventDefault(): void;
+        stopPropagation(): void;
+        target: unknown;
+        currentTarget: unknown;
+      }) {
+        if (
+          event.target !== event.currentTarget ||
+          event.defaultPrevented ||
+          (event.key !== " " && event.key !== "Spacebar")
+        )
+          return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) handleSelect();
+      },
+    };
+  }, [disabled, handleSelect]);
+
   const itemDataSet = useMemo(
     () => ({ menuItem: "true", menuDisabled: disabled ? "true" : "false" }),
     [disabled],
@@ -342,6 +368,7 @@ export function ComposerTrackRow({
       <Pressable
         accessibilityRole="menuitem"
         dataSet={itemDataSet}
+        {...spaceKeyProps}
         accessibilityLabel={accessibilityLabel}
         testID={testID}
         disabled={disabled}

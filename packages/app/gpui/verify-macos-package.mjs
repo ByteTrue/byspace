@@ -11,7 +11,10 @@ import {
 } from "../../../scripts/gpui.mjs";
 
 const gpuiDir = fileURLToPath(new URL(".", import.meta.url));
-export const DEFAULT_CANONICAL_ICNS_PATH = path.resolve(gpuiDir, "../../../assets/brand/desktop/icon.icns");
+export const DEFAULT_CANONICAL_ICNS_PATH = path.resolve(
+  gpuiDir,
+  "../../../assets/brand/desktop/icon.icns",
+);
 export const DEFAULT_CLI_ICON_PNG_PATH = path.join(
   gpuiDir,
   "node_modules/@react-native-gpui/cli/assets/default-icon.png",

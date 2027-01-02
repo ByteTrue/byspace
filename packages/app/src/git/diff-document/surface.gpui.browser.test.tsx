@@ -3,7 +3,7 @@ import { PortalProvider } from "@gorhom/portal";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { SafeAreaInsetsContext } from "react-native-safe-area-context";
 import type { ParsedDiffFile } from "@getpaseo/protocol/messages";
-import * as Clipboard from "expo-clipboard";
+
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { userEvent, page } from "vitest/browser";
 import { ToastApiProvider } from "@/contexts/toast-context";
@@ -60,6 +60,7 @@ const MAX_MOUNTED_LINES = 200;
 let root: ReturnType<typeof createRegistriesRoot> | null = null;
 let container: HTMLDivElement | null = null;
 let queryClient: QueryClient;
+let clipboardText: string;
 
 beforeEach(async () => {
   vi.stubGlobal("React", React);
@@ -68,7 +69,10 @@ beforeEach(async () => {
   }
   // Park the pointer outside the diff so a hover left by an earlier file never opens the sticky header's tooltip mid-scroll.
   await userEvent.hover(document.documentElement, { position: { x: 1000, y: 700 } });
-  await Clipboard.setStringAsync("");
+  clipboardText = "";
+  vi.spyOn(navigator.clipboard, "writeText").mockImplementation(async (text) => {
+    clipboardText = text;
+  });
   await i18n.changeLanguage("en");
   queryClient = new QueryClient();
   container = document.createElement("div");
@@ -82,6 +86,7 @@ afterEach(() => {
   container?.remove();
   root = null;
   container = null;
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -374,7 +379,7 @@ describe("GPUI DiffSurface source context menu", () => {
     expect(byTestId("diff-source-select-all").textContent).toContain("Select all");
 
     await chooseMenuItem("diff-source-copy-line");
-    await expect.poll(() => Clipboard.getStringAsync()).toBe(lineText(0, 3));
+    await expect.poll(() => clipboardText).toBe(lineText(0, 3));
   });
 
   it("copies the focused line with Copy when nothing is selected", async () => {
@@ -384,7 +389,7 @@ describe("GPUI DiffSurface source context menu", () => {
     await rightClick(lineElement(lineText(0, 5))!);
     await chooseMenuItem("diff-source-copy-selection");
 
-    await expect.poll(() => Clipboard.getStringAsync()).toBe(lineText(0, 5));
+    await expect.poll(() => clipboardText).toBe(lineText(0, 5));
   });
 
   it("copies the source of every expanded file after Select All, including unmounted rows", async () => {
@@ -398,7 +403,7 @@ describe("GPUI DiffSurface source context menu", () => {
 
     const expanded = [0, 2, 3, 4].flatMap((file) => [HUNK_HEADER].concat(fileLines(file)));
     const expected = expanded.join("\n");
-    await expect.poll(() => Clipboard.getStringAsync()).toBe(expected);
+    await expect.poll(() => clipboardText).toBe(expected);
   });
 
   it("keeps Select All through a font size change", async () => {
@@ -414,7 +419,7 @@ describe("GPUI DiffSurface source context menu", () => {
     await chooseMenuItem("diff-source-copy-selection");
 
     const expected = [HUNK_HEADER, FIRST_LINE, LAST_LINE].join("\n");
-    await expect.poll(() => Clipboard.getStringAsync()).toBe(expected);
+    await expect.poll(() => clipboardText).toBe(expected);
   });
 
   // macOS Ctrl+click opens the menu without reporting a press.
@@ -454,7 +459,7 @@ describe("GPUI DiffSurface source context menu", () => {
     await rightClick(lineElement(LAST_LINE)!);
     await chooseMenuItem("diff-source-copy-selection");
 
-    await expect.poll(() => Clipboard.getStringAsync()).toBe(LAST_LINE);
+    await expect.poll(() => clipboardText).toBe(LAST_LINE);
   });
 
   it("disables Copy Line when the press is not on a line", async () => {

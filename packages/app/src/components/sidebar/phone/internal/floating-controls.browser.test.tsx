@@ -106,7 +106,7 @@ describe("PhoneFloatingControls", () => {
     expect(menuItems).toEqual([
       "Archived",
       "Schedules",
-      "Plugins",
+
       "Add project",
       "Help and support",
     ]);
@@ -136,7 +136,7 @@ describe("PhoneFloatingControls", () => {
       "Usage",
       "Archived",
       "Schedules",
-      "Plugins",
+
       "Add project",
       "Help and support",
     ]);

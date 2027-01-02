@@ -171,7 +171,7 @@ describe("ToolCallRunRow", () => {
     expect(groupBadge.querySelector('[role="button"]')).toBe(headerButtonBefore);
 
     // Group header aggregates cleanly without extra secondary running-tool text; child tool #1 stays expanded.
-    expect(headerButtonBefore.textContent).toContain("Ran 2 commands");
+    expect(headerButtonBefore.textContent).toContain("Ran 1 command and 1 pending");
     expect(headerButtonBefore.textContent).not.toContain("npm test");
     expect(container.textContent).toContain("line-1");
     expect(container.querySelectorAll('[data-testid="tool-call-badge"]').length).toBe(2);

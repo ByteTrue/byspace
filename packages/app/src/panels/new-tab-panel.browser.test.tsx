@@ -134,6 +134,7 @@ describe("NewTabPanel spacing", () => {
       "workspace-new-tab-terminal",
       "workspace-new-tab-diff",
       "workspace-new-tab-browser",
+      "workspace-new-tab-terminal-profile:claude",
     ]);
 
     const box = (selector: string) => {

@@ -45,18 +45,11 @@ test.describe("server-rendered Chinese pages", () => {
     await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");
     await expect(page).toHaveTitle("CLI 指南 - Paseo 文档");
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(/CLI 指南$/);
-    await expect(page.locator('link[rel="canonical"]')).toHaveAttribute(
-      "href",
-      "/zh-CN/docs/cli",
-    );
+    await expect(page.locator('link[rel="canonical"]')).toHaveAttribute("href", "/zh-CN/docs/cli");
     const alternates = await page
       .locator('link[rel="alternate"][hreflang]')
       .evaluateAll(describeAlternates);
-    expect(alternates).toEqual([
-      "en /docs/cli",
-      "zh-CN /zh-CN/docs/cli",
-      "x-default /docs/cli",
-    ]);
+    expect(alternates).toEqual(["en /docs/cli", "zh-CN /zh-CN/docs/cli", "x-default /docs/cli"]);
     await expect(page.locator('meta[property="og:locale"]')).toHaveAttribute("content", "zh_CN");
   });
 

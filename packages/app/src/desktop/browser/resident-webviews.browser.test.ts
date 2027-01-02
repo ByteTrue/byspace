@@ -245,7 +245,7 @@ describe("resident browser webviews", () => {
     const userAgent = vi
       .spyOn(navigator, "userAgent", "get")
       .mockReturnValue(
-        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36 Paseo/0.20.3 Electron/44.2.0",
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36 Paseo/0.20.3 BySpace/0.23.2 Electron/44.2.0",
       );
     const webview = document.createElement("webview");
 

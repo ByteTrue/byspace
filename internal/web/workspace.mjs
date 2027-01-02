@@ -11,10 +11,7 @@ import { chromium, expect } from "@playwright/test";
 const win = process.platform === "win32";
 const exe = fileURLToPath(new URL("../../build/byspace" + (win ? ".exe" : ""), import.meta.url));
 const buildInfo = execFileSync("go", ["version", "-m", exe], { encoding: "utf8" });
-assert.match(
-  buildInfo,
-  /path\s+github.com\/ByteTrue\/byspace\/cmd\/byspace/,
-);
+assert.match(buildInfo, /path\s+github.com\/ByteTrue\/byspace\/cmd\/byspace/);
 const git = execFileSync(win ? "where.exe" : "which", ["git"], { encoding: "utf8" }).split(
   /\r?\n/,
 )[0];
@@ -106,10 +103,19 @@ for (const scenario of selectedScenarios()) {
     mkdirSync(root);
     mkdirSync(bin);
     // Resolve model and usage reads only against checkout-built fixtures.
-    const noTools = compactOnly || preferencesOnly || noQuota || projectRemoval ||
-      process.argv.includes("--empty-import") || process.argv.includes("--static-pi");
+    const noTools =
+      compactOnly ||
+      preferencesOnly ||
+      noQuota ||
+      projectRemoval ||
+      process.argv.includes("--empty-import") ||
+      process.argv.includes("--static-pi");
     let tools = [];
-    if (scenario === "usage" && !noQuota) tools = [["codex", "usage"], ["opencode", "acp"]];
+    if (scenario === "usage" && !noQuota)
+      tools = [
+        ["codex", "usage"],
+        ["opencode", "acp"],
+      ];
     else if (!noTools) tools = [["pi", "acp"]];
     for (const [name, fixture] of tools) {
       execFileSync(
@@ -167,9 +173,13 @@ for (const scenario of selectedScenarios()) {
         writeFileSync(path.join(bin, "pi.cmd"), "");
         const pkg = path.join(bin, "node_modules", "@earendil-works", "pi-coding-agent");
         mkdirSync(pkg, { recursive: true });
-        writeFileSync(path.join(pkg, "package.json"), JSON.stringify({
-          name: "@earendil-works/pi-coding-agent", version: "1.23.45-fixture",
-        }));
+        writeFileSync(
+          path.join(pkg, "package.json"),
+          JSON.stringify({
+            name: "@earendil-works/pi-coding-agent",
+            version: "1.23.45-fixture",
+          }),
+        );
       }
     }
     if (scenario === "usage" && !noQuota)

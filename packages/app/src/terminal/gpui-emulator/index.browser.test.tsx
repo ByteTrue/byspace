@@ -732,7 +732,7 @@ describe("GPUI terminal emulator", () => {
       "http://localhost:8081/x",
       "https://github.com/ByteTrue/byspace/tree/HEAD/public-docs?q=1#a",
     ]);
-    await line.click("https://paseo.sh", true);
+    await line.click("https://github.com/ByteTrue/byspace", true);
     expect(line.opened).toEqual([
       ["url", "https://github.com/ByteTrue/byspace/tree/HEAD/public-docs?q=1#a"],
     ]);

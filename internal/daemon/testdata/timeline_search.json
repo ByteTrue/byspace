@@ -1,44 +1,209 @@
 [
-  {"name":"ATX","text":"## **Hello** _there_ ###\nbody","counts":{"hello there":1,"there body":0,"###":0}},
-  {"name":"Setext","text":"Heading\n=====\nbody","counts":{"heading":1,"=====":0,"heading body":0}},
-  {"name":"list","text":"- first **item**\n  continuation\n  - nested _child_\n- last","counts":{"item continuation":1,"continuation nested":0,"nested child":1,"child last":0}},
-  {"name":"ordered","text":"1. red\n2. green\n3. blue","counts":{"1.":0,"red green":0,"blue":1}},
-  {"name":"table","text":"| Name | Value |\n|---|---|\n| **Alpha** | _Beta_ |\n| C\\|D | 42 |","counts":{"Alpha":1,"Beta":1,"Alpha Beta":0,"|":1,"C|D":1,"---":0,"Value Alpha":0}},
-  {"name":"quote","text":"> **first**\n> next\n>\n> second\n\nfinal","counts":{"first next":1,"next second":0,"second final":0,">":0}},
-  {"name":"nestedQuote","text":"> outer\n> > inner\n> > next","counts":{"outer inner":0,"inner next":1}},
-  {"name":"thematic","text":"alpha\n\n***\n\nomega","counts":{"***":0,"alpha omega":0}},
-  {"name":"fence","text":"```ts\nx **bold** &amp;\nsecond\n```\nafter","counts":{"ts":0,"**bold**":1,"&amp; second":1,"second after":0}},
-  {"name":"indented","text":"    const **raw** = '&amp;'\n    next\n\nend","counts":{"**raw**":1,"&amp;":1,"next end":0}},
-  {"name":"backticks","text":"`` a `tick` **plain** `` and `b &amp;`","counts":{"a `tick` **plain**":1,"b &amp;":1,"` and":0}},
-  {"name":"multilineCode","text":"Run `first\nsecond` here","counts":{"run first second here":1,"`first":0}},
-  {"name":"escapes","text":"Use \\*literal\\* and \\[label\\]\\(path\\) and a\\.b","counts":{"*literal*":1,"[label](path)":1,"a.b":1,"\\*":0}},
-  {"name":"entities","text":"Caf&eacute; &#x1F600; &amp; &#65; &copy no-semicolon","counts":{"café 😀 & a":1,"&copy":1,"©":0}},
-  {"name":"inline","text":"a **rich _nested_ value** then ~~gone~~ and ~single~","counts":{"rich nested value":1,"then gone":1,"~single~":1,"~~":0}},
-  {"name":"underscore","text":"foo_bar_baz _yes_ end","counts":{"foo_bar_baz yes end":1,"_yes_":0}},
-  {"name":"reference","text":"[visible **name**][ref]\n\n[ref]: https://example.invalid/private \"tooltip\"","counts":{"visible name":1,"private":0,"tooltip":0,"[ref]":0}},
-  {"name":"image","text":"before ![a picture](img.png) after","counts":{"picture":0,"img.png":0,"before after":1}},
-  {"name":"inlineLink","text":"[read **more**](https://example.invalid/a_(b) \"not shown\") now","counts":{"read more now":1,"example.invalid":0,"not shown":0}},
-  {"name":"autolink","text":"See <https://example.invalid/info> now","counts":{"see https://example.invalid/info now":1,"<https":0}},
-  {"name":"htmlText","text":"test <kbd>Ctrl</kbd> &amp; end","counts":{"<kbd>ctrl</kbd> & end":1,"test ctrl":0}},
-  {"name":"breaks","text":"soft\nline  \nhard\\\nnext","counts":{"soft line hard next":1,"hard next":1}},
-  {"name":"unicode","text":"İ i ı I K K k ς σ Σ ſ s S ß ẞ","counts":{"i":2,"k":3,"σ":3,"s":3,"ß":2,"ss":0}},
-  {"name":"spaces","text":"a﻿b cd 中文　文本 😀 A","counts":{"a b":1,"c d":0,"中文 文本":1,"😀 a":1}},
-  {"name":"literal","text":"aaAA a.b a+b (x) [test] $1 ^caret?","counts":{"aa":2,"a.b":1,"a+b":1,"(x) [test]":1,"$1 ^caret?":1}},
-  {"name":"simpleTilde","text":"~one~ and ~~two~~","counts":{"~one~":1,"and two":1}},
-  {"name":"inlineHTMLblock","text":"<div>plain **title**</div>","counts":{"plain title":1,"**title**":0}},
-  {"name":"escapedPipes","text":"a | b\n---|---\nx | `a\\|b`","counts":{"a|b":0,"a\\|b":1}},
-  {"name":"angle","text":"<user@example.invalid>","counts":{"<user":0,"user@example.invalid":1}},
-  {"name":"blockCode","text":"~~~go\n**a**\n\nb\n~~~","counts":{"**a** b":1,"go":0}},
-  {"name":"codePipes","text":"label | value\n--- | ---\nname | `a|b` and text\nmore | suffix","counts":{"a|b":1,"b and text":1,"text more":0,"name a":0}},
-  {"name":"literalTags","text":"<p>**bold** &amp; _fine_</p>\n\n<em>second</em>","counts":{"<p>bold & fine</p>":1,"</p> <em>":0,"<em>second</em>":1}},
-  {"name":"multipleLinks","text":"[one](url1) and [two](url2 'other')\n[third](url3)","counts":{"one and two third":1,"url2":0,"other":0}},
-  {"name":"crlf","text":"first\r\nsecond\r\n\r\nthird","counts":{"first second":1,"second third":0}},
-  {"name":"emptyBlocks","text":"##\n\n---\n\n> \n\n![empty](file)","counts":{"##":0,"empty":0,"file":0}},
-  {"name":"tableEndZH","text":"A | B\n--- | ---\nx | y\n下一段 **重点**\n下一行","counts":{"重点 下一行":1,"重点":1,"y 下一段":0}},
-  {"name":"tableEndEN","text":"A | B\n--- | ---\nhi | bye\nend of table\nclosing words","counts":{"table closing":1,"bye end":0}},
-  {"name":"tableBlank","text":"A | B\n--- | ---\nx | y\n\n下一段 **重点**\n下一行","counts":{"重点 下一行":1}},
-  {"name":"bodyBlank","text":"A | B\n--- | ---\nx | y\n下一段 **重点**\n\n下一行","counts":{"重点 下一行":0}},
-  {"name":"tripleTilde","text":"a ~~~red~~~ b","counts":{"a ~~~red~~~ b":0,"a ~red~ b":1,"a red b":0,"red":1}},
-  {"name":"doubleTilde","text":"a ~~red~~ b","counts":{"a ~~red~~ b":0,"a red b":1}},
-  {"name":"literalTilde","text":"a `~~~red~~~` b","counts":{"a ~~~red~~~ b":1,"a ~red~ b":0}}
+  {
+    "name": "ATX",
+    "text": "## **Hello** _there_ ###\nbody",
+    "counts": { "hello there": 1, "there body": 0, "###": 0 }
+  },
+  {
+    "name": "Setext",
+    "text": "Heading\n=====\nbody",
+    "counts": { "heading": 1, "=====": 0, "heading body": 0 }
+  },
+  {
+    "name": "list",
+    "text": "- first **item**\n  continuation\n  - nested _child_\n- last",
+    "counts": {
+      "item continuation": 1,
+      "continuation nested": 0,
+      "nested child": 1,
+      "child last": 0
+    }
+  },
+  {
+    "name": "ordered",
+    "text": "1. red\n2. green\n3. blue",
+    "counts": { "1.": 0, "red green": 0, "blue": 1 }
+  },
+  {
+    "name": "table",
+    "text": "| Name | Value |\n|---|---|\n| **Alpha** | _Beta_ |\n| C\\|D | 42 |",
+    "counts": {
+      "Alpha": 1,
+      "Beta": 1,
+      "Alpha Beta": 0,
+      "|": 1,
+      "C|D": 1,
+      "---": 0,
+      "Value Alpha": 0
+    }
+  },
+  {
+    "name": "quote",
+    "text": "> **first**\n> next\n>\n> second\n\nfinal",
+    "counts": { "first next": 1, "next second": 0, "second final": 0, ">": 0 }
+  },
+  {
+    "name": "nestedQuote",
+    "text": "> outer\n> > inner\n> > next",
+    "counts": { "outer inner": 0, "inner next": 1 }
+  },
+  { "name": "thematic", "text": "alpha\n\n***\n\nomega", "counts": { "***": 0, "alpha omega": 0 } },
+  {
+    "name": "fence",
+    "text": "```ts\nx **bold** &amp;\nsecond\n```\nafter",
+    "counts": { "ts": 0, "**bold**": 1, "&amp; second": 1, "second after": 0 }
+  },
+  {
+    "name": "indented",
+    "text": "    const **raw** = '&amp;'\n    next\n\nend",
+    "counts": { "**raw**": 1, "&amp;": 1, "next end": 0 }
+  },
+  {
+    "name": "backticks",
+    "text": "`` a `tick` **plain** `` and `b &amp;`",
+    "counts": { "a `tick` **plain**": 1, "b &amp;": 1, "` and": 0 }
+  },
+  {
+    "name": "multilineCode",
+    "text": "Run `first\nsecond` here",
+    "counts": { "run first second here": 1, "`first": 0 }
+  },
+  {
+    "name": "escapes",
+    "text": "Use \\*literal\\* and \\[label\\]\\(path\\) and a\\.b",
+    "counts": { "*literal*": 1, "[label](path)": 1, "a.b": 1, "\\*": 0 }
+  },
+  {
+    "name": "entities",
+    "text": "Caf&eacute; &#x1F600; &amp; &#65; &copy no-semicolon",
+    "counts": { "café 😀 & a": 1, "&copy": 1, "©": 0 }
+  },
+  {
+    "name": "inline",
+    "text": "a **rich _nested_ value** then ~~gone~~ and ~single~",
+    "counts": { "rich nested value": 1, "then gone": 1, "~single~": 1, "~~": 0 }
+  },
+  {
+    "name": "underscore",
+    "text": "foo_bar_baz _yes_ end",
+    "counts": { "foo_bar_baz yes end": 1, "_yes_": 0 }
+  },
+  {
+    "name": "reference",
+    "text": "[visible **name**][ref]\n\n[ref]: https://example.invalid/private \"tooltip\"",
+    "counts": { "visible name": 1, "private": 0, "tooltip": 0, "[ref]": 0 }
+  },
+  {
+    "name": "image",
+    "text": "before ![a picture](img.png) after",
+    "counts": { "picture": 0, "img.png": 0, "before after": 1 }
+  },
+  {
+    "name": "inlineLink",
+    "text": "[read **more**](https://example.invalid/a_(b) \"not shown\") now",
+    "counts": { "read more now": 1, "example.invalid": 0, "not shown": 0 }
+  },
+  {
+    "name": "autolink",
+    "text": "See <https://example.invalid/info> now",
+    "counts": { "see https://example.invalid/info now": 1, "<https": 0 }
+  },
+  {
+    "name": "htmlText",
+    "text": "test <kbd>Ctrl</kbd> &amp; end",
+    "counts": { "<kbd>ctrl</kbd> & end": 1, "test ctrl": 0 }
+  },
+  {
+    "name": "breaks",
+    "text": "soft\nline  \nhard\\\nnext",
+    "counts": { "soft line hard next": 1, "hard next": 1 }
+  },
+  {
+    "name": "unicode",
+    "text": "İ i ı I K K k ς σ Σ ſ s S ß ẞ",
+    "counts": { "i": 2, "k": 3, "σ": 3, "s": 3, "ß": 2, "ss": 0 }
+  },
+  {
+    "name": "spaces",
+    "text": "a﻿b cd 中文　文本 😀 A",
+    "counts": { "a b": 1, "c d": 0, "中文 文本": 1, "😀 a": 1 }
+  },
+  {
+    "name": "literal",
+    "text": "aaAA a.b a+b (x) [test] $1 ^caret?",
+    "counts": { "aa": 2, "a.b": 1, "a+b": 1, "(x) [test]": 1, "$1 ^caret?": 1 }
+  },
+  { "name": "simpleTilde", "text": "~one~ and ~~two~~", "counts": { "~one~": 1, "and two": 1 } },
+  {
+    "name": "inlineHTMLblock",
+    "text": "<div>plain **title**</div>",
+    "counts": { "plain title": 1, "**title**": 0 }
+  },
+  {
+    "name": "escapedPipes",
+    "text": "a | b\n---|---\nx | `a\\|b`",
+    "counts": { "a|b": 0, "a\\|b": 1 }
+  },
+  {
+    "name": "angle",
+    "text": "<user@example.invalid>",
+    "counts": { "<user": 0, "user@example.invalid": 1 }
+  },
+  { "name": "blockCode", "text": "~~~go\n**a**\n\nb\n~~~", "counts": { "**a** b": 1, "go": 0 } },
+  {
+    "name": "codePipes",
+    "text": "label | value\n--- | ---\nname | `a|b` and text\nmore | suffix",
+    "counts": { "a|b": 1, "b and text": 1, "text more": 0, "name a": 0 }
+  },
+  {
+    "name": "literalTags",
+    "text": "<p>**bold** &amp; _fine_</p>\n\n<em>second</em>",
+    "counts": { "<p>bold & fine</p>": 1, "</p> <em>": 0, "<em>second</em>": 1 }
+  },
+  {
+    "name": "multipleLinks",
+    "text": "[one](url1) and [two](url2 'other')\n[third](url3)",
+    "counts": { "one and two third": 1, "url2": 0, "other": 0 }
+  },
+  {
+    "name": "crlf",
+    "text": "first\r\nsecond\r\n\r\nthird",
+    "counts": { "first second": 1, "second third": 0 }
+  },
+  {
+    "name": "emptyBlocks",
+    "text": "##\n\n---\n\n> \n\n![empty](file)",
+    "counts": { "##": 0, "empty": 0, "file": 0 }
+  },
+  {
+    "name": "tableEndZH",
+    "text": "A | B\n--- | ---\nx | y\n下一段 **重点**\n下一行",
+    "counts": { "重点 下一行": 1, "重点": 1, "y 下一段": 0 }
+  },
+  {
+    "name": "tableEndEN",
+    "text": "A | B\n--- | ---\nhi | bye\nend of table\nclosing words",
+    "counts": { "table closing": 1, "bye end": 0 }
+  },
+  {
+    "name": "tableBlank",
+    "text": "A | B\n--- | ---\nx | y\n\n下一段 **重点**\n下一行",
+    "counts": { "重点 下一行": 1 }
+  },
+  {
+    "name": "bodyBlank",
+    "text": "A | B\n--- | ---\nx | y\n下一段 **重点**\n\n下一行",
+    "counts": { "重点 下一行": 0 }
+  },
+  {
+    "name": "tripleTilde",
+    "text": "a ~~~red~~~ b",
+    "counts": { "a ~~~red~~~ b": 0, "a ~red~ b": 1, "a red b": 0, "red": 1 }
+  },
+  { "name": "doubleTilde", "text": "a ~~red~~ b", "counts": { "a ~~red~~ b": 0, "a red b": 1 } },
+  {
+    "name": "literalTilde",
+    "text": "a `~~~red~~~` b",
+    "counts": { "a ~~~red~~~ b": 1, "a ~red~ b": 0 }
+  }
 ]

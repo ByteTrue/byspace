@@ -1,7 +1,7 @@
 import { useCallback } from "react";
 import { useQuery, QueryClientProvider, skipToken } from "@tanstack/react-query";
 import type { MutableDaemonConfig } from "@getpaseo/protocol/messages";
-import { getStringAsync } from "expo-clipboard";
+import { vi } from "vitest";
 import { describe, expect, it } from "vitest";
 import { page } from "vitest/browser";
 import type {
@@ -439,11 +439,15 @@ describe("config-backed settings", () => {
     expect(host.sent).toEqual([]);
   });
 
-  it("copies the managed path", async () => {
+  it("copies the managed path", async ({ onTestFinished }) => {
+    const copy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+    onTestFinished(() => {
+      copy.mockRestore();
+    });
     const host = connected({ dir: managed });
     await button("Copy Folder").click();
     await expect.poll(() => host.copied).toEqual(["Folder"]);
-    expect(await getStringAsync()).toBe("/managed");
+    expect(copy).toHaveBeenCalledWith("/managed");
   });
 
   it("reflects select, toggle and text saves without a provider refresh", async () => {

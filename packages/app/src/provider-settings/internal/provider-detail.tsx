@@ -249,9 +249,11 @@ function FoundProvider({
         <SettingsSection title={t("settings.providers.codexProfile")} testID="codex-profile">
           <SettingsCard>
             <SettingsRow
-              label={entry.codexProfile === "managed-default"
-                ? t("settings.providers.managedDefault")
-                : t("settings.providers.managedInstance")}
+              label={
+                entry.codexProfile === "managed-default"
+                  ? t("settings.providers.managedDefault")
+                  : t("settings.providers.managedInstance")
+              }
               hint={t("settings.providers.separateProfile")}
             />
           </SettingsCard>

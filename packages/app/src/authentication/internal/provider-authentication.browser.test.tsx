@@ -386,7 +386,7 @@ describe("ProviderAuthentication reconnect lifecycle", () => {
       expect(document.body.textContent).toContain("ABCD-1234");
     });
     expect(document.body.textContent).toContain("Signing in...");
-    expect(document.body.textContent).not.toContain("Update Paseo");
+    expect(document.body.textContent).not.toContain("Update BySpace");
   });
 
   it("says to update when it can act on nothing in a sign-in step", async () => {
@@ -398,7 +398,7 @@ describe("ProviderAuthentication reconnect lifecycle", () => {
     await startSignIn(attempt);
 
     await vi.waitFor(() => {
-      expect(document.body.textContent).toContain("Update Paseo to continue this sign-in");
+      expect(document.body.textContent).toContain("Update BySpace to continue this sign-in");
     });
     expect(document.body.textContent).toContain("Approve this sign-in.");
     expect(findButton("Cancel sign-in")).toBeDefined();

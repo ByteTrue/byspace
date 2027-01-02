@@ -486,7 +486,7 @@ describe("Phone sidebar usage strip", () => {
 
     const container = await mountCompactSidebar();
 
-    // Mounted from Frame 1 as loading placeholder, ordered: Logo -> Usage -> Plugins -> Workspaces.
+    // Mounted from Frame 1 as loading placeholder, ordered: Logo -> Usage -> Workspaces.
     const logo = container.querySelector<HTMLElement>('[data-testid="sidebar-phone-logo"]')!;
     const usage = container.querySelector<HTMLElement>('[data-testid="sidebar-usage"]')!;
     const pluginsHeader = container.querySelector<HTMLElement>(
@@ -503,11 +503,9 @@ describe("Phone sidebar usage strip", () => {
 
     expect(logo.compareDocumentPosition(usage) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
     expect(
-      usage.compareDocumentPosition(pluginsHeader) & Node.DOCUMENT_POSITION_FOLLOWING,
+      usage.compareDocumentPosition(workspacesTitle) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).not.toBe(0);
-    expect(
-      pluginsHeader.compareDocumentPosition(workspacesTitle) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).not.toBe(0);
+    expect(pluginsHeader).toBeNull();
 
     // Resolve with 2 providers (1-line summary): skeleton clears and pinned values appear.
     await act(async () => {

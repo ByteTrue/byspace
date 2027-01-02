@@ -26,6 +26,13 @@ import { testPane } from "@/test/pane";
 import { emptyPluginContributions } from "@/plugins/empty-contributions";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+// Exercise the safe-area layout with a local probe. The shipped installation
+// provider intentionally refuses to mount external contributions.
+vi.mock("@/plugins/installation-provider", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/plugins/installation-provider")>()),
+  PluginInstallationProvider: ({ children }: { children: React.ReactNode }) => children,
+}));
+
 beforeEach(() => vi.stubGlobal("React", React));
 
 const SERVER_ID = "file-panel-safe-area-server";
