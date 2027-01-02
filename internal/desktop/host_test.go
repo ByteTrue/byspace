@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/ByteTrue/byspace/internal/desktop"
 )
@@ -48,6 +49,66 @@ func TestWindowSettingsAndIsolation(t *testing.T) {
 	}
 	if json.Unmarshal(data, &v) != nil || v.Daemon.ManageBuiltInDaemon || !v.Daemon.KeepRunningAfterQuit {
 		t.Fatal(string(data))
+	}
+}
+
+func TestSSHApprovalDoesNotBlockWindow(t *testing.T) {
+	h, err := desktop.New(desktop.TempHome(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", t.TempDir())
+	const app = "http://wails.localhost/"
+	for _, action := range []string{"cancel", "quit"} {
+		t.Run(action, func(t *testing.T) {
+			w := h.Window(func(any) { t.Error("cancelled connection opened") })
+			asked := make(chan string, 1)
+			answer := make(chan struct{})
+			w.ConfirmSSH = func(label string) bool {
+				asked <- label
+				<-answer
+				return true
+			}
+			done := make(chan error, 1)
+			go func() {
+				data := json.RawMessage(`{"sessionId":"pending","target":{"transportType":"ssh","host":"test-box","daemonPort":6767}}`)
+				_, err := w.Invoke(t.Context(), app, app, "open_local_daemon_transport", data)
+				done <- err
+			}()
+			select {
+			case label := <-asked:
+				if label != "test-box → 127.0.0.1:6767" {
+					t.Errorf("wrong endpoint %s", label)
+				}
+			case err := <-done:
+				t.Fatalf("no confirmation: %v", err)
+			}
+			stopped := make(chan struct{})
+			go func() {
+				defer close(stopped)
+				if action == "quit" {
+					w.Close()
+					return
+				}
+				_, err := w.Invoke(t.Context(), app, app, "close_local_daemon_transport", json.RawMessage(`{"sessionId":"pending"}`))
+				if err != nil {
+					t.Error(err)
+				}
+			}()
+			select {
+			case <-stopped:
+			case <-time.After(time.Second):
+				t.Error("waiting for SSH approval blocked shutdown")
+			}
+			close(answer)
+			if err := <-done; err == nil || !strings.Contains(err.Error(), "canceled") {
+				t.Fatalf("late answer accepted: %v", err)
+			}
+			<-stopped
+			if action != "quit" {
+				w.Close()
+			}
+		})
 	}
 }
 

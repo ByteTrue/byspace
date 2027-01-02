@@ -73,6 +73,8 @@ func (w *Window) dialSSH(ctx context.Context, t target) (*websocket.Conn, error)
 	go func() { io.Copy(input, server); input.Close(); cmd.Process.Kill() }()
 	go func() { cmd.Wait(); server.Close(); close(done) }()
 	d := websocket.Dialer{HandshakeTimeout: 12 * time.Second, NetDialContext: func(context.Context, string, string) (net.Conn, error) { return client, nil }}
+	stop := context.AfterFunc(ctx, func() { client.Close() })
+	defer stop()
 	c, resp, err := d.DialContext(ctx, "ws://"+addr+"/ws", nil)
 	if err == nil {
 		return c, nil

@@ -71,6 +71,7 @@ type Window struct {
 	emit           func(any)
 	mu             sync.Mutex
 	sessions       map[string]*websocket.Conn
+	pendingSSH     map[string]context.CancelFunc
 }
 
 func (s settings) validPreferences() bool {

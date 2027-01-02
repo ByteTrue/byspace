@@ -31,6 +31,10 @@ func (w *Window) Close() {
 	w.host.mu.Unlock()
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	for _, cancel := range w.pendingSSH {
+		cancel()
+	}
+	w.pendingSSH = nil
 	for _, c := range w.sessions {
 		c.Close()
 	}
@@ -54,7 +58,7 @@ func (w *Window) transport(ctx context.Context, command string, args json.RawMes
 	c := w.sessions[id]
 	switch command {
 	case "open_local_daemon_transport":
-		if c != nil {
+		if c != nil || w.pendingSSH[id] != nil {
 			return errors.New("Duplicate desktop session")
 		}
 		kind := "socket"
@@ -65,7 +69,24 @@ func (w *Window) transport(ctx context.Context, command string, args json.RawMes
 		var conn *websocket.Conn
 		var err error
 		if t.TransportType == "ssh" {
-			conn, err = w.dialSSH(ctx, t)
+			// A native confirmation and network handshake can take minutes.
+			// Keep other transports usable and let close invalidate late replies.
+			if w.pendingSSH == nil {
+				w.pendingSSH = make(map[string]context.CancelFunc)
+			}
+			dial, cancel := context.WithCancel(ctx)
+			defer cancel()
+			w.pendingSSH[id] = cancel
+			w.mu.Unlock()
+			conn, err = w.dialSSH(dial, t)
+			w.mu.Lock()
+			delete(w.pendingSSH, id)
+			if dial.Err() != nil {
+				if conn != nil {
+					conn.Close()
+				}
+				return dial.Err()
+			}
 		} else if t.TransportType == kind && t.TransportPath == local.DesktopPath(w.host.home) {
 			// First discovery does not yet know the server ID. Obtain it from
 			// the authenticated supervisor for this exact home, never the network.
@@ -92,6 +113,9 @@ func (w *Window) transport(ctx context.Context, command string, args json.RawMes
 		go w.read(id, conn, t.ServerID)
 		return nil
 	case "close_local_daemon_transport":
+		if cancel := w.pendingSSH[id]; cancel != nil {
+			cancel()
+		}
 		if c != nil {
 			delete(w.sessions, id)
 			c.Close()
