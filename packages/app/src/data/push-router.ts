@@ -441,6 +441,11 @@ function applyDaemonConfigStatus(input: {
     daemonConfigQueryKey(input.serverId),
     payload.config,
   );
+  // Explicit grants can change without exposing the source list to clients.
+  // Drop both host and agent balances before refetching active views.
+  if (payload.config.usage?.sourcePolicy === "explicit") {
+    void input.queryClient.resetQueries({ queryKey: ["usage", input.serverId] });
+  }
   for (const queryKey of hostConnectivityQueryKeys(input.serverId)) {
     void input.queryClient.invalidateQueries({ queryKey });
   }

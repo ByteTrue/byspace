@@ -111,7 +111,17 @@ func (a *access) configureUsage(live *config.Live) {
 			old.cancel()
 		}
 	}
+	changed := !maps.Equal(a.usage, next)
 	a.usage = next
+	// The public config exposes the policy, never the list of local grants.
+	// Reannounce it to the owner even when only that private list changed.
+	if changed {
+		for p := range a.peers {
+			if p.wants("status.daemon_config_changed") && a.usageAllowed(p) {
+				p.emitEvent("status.daemon_config_changed", "status", result{"status": "daemon_config_changed", "config": a.profileSettingsFor(p)})
+			}
+		}
+	}
 }
 
 func (a *access) ownerUsage(r AccessRequest) result {

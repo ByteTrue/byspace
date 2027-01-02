@@ -599,6 +599,23 @@ describe("server data push router", () => {
     });
   });
 
+  it("clears only the affected host's usage on explicit source configuration changes", () => {
+    const queryClient = new QueryClient();
+    const fake = createFakeClient();
+    const serverId = "server-1";
+    const unmount = mountServerDataPushRouter({ client: fake.client, queryClient, serverId });
+    const host = ["usage", serverId, "reports"];
+    const agent = ["usage", serverId, "agent", "a", null];
+    const other = ["usage", "server-2", "reports"];
+    for (const key of [host, agent, other]) queryClient.setQueryData(key, ["prior"]);
+    const config = { ...daemonConfig, usage: { enabled: true, sourcePolicy: "explicit" as const } };
+    fake.emit({ type: "status", payload: { status: "daemon_config_changed", config } });
+    expect(queryClient.getQueryData(host)).toBeUndefined();
+    expect(queryClient.getQueryData(agent)).toBeUndefined();
+    expect(queryClient.getQueryData(other)).toEqual(["prior"]);
+    unmount();
+  });
+
   it("routes provider snapshot and daemon config payloads until detached", async () => {
     const queryClient = new QueryClient();
     const fake = createFakeClient();

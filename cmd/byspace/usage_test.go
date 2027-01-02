@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 )
 
 func usageList(f *fixture, args ...string) []record {
@@ -17,6 +18,21 @@ func usageList(f *fixture, args ...string) []record {
 		f.Fatalf("usage ls: %v %s", e, b)
 	}
 	return rows
+}
+
+func TestUsageGrantChangeNotifiesOwner(t *testing.T) {
+	f, addr := startPrivate(t)
+	f.ok("daemon", "config", "set", "daemon.usage.sources", `["claude"]`)
+	f.ok("reload")
+	c, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	sub := rpc(t, c, record{"type": "session.events.set_subscription.request", "events": []string{"status.daemon_config_changed"}}, "session.events.set_subscription.response")
+	f.ok("daemon", "config", "unset", "daemon.usage.sources")
+	f.ok("reload")
+	c.SetReadDeadline(time.Now().Add(3 * time.Second))
+	out := receive(t, c)["message"].(record)["payload"].(record)
+	if out["status"] != "daemon_config_changed" || out["subscriptionId"] != sub["subscriptionId"] {
+		t.Fatal(out)
+	}
 }
 
 func TestUsageGrants(t *testing.T) {

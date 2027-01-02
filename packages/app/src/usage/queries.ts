@@ -117,13 +117,14 @@ async function listReports(
   queryClient: QueryClient,
   serverId: string,
   forceRefresh = false,
+  signal?: AbortSignal,
 ): Promise<UsageReportEntry[]> {
   const queryKey = usageReportsQueryKey(serverId);
   const attempted = queryClient.getQueryData<UsageReportEntry[]>(queryKey) ?? [];
   try {
-    return await streamReports({ client, queryClient, queryKey, forceRefresh });
+    return await streamReports({ client, queryClient, queryKey, forceRefresh, signal });
   } catch (error) {
-    recordUsageRefreshFailure(queryClient, queryKey, attempted);
+    if (!signal?.aborted) recordUsageRefreshFailure(queryClient, queryKey, attempted);
     throw error;
   }
 }
@@ -217,7 +218,8 @@ function supportsUsage(session: SessionState | undefined): boolean {
 async function refreshReports(queryClient: QueryClient, serverId: string): Promise<void> {
   await queryClient.fetchQuery({
     queryKey: usageReportsQueryKey(serverId),
-    queryFn: () => listReports(requireClient(serverId), queryClient, serverId, true),
+    queryFn: ({ signal }) =>
+      listReports(requireClient(serverId), queryClient, serverId, true, signal),
     staleTime: 0,
   });
 }
@@ -252,7 +254,7 @@ function useHostReportsQuery(
     ...timing,
     serverId,
     queryKey: usageReportsQueryKey(host),
-    read: (client) => listReports(client, queryClient, host),
+    read: (client, { signal }) => listReports(client, queryClient, host, false, signal),
     dataShape: "value",
     staleTimeMs: REPORTS_STALE_TIME_MS,
   });
