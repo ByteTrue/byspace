@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/ByteTrue/byspace/internal/local"
 )
 
 func TestProviderRefreshWithoutFilter(t *testing.T) {
@@ -30,7 +32,7 @@ func TestProviderRefreshWithoutFilter(t *testing.T) {
 func TestProviderPickerPublishesFastCatalog(t *testing.T) {
 	f, c := toolFixture(t, "pi", "opencode")
 	hold := filepath.Join(f.home, "pi", "fixture-hold-models")
-	if err := os.MkdirAll(filepath.Dir(hold), 0700); err != nil {
+	if err := local.Prepare(filepath.Dir(hold)); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(hold, nil, 0600); err != nil {
