@@ -871,7 +871,13 @@ function PaneState({
       />
     );
   }
-  if (pane.kind === "noMatches") return <ModelSearchNoMatches query={pane.query} />;
+  if (pane.kind === "noMatches") {
+    return pane.pending ? (
+      <ModelBrowserLoadingState />
+    ) : (
+      <ModelSearchNoMatches query={pane.query} />
+    );
+  }
   return null;
 }
 

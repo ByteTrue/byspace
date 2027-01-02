@@ -52,6 +52,7 @@ func (a *access) refreshTools(p *peer, ids []string, cwd string, done func()) {
 	}
 	if a.sessions.probes == nil {
 		a.sessions.probes = map[string]*catalogProbe{}
+		a.sessions.probeSlots = make(chan struct{}, 4)
 	}
 	// A selector may request several providers while another device is
 	// loading just one. Wait for the intersection and start only missing jobs.
@@ -59,8 +60,13 @@ func (a *access) refreshTools(p *peer, ids []string, cwd string, done func()) {
 	remaining := 0
 	complete := func() {
 		remaining--
-		if remaining == 0 && a.peers[p] && a.caller(p).can("daemon.read") {
+		if !a.peers[p] || !a.caller(p).can("daemon.read") {
+			return
+		}
+		if remaining == 0 {
 			done()
+		} else if p.wants(providerSnapshotEvent) {
+			a.sendProviderSnapshot(p, cwd)
 		}
 	}
 	seen := map[string]bool{}
@@ -86,17 +92,21 @@ func (a *access) refreshTools(p *peer, ids []string, cwd string, done func()) {
 	if remaining == 0 {
 		done()
 	}
-	if len(jobs) == 0 {
-		return
-	}
-	a.sessions.group.Add(1)
-	go func() {
-		defer a.sessions.group.Done()
-		ctx, cancel := context.WithTimeout(a.sessions.ctx, 20*time.Second)
-		defer cancel()
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		for _, job := range jobs {
+	// Keep CLI concurrency bounded across devices. A slow provider must
+	// neither consume another's timeout nor hide a completed catalog.
+	slots := a.sessions.probeSlots
+	for _, job := range jobs {
+		a.sessions.group.Go(func() {
+			select {
+			case slots <- struct{}{}:
+				defer func() { <-slots }()
+			case <-a.sessions.ctx.Done():
+				return
+			}
+			ctx, cancel := context.WithTimeout(a.sessions.ctx, 20*time.Second)
+			defer cancel()
+			a.mu.Lock()
+			defer a.mu.Unlock()
 			if a.sessions.probes[job.key] == job {
 				a.runCatalogProbe(ctx, job, cwd)
 				if a.sessions.probes[job.key] == job {
@@ -108,8 +118,8 @@ func (a *access) refreshTools(p *peer, ids []string, cwd string, done func()) {
 					fn()
 				}
 			}
-		}
-	}()
+		})
+	}
 }
 
 func (a *access) runCatalogProbe(ctx context.Context, job *catalogProbe, cwd string) {

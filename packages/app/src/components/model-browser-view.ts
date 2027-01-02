@@ -338,6 +338,9 @@ export function resolveModelBrowserProjection<TProfile extends NavigableProfileR
   });
 
   if (allView.kind === "noSearchMatches") {
+    if (input.providers.some((provider) => provider.modelSelection.kind === "loading")) {
+      return { kind: "providerLoading", navItems: [] };
+    }
     return { kind: "noSearchMatches", navItems: [] };
   }
 

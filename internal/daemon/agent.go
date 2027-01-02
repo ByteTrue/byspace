@@ -14,6 +14,7 @@ type agentSessions struct {
 	idle          map[string]*idleRuntime
 	openCode      openCodeServers
 	probes        map[string]*catalogProbe
+	probeSlots    chan struct{}
 	updates       map[string]result
 	instances     result
 	catalogs      map[string]toolCatalog

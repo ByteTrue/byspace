@@ -394,7 +394,11 @@ export function MobileModelPageView({
   if (projection.kind === "noMatches") {
     return (
       <View style={styles.page}>
-        <ModelSearchNoMatches query={projection.query} />
+        {projection.pending ? (
+          <ModelBrowserLoadingState />
+        ) : (
+          <ModelSearchNoMatches query={projection.query} />
+        )}
       </View>
     );
   }

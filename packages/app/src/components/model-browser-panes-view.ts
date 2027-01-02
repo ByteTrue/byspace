@@ -130,7 +130,7 @@ export type ModelPickerPane<TProfile extends NavigableProfileRow = NavigableProf
       models: ModelPickerListItem<TProfile>[];
       items: ModelPickerListItem<TProfile>[];
     }
-  | { kind: "noMatches"; query: string; items: [] };
+  | { kind: "noMatches"; query: string; pending: boolean; items: [] };
 
 export interface ModelPickerProjection<TProfile extends NavigableProfileRow = NavigableProfileRow> {
   layout: ModelPickerLayout;
@@ -544,7 +544,8 @@ function buildSearchPane<TProfile extends NavigableProfileRow>(
     toModelItem<TProfile>(row, tag),
   );
   if (profiles.length === 0 && models.length === 0) {
-    return { kind: "noMatches", query: displayQuery, items: [] };
+    const pending = input.providers.some((provider) => provider.modelSelection.kind === "loading");
+    return { kind: "noMatches", query: displayQuery, pending, items: [] };
   }
   return { kind: "search", profiles, models, items: [...profiles, ...models] };
 }

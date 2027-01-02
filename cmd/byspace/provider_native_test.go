@@ -6,6 +6,39 @@ import (
 	"testing"
 )
 
+func TestProviderPickerPublishesFastCatalog(t *testing.T) {
+	f, c := toolFixture(t, "pi", "opencode")
+	hold := filepath.Join(f.home, "pi", "fixture-hold-models")
+	if err := os.MkdirAll(filepath.Dir(hold), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(hold, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	sub := rpc(t, c, record{"type": "session.events.set_subscription.request", "events": []string{"providers_snapshot_update"}}, "session.events.set_subscription.response")
+	send(t, c, record{"type": "session", "message": record{"type": "refresh_providers_snapshot_request", "requestId": "picker", "providers": []string{"pi", "opencode"}}})
+	first := receive(t, c)["message"].(record)["payload"].(record)
+	if err := os.Remove(hold); err != nil {
+		t.Fatal(err)
+	}
+	if first["subscriptionId"] != sub["subscriptionId"] {
+		t.Fatal("missing subscription")
+	}
+	ready := map[string]bool{}
+	for _, item := range first["entries"].([]any) {
+		row := item.(record)
+		ready[row["provider"].(string)] = row["models"] != nil
+	}
+	if ready["pi"] || !ready["opencode"] {
+		t.Fatal("fast catalog blocked by Pi", ready)
+	}
+	for receive(t, c)["message"].(record)["type"] != "refresh_providers_snapshot_response" {
+	}
+	if providerEntries(t, c)["pi"]["models"] == nil {
+		t.Fatal("missing final Pi catalog")
+	}
+}
+
 func TestProviderPickerBeforeFirstWorkspace(t *testing.T) {
 	_, c := toolFixture(t, "pi", "opencode")
 	root := t.TempDir()

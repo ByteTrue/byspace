@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 )
 
 func arg(key string) string {
@@ -63,6 +64,12 @@ func servePi(name string) {
 			enc.Encode(obj{"type": "message_update", "assistantMessageEvent": obj{"type": "text_delta", "delta": text}})
 			enc.Encode(obj{"type": "agent_end", "isTerminal": true})
 		case "get_available_models":
+			for i := 0; i < 250; i++ {
+				if _, err := os.Stat("fixture-hold-models"); err != nil {
+					break
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
 			if _, err := os.Stat("fixture-unconfigured"); err == nil {
 				reply(obj{"models": []obj{}})
 				continue

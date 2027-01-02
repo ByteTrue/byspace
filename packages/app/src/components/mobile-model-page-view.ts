@@ -92,7 +92,7 @@ export type MobileModelPageProjection<TProfile extends NavigableProfileRow = Nav
       models: ModelPickerListItem<TProfile>[];
       items: ModelPickerListItem<TProfile>[];
     }
-  | { kind: "noMatches"; query: string }
+  | { kind: "noMatches"; query: string; pending: boolean }
   /** The host lists no providers, which is also the state before its first provider snapshot. */
   | { kind: "noProviders" };
 
@@ -208,7 +208,9 @@ export function projectMobileModelPage<TProfile extends NavigableProfileRow>(
   if (input.providers.length === 0) return { kind: "noProviders" };
   if (state.query.trim().length > 0) {
     const picker = projectModelPicker<TProfile>(toPickerInput(input), toPickerState(state));
-    if (picker.pane.kind === "noMatches") return { kind: "noMatches", query: picker.pane.query };
+    if (picker.pane.kind === "noMatches") {
+      return { kind: "noMatches", query: picker.pane.query, pending: picker.pane.pending };
+    }
     if (picker.pane.kind === "search") {
       return {
         kind: "search",

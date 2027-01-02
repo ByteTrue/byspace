@@ -511,7 +511,18 @@ describe("model picker search", () => {
   });
 
   it("reports no matches", () => {
-    expect(search("zzzz").pane).toMatchObject({ kind: "noMatches", items: [] });
+    expect(search("zzzz", { providers: [copilot] }).pane).toMatchObject({
+      kind: "noMatches",
+      pending: false,
+      items: [],
+    });
+  });
+
+  it("keeps an unmatched search pending until provider discovery finishes", () => {
+    expect(search("qwen", { providers: [opencode, copilot] }).pane).toMatchObject({
+      kind: "noMatches",
+      pending: true,
+    });
   });
 
   it("ignores surrounding whitespace and returns to browse when cleared", () => {

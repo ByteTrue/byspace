@@ -369,10 +369,12 @@ describe("mobile model page", () => {
     expect(project([{ kind: "query", query: "opus" }], empty)).toEqual({ kind: "noProviders" });
   });
 
-  it("says when nothing matches", () => {
-    expect(project([{ kind: "query", query: " zzz " }])).toEqual({
+  it("waits for discovery before saying nothing matches", () => {
+    expect(project([{ kind: "query", query: " zzz " }])).toMatchObject({ pending: true });
+    expect(project([{ kind: "query", query: " zzz " }], { ...input, providers: [codex] })).toEqual({
       kind: "noMatches",
       query: "zzz",
+      pending: false,
     });
   });
 

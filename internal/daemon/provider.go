@@ -32,19 +32,23 @@ func (a *access) publishProviderSnapshots() {
 		if !p.wants(providerSnapshotEvent) || !a.caller(p).can("daemon.read") {
 			continue
 		}
-		entry, _ := codexEntry()
 		for _, dir := range append([]string{""}, p.providerDirs...) {
-			rows := a.orderedProviderEntries(entry, dir, true)
-			if p.account == "owner" {
-				a.describeProfileDirectories(rows, p.private)
-			}
-			snapshot := result{"entries": rows, "generatedAt": entry["fetchedAt"]}
-			if dir != "" {
-				snapshot["cwd"] = dir
-			}
-			p.emitEvent(providerSnapshotEvent, providerSnapshotEvent, snapshot)
+			a.sendProviderSnapshot(p, dir)
 		}
 	}
+}
+
+func (a *access) sendProviderSnapshot(p *peer, dir string) {
+	entry, _ := codexEntry()
+	rows := a.orderedProviderEntries(entry, dir, true)
+	if p.account == "owner" {
+		a.describeProfileDirectories(rows, p.private)
+	}
+	snapshot := result{"entries": rows, "generatedAt": entry["fetchedAt"]}
+	if dir != "" {
+		snapshot["cwd"] = dir
+	}
+	p.emitEvent(providerSnapshotEvent, providerSnapshotEvent, snapshot)
 }
 
 // Built-in order and documentation from packages/protocol/src/provider-manifest.ts.
@@ -228,8 +232,8 @@ func (a *access) providerFrame(p *peer, raw []byte) bool {
 }
 
 // Explicit picker refreshes can include both native tools and Codex profiles.
-// Probe selected profiles sequentially, without starting a CLI per account
-// when a client only wants a passive snapshot.
+// Keep Codex profile launches sequential, but let unrelated tools return
+// their models independently. Passive snapshots don't start custom CLIs.
 func (a *access) refreshProviderCatalogs(p *peer, ids []string, cwd string, done func()) {
 	var codex, tools []string
 	for _, id := range ids {
@@ -241,15 +245,38 @@ func (a *access) refreshProviderCatalogs(p *peer, ids []string, cwd string, done
 			tools = append(tools, id)
 		}
 	}
+	if len(codex) == 0 || p.account != a.data.Accounts[0].ID || !a.caller(p).can("workspace.write") {
+		a.refreshTools(p, tools, cwd, done)
+		return
+	}
+	pending := len(codex)
+	complete := func(count int) {
+		pending -= count
+		if pending == 0 {
+			done()
+		} else if p.wants(providerSnapshotEvent) {
+			a.sendProviderSnapshot(p, cwd)
+		}
+	}
+	if len(tools) > 0 {
+		pending++
+		a.refreshTools(p, tools, cwd, func() { complete(1) })
+	}
 	var next func()
 	next = func() {
-		if len(codex) == 0 || p.account != a.data.Accounts[0].ID || !a.caller(p).can("workspace.write") {
-			a.refreshTools(p, tools, cwd, done)
+		if len(codex) == 0 {
+			return
+		}
+		if p.account != a.data.Accounts[0].ID || !a.caller(p).can("workspace.write") {
+			complete(len(codex))
 			return
 		}
 		id := codex[0]
 		codex = codex[1:]
-		a.discoverModels(p, id, true, next)
+		a.discoverModels(p, id, true, func() {
+			complete(1)
+			next()
+		})
 	}
 	next()
 }
