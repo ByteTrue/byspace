@@ -54,10 +54,16 @@ jobs:
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev libxss-dev
+          sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev libxss-dev xvfb xauth dbus-daemon
       - run: npm ci --no-audit --no-fund
       - run: npm run build:desktop
       - run: npm run test:entry
+      - name: Launch native desktop and verify managed daemon shutdown
+        if: runner.os == 'Linux'
+        run: dbus-run-session -- xvfb-run -a node scripts/byspace-desktop-startup.mjs
+      - name: Launch native desktop and verify managed daemon shutdown
+        if: runner.os == 'macOS'
+        run: node scripts/byspace-desktop-startup.mjs
       - run: node scripts/check-byspace-notices.mjs
       - run: node --test internal/desktop/{guest,preload}.test.mjs
       - run: go test -tags desktop,production -count=1 -timeout=25m ./internal/... ./cmd/byspace
