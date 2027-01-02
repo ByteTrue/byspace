@@ -208,7 +208,7 @@ describe("role selector capabilities", () => {
       },
       {
         kind: "deny",
-        text: "Change host settings or install plugins",
+        text: "Change host settings",
       },
       {
         kind: "deny",
@@ -236,7 +236,7 @@ describe("role selector capabilities", () => {
       },
       {
         kind: "allow",
-        text: "Change host settings and install plugins",
+        text: "Change host settings",
       },
       {
         kind: "allow",
