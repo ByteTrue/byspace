@@ -25,7 +25,7 @@ func (job *catalogProbe) authorized(a *access) bool {
 	return false
 }
 
-// Only explicitly named tools that pass providerLaunch may be probed. Listing
+// Only a refresh may probe tools that pass providerLaunch. Listing
 // the registry must not execute a configured command or package runner.
 func (a *access) refreshTools(p *peer, ids []string, cwd string, done func()) {
 	if len(ids) == 0 || p.account != a.data.Accounts[0].ID || !a.caller(p).can("workspace.write") {

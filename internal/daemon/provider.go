@@ -217,11 +217,18 @@ func (a *access) providerFrame(p *peer, raw []byte) bool {
 			deliver()
 		}
 	case "get_providers_snapshot_request", "refresh_providers_snapshot_request":
-		refresh := r.Type == "refresh_providers_snapshot_request"
-		if refresh && len(r.Providers) > 0 {
+		if r.Type == "refresh_providers_snapshot_request" {
+			// PASEO treats omitted and empty provider filters as refresh-all.
+			if len(r.Providers) == 0 {
+				for _, row := range a.orderedProviderEntries(entry, r.Cwd, false) {
+					if row["enabled"] == true && row["status"] != "unavailable" {
+						r.Providers = append(r.Providers, str(row["provider"]))
+					}
+				}
+			}
 			a.refreshProviderCatalogs(p, r.Providers, r.Cwd, deliver)
 		} else if entry["status"] == "ready" && a.codexInstance("codex") && !hasProviderOverride(a.codexConfig("codex")) {
-			a.discoverModels(p, "codex", refresh, deliver)
+			a.discoverModels(p, "codex", false, deliver)
 		} else {
 			deliver()
 		}

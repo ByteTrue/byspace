@@ -6,6 +6,27 @@ import (
 	"testing"
 )
 
+func TestProviderRefreshWithoutFilter(t *testing.T) {
+	for name, msg := range map[string]record{"omitted": {}, "empty": {"providers": []string{}}} {
+		t.Run(name, func(t *testing.T) {
+			_, c := toolFixture(t, "pi", "opencode", "omp", "claude", "copilot")
+			msg["type"], msg["requestId"] = "refresh_providers_snapshot_request", "picker"
+			send(t, c, record{"type": "session", "message": msg})
+			for receive(t, c)["message"].(record)["type"] != "refresh_providers_snapshot_response" {
+			}
+			rows := providerEntries(t, c)
+			for _, id := range []string{"pi", "opencode", "claude", "copilot"} {
+				if models, _ := rows[id]["models"].([]any); len(models) == 0 {
+					t.Errorf("unfiltered refresh skipped %s", id)
+				}
+			}
+			if rows["omp"]["models"] != nil {
+				t.Fatal("disabled provider was probed")
+			}
+		})
+	}
+}
+
 func TestProviderPickerPublishesFastCatalog(t *testing.T) {
 	f, c := toolFixture(t, "pi", "opencode")
 	hold := filepath.Join(f.home, "pi", "fixture-hold-models")
