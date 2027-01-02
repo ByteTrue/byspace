@@ -161,6 +161,9 @@ func (g *windowGeometry) bind(s *shell, win *application.WebviewWindow) {
 	shown := func(*application.WindowEvent) {
 		once.Do(func() {
 			if runtime.GOOS == "windows" {
+				// Closing the launch console before the first window is visible
+				// returns focus to the previous application on Windows.
+				detachLaunchConsole()
 				bounds := win.Bounds()
 				g.mu.Lock()
 				if g.latest.Width == 0 {

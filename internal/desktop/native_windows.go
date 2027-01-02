@@ -57,7 +57,9 @@ func standaloneConsole(count uintptr, first, self uint32) bool {
 	return count == 1 && first == self
 }
 
-func bindOutput(*Host) {
+func bindOutput(*Host) {}
+
+func detachLaunchConsole() {
 	// The portable executable is also the CLI. Only the desktop entry
 	// detaches, and only when Windows gave it a console of its own.
 	kernel := windows.NewLazySystemDLL("kernel32.dll")

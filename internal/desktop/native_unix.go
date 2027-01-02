@@ -35,6 +35,8 @@ func editors() []editor {
 	return list
 }
 
+func detachLaunchConsole() {}
+
 func bindOutput(h *Host) {
 	bindNativeServices(h)
 	h.MuteIfUnmuted = func() (func() error, error) {
