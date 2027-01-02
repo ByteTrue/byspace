@@ -24,10 +24,14 @@ function lintWithConfig(source, config, filename) {
     writeFileSync(path.join(dir, ".oxlintrc.json"), config);
     mkdirSync(path.dirname(path.join(dir, filename)), { recursive: true });
     writeFileSync(path.join(dir, filename), source);
-    const result = spawnSync(process.execPath, [oxlintBin, "-c", ".oxlintrc.json", filename], {
-      cwd: dir,
-      encoding: "utf8",
-    });
+    const result = spawnSync(
+      process.execPath,
+      [oxlintBin, "--format=default", "-c", ".oxlintrc.json", filename],
+      {
+        cwd: dir,
+        encoding: "utf8",
+      },
+    );
     if (result.error) throw result.error;
     return { failed: result.status !== 0, output: result.stdout + result.stderr };
   } finally {
