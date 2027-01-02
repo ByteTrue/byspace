@@ -1,8 +1,44 @@
 package daemon
 
-import "time"
+import (
+	"database/sql"
+	"time"
+)
 
 type hostWatch struct{ id, parent, child, notice, created string }
+
+func (a *access) pendingHosts(host string) (map[string]int, error) {
+	rows, err := a.db.Query("SELECT parent,count(*) FROM host_pending WHERE ?='' OR host=? GROUP BY parent", host, host)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	counts := map[string]int{}
+	for rows.Next() {
+		var parent string
+		var count int
+		if err := rows.Scan(&parent, &count); err != nil {
+			return nil, err
+		}
+		counts[parent] = count
+	}
+	return counts, rows.Err()
+}
+
+func (a *access) trackHost(host, parent, child, status string) {
+	var change sql.Result
+	var err error
+	if status == "running" || status == "permission" {
+		change, err = a.db.Exec("INSERT INTO host_pending SELECT host,parent,child FROM host_watches WHERE host=? AND parent=? AND child=? ON CONFLICT DO NOTHING", host, parent, child)
+	} else {
+		change, err = a.db.Exec("DELETE FROM host_pending WHERE host=? AND parent=? AND child=?", host, parent, child)
+	}
+	if err == nil {
+		if n, _ := change.RowsAffected(); n > 0 {
+			a.settleWatches(parent)
+		}
+	}
+}
 
 // Only explicitly subscribed children are polled. Never resume a mutation.
 // A watch is dropped on denial, retained on interruption and disabled
@@ -57,6 +93,7 @@ func (a *access) pollHosts(busy map[hostWatch]bool) {
 		}
 		remove := func() {
 			a.db.Exec("DELETE FROM host_watches WHERE host=? AND parent=? AND child=? AND created=?", w.id, w.parent, w.child, w.created)
+			a.settleWatches(w.parent)
 		}
 		if !active() {
 			remove()
@@ -72,6 +109,9 @@ func (a *access) pollHosts(busy map[hostWatch]bool) {
 			if out.Error == "permission_denied" || out.Error == "request_declined" {
 				remove()
 				return
+			}
+			if out.Error == "" {
+				a.trackHost(w.id, w.parent, w.child, out.Status)
 			}
 			if out.Error != "" || out.Status == "running" || w.notice == out.Status+out.Stamp {
 				return

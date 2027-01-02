@@ -3,6 +3,7 @@ package daemon
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"strings"
 	"unicode/utf16"
 )
@@ -56,6 +57,7 @@ func (a *access) narrowAgentTools() {
 		s, e := a.loadAgent(id)
 		if e == nil && (owner == nil || !(&agentRun{a: a, owner: *owner, agent: s}).permitsTool("subscribe_agent")) {
 			a.db.Exec("DELETE FROM host_watches WHERE parent=?", id)
+			a.settleWatches(id)
 		}
 	}
 }
@@ -80,6 +82,13 @@ func (a *access) settleWatches(detached ...string) {
 	rows.Close()
 	if rows.Err() != nil {
 		return
+	}
+	remote, err := a.pendingHosts("")
+	if err != nil {
+		return
+	}
+	for parent := range remote {
+		detached = append(detached, parent)
 	}
 	nodes := map[string]result{}
 	busy := map[string]bool{}
@@ -113,14 +122,29 @@ func (a *access) settleWatches(detached ...string) {
 		live = append(live, w)
 		incoming[w.target] = append(incoming[w.target], w.subscriber)
 	}
-	for i := 0; i < len(stack); i++ {
-		for _, sub := range incoming[stack[i]] {
-			if !busy[sub] {
-				busy[sub] = true
-				stack = append(stack, sub)
+	propagate := func(stack []string) {
+		for i := 0; i < len(stack); i++ {
+			for _, sub := range incoming[stack[i]] {
+				if !busy[sub] {
+					busy[sub] = true
+					stack = append(stack, sub)
+				}
 			}
 		}
 	}
+	propagate(stack)
+	// Never echo a remote dependency back to its origin through local observers.
+	localBusy := busy
+	if len(remote) > 0 {
+		busy = maps.Clone(localBusy)
+		stack = nil
+		for id := range remote {
+			busy[id] = true
+			stack = append(stack, id)
+		}
+		propagate(stack)
+	}
+	localWaits := map[string]int{}
 	waits := map[string]int{}
 	for _, w := range live {
 		s := nodes[w.subscriber]
@@ -129,6 +153,9 @@ func (a *access) settleWatches(detached ...string) {
 		pending := busy[w.target] && !closed
 		if pending {
 			waits[w.subscriber]++
+			if localBusy[w.target] {
+				localWaits[w.subscriber]++
+			}
 		}
 		reason := ""
 		if len(array(target["pendingPermissions"])) > 0 {
@@ -194,13 +221,14 @@ func (a *access) settleWatches(detached ...string) {
 		if !a.activeWorkspace(s) || s["archivedAt"] != nil {
 			continue
 		}
-		n := waitingCount(object(s["backgroundWork"])["count"]) + waits[id]
-		if n == waitingCount(s["waitingOn"]) {
+		background := waitingCount(object(s["backgroundWork"])["count"])
+		n, local := background+waits[id]+remote[id], background+localWaits[id]
+		if n == waitingCount(s["waitingOn"]) && local == waitingCount(s["localWaitingOn"]) {
 			continue
 		}
-		s["waitingOn"], s["localWaitingOn"] = n, n
+		s["waitingOn"], s["localWaitingOn"] = n, local
 		if run := a.sessions.running[id]; run != nil {
-			run.agent["waitingOn"], run.agent["localWaitingOn"] = n, n
+			run.agent["waitingOn"], run.agent["localWaitingOn"] = n, local
 		}
 		if n > 0 && s["attentionReason"] == "finished" {
 			s["attentionReason"], s["requiresAttention"] = nil, false

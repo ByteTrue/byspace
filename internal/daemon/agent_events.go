@@ -181,6 +181,10 @@ func (r *agentRun) accept(m codexMessage) bool {
 		}
 		s["status"], s["lastSettledTurnId"], s["activeTurn"], s["pendingPermissions"] = "idle", turn["id"], nil, []result{}
 		s["requiresAttention"], s["attentionReason"], s["attentionTimestamp"] = true, "finished", nowISO()
+		if r.sawCommand {
+			// Confirm whether a terminal survived before publishing completion.
+			s["requiresAttention"], s["attentionReason"] = false, nil
+		}
 		if q, e := r.a.queueFor(id); e == nil && !q.Held && len(q.Items) > 0 {
 			ev["nextTurnPending"], s["nextTurnPending"] = true, true
 			s["requiresAttention"], s["attentionReason"] = false, nil

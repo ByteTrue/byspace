@@ -168,6 +168,7 @@ func (r *agentRun) remoteTool(p *peer, m codexMessage, server, name string, args
 			return r.toolReply(m, nil, "Subscription unavailable")
 		}
 		count, _ := change.RowsAffected()
+		a.settleWatches(parent)
 		return r.toolReply(m, result{"serverId": server, "agentId": q.Agent, "removed": count > 0}, "")
 	case "subscribe_agent", "get_agent_status":
 		if !agentUUID.MatchString(q.Agent) {
@@ -211,6 +212,7 @@ func (r *agentRun) remoteTool(p *peer, m codexMessage, server, name string, args
 			return
 		}
 		if name == "send_agent_prompt" {
+			a.trackHost(h.id, parent, q.Agent, out.Status)
 			r.toolReply(m, result{"success": true, "serverId": server, "agentId": q.Agent, "messageId": q.Message, "status": out.Status, "deliveryStatus": "sent"}, "")
 			return
 		}
@@ -231,6 +233,7 @@ func (r *agentRun) remoteTool(p *peer, m codexMessage, server, name string, args
 				reply["subscriptionError"] = "storage_unavailable"
 			} else {
 				reply["subscribed"] = true
+				a.trackHost(h.id, parent, q.Agent, check.Status)
 			}
 			r.toolReply(m, reply, "")
 		}
@@ -273,7 +276,15 @@ func (a *access) followHost(ws *sessionSocket, h hello, g hostGrant, q hostReque
 			done(deny)
 			return
 		}
+		queue, err := a.queueFor(q.Agent)
+		if err != nil {
+			done(hostReply{Error: "status_unavailable"})
+			return
+		}
 		status := str(s["status"])
+		if len(queue.Items) > 0 || waitingCount(s["localWaitingOn"]) > 0 || a.sessions.running[q.Agent] != nil {
+			status = "running"
+		}
 		if len(array(s["pendingPermissions"])) > 0 {
 			status = "permission"
 		}

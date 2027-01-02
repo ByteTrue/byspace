@@ -159,8 +159,36 @@ func TestHostRecovery(t *testing.T) {
 	if call("subscribe_agent", q)["subscribed"] != true {
 		t.Fatal("could not subscribe")
 	}
+	checkParent := func(want float64) {
+		t.Helper()
+		s := rpc(t, c, record{"type": "fetch_agent_request", "agentId": parent}, "fetch_agent_response")["agent"].(record)
+		if s["waitingOn"] != want || s["localWaitingOn"] != float64(0) || s["status"] != "idle" || want > 0 && s["attentionReason"] == "finished" {
+			t.Fatalf("remote dependency: total=%v local=%v status=%v attention=%v", s["waitingOn"], s["localWaitingOn"], s["status"], s["attentionReason"])
+		}
+	}
+	checkParent(1)
+	message(t, c, parent, "background", "background", "queue")
+	var work record
+	for i := 0; i < 200; i++ {
+		items := rpc(t, c, record{"type": "agent.background_work.list.request", "agentId": parent}, "agent.background_work.list.response")["items"].([]any)
+		if len(items) > 0 {
+			work = items[0].(record)
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	state := rpc(t, c, record{"type": "fetch_agent_request", "agentId": parent}, "fetch_agent_response")["agent"].(record)
+	if work == nil || state["waitingOn"] != float64(2) || state["localWaitingOn"] != float64(1) {
+		t.Fatal("background plus remote", state["waitingOn"], state["localWaitingOn"])
+	}
+	if r := rpc(t, c, record{"type": "agent.background_work.stop.request", "agentId": parent, "itemId": work["id"], "stopToken": work["stopToken"]}, "agent.background_work.stop.response"); r["error"] != nil {
+		t.Fatal(r)
+	}
+	checkParent(1)
 	a.ok("host", "disable", h["registrationId"].(string))
 	a.ok("restart")
+	c, _ = invited(t, a.ok("status")["listen"].(string), a.ok("access", "invite", "--add-device", "owner")["token"])
+	checkParent(1)
 	answerTool(t, remote, child, "deny")
 	waitAgentTool(t, remote, child, "idle")
 	a.ok("host", "enable", h["registrationId"].(string))
@@ -180,6 +208,7 @@ func TestHostRecovery(t *testing.T) {
 	if count() != 1 || len(b.ok("agent", "ls")["entries"].([]any)) != 1 {
 		t.Fatal("recovery failed")
 	}
+	checkParent(0)
 	a.ok("restart")
 	time.Sleep(2300 * time.Millisecond)
 	if count() != 1 {

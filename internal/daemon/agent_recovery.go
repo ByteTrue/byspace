@@ -55,6 +55,11 @@ func (a *access) recoverAgents(enabled bool, text string) error {
 			var delegated bool
 			resume = a.db.QueryRow("SELECT EXISTS(SELECT 1 FROM host_children WHERE agent=?)", id).Scan(&delegated) == nil && !delegated
 		}
+		if s["status"] == "idle" && waitingCount(object(s["backgroundWork"])["count"]) == 0 {
+			// A subscriber has no local turn to interrupt. Restore its dependencies below.
+			continue
+		}
+		delete(s, "localWaitingOn")
 		delete(s, "waitingOn")
 		delete(s, "backgroundWork")
 		s["status"], s["activeTurn"], s["pendingPermissions"] = "closed", nil, []result{}
@@ -85,7 +90,7 @@ func (d *directoryTx) suspendAgents(w result) error {
 	}
 	_, e := d.Exec(`UPDATE agents SET snapshot=json_set(snapshot,
  '$.status','closed','$.pendingPermissions',json('[]'),'$.activeTurn',NULL,
- '$.waitingOn',0,'$.backgroundWork',json('{"count":0}'),'$.nextTurnPending',json('false'),
+ '$.waitingOn',0,'$.localWaitingOn',0,'$.backgroundWork',json('{"count":0}'),'$.nextTurnPending',json('false'),
  '$.requiresAttention',json('false'),'$.attentionReason',NULL) WHERE workspace=?`, w["id"])
 	if e == nil {
 		w["status"] = "done"

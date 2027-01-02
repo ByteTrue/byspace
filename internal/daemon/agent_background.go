@@ -100,16 +100,13 @@ func (r *agentRun) watchBackground() {
 			return
 		}
 		if e != nil {
-			if prior == nil {
-				return
-			}
 			if stop.done != nil {
 				stop.done("Could not confirm background stop")
 				stop = backgroundStop{}
 			}
 			current = prior
 		}
-		changed := len(prior) != len(current)
+		changed := prior == nil || len(prior) != len(current)
 		for key, entry := range current {
 			if old := prior[key]; old != nil && old["command"] == entry["command"] {
 				current[key] = old
@@ -123,9 +120,12 @@ func (r *agentRun) watchBackground() {
 				r.background = append(r.background, entry)
 			}
 			s := r.agent
-			s["backgroundWork"], s["waitingOn"] = result{"count": len(current)}, len(current)
-			s["requiresAttention"] = len(current) == 0
-			if len(current) > 0 {
+			delta := len(current) - waitingCount(object(s["backgroundWork"])["count"])
+			s["backgroundWork"] = result{"count": len(current)}
+			s["waitingOn"] = waitingCount(s["waitingOn"]) + delta
+			s["localWaitingOn"] = waitingCount(s["localWaitingOn"]) + delta
+			s["requiresAttention"] = s["waitingOn"] == 0 && s["nextTurnPending"] != true
+			if s["requiresAttention"] != true {
 				s["attentionReason"] = nil
 			} else {
 				s["attentionReason"] = "finished"

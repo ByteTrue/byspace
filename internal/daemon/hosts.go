@@ -14,6 +14,8 @@ CREATE TABLE IF NOT EXISTS host_grants(origin TEXT PRIMARY KEY,public TEXT UNIQU
 CREATE TABLE IF NOT EXISTS hosts(id TEXT PRIMARY KEY,server TEXT UNIQUE NOT NULL,pin TEXT,seed BLOB,transport TEXT,addr TEXT,enabled BOOLEAN,status TEXT,last TEXT);
  CREATE TABLE IF NOT EXISTS host_receipts(host TEXT REFERENCES hosts(id) ON DELETE CASCADE,parent TEXT,agent TEXT,message TEXT,action TEXT,created TEXT,outcome TEXT,PRIMARY KEY(host,agent,message));
  CREATE TABLE IF NOT EXISTS host_watches(host TEXT REFERENCES hosts(id) ON DELETE CASCADE,parent TEXT REFERENCES agents(id) ON DELETE CASCADE,child TEXT,created TEXT,notice TEXT DEFAULT '',checked INTEGER DEFAULT 0,PRIMARY KEY(host,parent,child));
+ CREATE TABLE IF NOT EXISTS host_pending(host TEXT,parent TEXT,child TEXT,PRIMARY KEY(host,parent,child),
+ FOREIGN KEY(host,parent,child) REFERENCES host_watches(host,parent,child) ON DELETE CASCADE);
  CREATE TRIGGER IF NOT EXISTS replace_host AFTER UPDATE OF seed ON hosts WHEN NEW.seed<>OLD.seed BEGIN DELETE FROM host_watches WHERE host=OLD.id; DELETE FROM host_receipts WHERE host=OLD.id; END;
 `
 
@@ -102,6 +104,15 @@ func (a *access) hostCommand(args []string) (result, error) {
 		v = v[1:]
 	}
 	defer a.hostsChanged()
+	if op == "rm" || op == "replace" {
+		parents, err := a.pendingHosts(h.id)
+		if err != nil {
+			return nil, err
+		}
+		for parent := range parents {
+			defer a.settleWatches(parent)
+		}
+	}
 	switch op {
 	case "receipts":
 		if len(v) != 0 {

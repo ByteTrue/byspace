@@ -121,6 +121,9 @@ func (a *access) writeAgentState(s, item result, register bool, retireFrom int, 
 		}
 		s["waitingOn"], s["localWaitingOn"] = 0, 0
 	}
+	if waitingCount(s["waitingOn"]) > 0 && s["attentionReason"] == "finished" {
+		s["requiresAttention"], s["attentionReason"] = false, nil
+	}
 	raw, e := json.Marshal(s)
 	if e != nil {
 		return e
