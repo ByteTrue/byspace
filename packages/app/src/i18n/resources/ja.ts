@@ -4152,7 +4152,7 @@ export const ja: TranslationResources = {
           confirm: "再起動",
           confirmTitle: "{{name}}を再起動",
           confirmMessage:
-            "これによりデーモンが再起動されます。実行中のエージェントは継続し、アプリは自動的に再接続します。",
+            "デーモンを再起動すると実行中のタスクが中断されます。再開するタスクは復旧設定によって決まります。アプリは自動的に再接続します。",
           restarting: "再起動中...",
           unableToReconnectTitle: "再接続できません",
           unableToReconnectMessage:

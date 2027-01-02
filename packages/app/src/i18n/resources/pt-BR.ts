@@ -4153,7 +4153,7 @@ export const ptBR: TranslationResources = {
           confirm: "Reiniciar",
           confirmTitle: "Reiniciar {{name}}",
           confirmMessage:
-            "Isso vai reiniciar o daemon. Agentes em execução nele continuarão rodando; o app reconectará automaticamente.",
+            "Reiniciar o daemon interrompe as tarefas em andamento. As configurações de recuperação determinam quais serão retomadas. O app se reconectará automaticamente.",
           restarting: "Reiniciando...",
           unableToReconnectTitle: "Não foi possível reconectar",
           unableToReconnectMessage:

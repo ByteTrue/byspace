@@ -1,3 +1,7 @@
+export function isExpectedRestartDisconnect(restarting: boolean, message?: string | null): boolean {
+  return restarting && message === "Transport closed (code 1006)";
+}
+
 interface UnconfirmedTerminalProcess {
   pid: number;
   role: string;

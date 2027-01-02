@@ -4171,7 +4171,7 @@ export const en = {
           confirm: "Restart",
           confirmTitle: "Restart {{name}}",
           confirmMessage:
-            "This will restart the daemon. Agents running on it will keep going; the app will reconnect automatically.",
+            "Restarting the daemon interrupts active tasks. Recovery settings determine which tasks resume. The app will reconnect automatically.",
           restarting: "Restarting...",
           unableToReconnectTitle: "Unable to reconnect",
           unableToReconnectMessage:

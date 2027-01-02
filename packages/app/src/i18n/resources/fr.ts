@@ -4255,7 +4255,7 @@ export const fr: TranslationResources = {
           confirm: "Redémarrer",
           confirmTitle: "Redémarrer {{name}}",
           confirmMessage:
-            "Le daemon va redémarrer. Les agents qui y tournent continueront de s’exécuter et l’application se reconnectera automatiquement.",
+            "Le redémarrage du daemon interrompt les tâches en cours. Les paramètres de récupération déterminent lesquelles reprendront. L’application se reconnectera automatiquement.",
           restarting: "Redémarrage…",
           unableToReconnectTitle: "Impossible de se reconnecter",
           unableToReconnectMessage:

@@ -1,5 +1,17 @@
 import { expect, test } from "vitest";
-import { restartDaemonFromSettings, updateDaemonFromSettings } from "./daemon-lifecycle";
+import {
+  isExpectedRestartDisconnect,
+  restartDaemonFromSettings,
+  updateDaemonFromSettings,
+} from "./daemon-lifecycle";
+
+test("only treats a transport disconnect during a requested restart as expected", () => {
+  const closed = "Transport closed (code 1006)";
+  expect(isExpectedRestartDisconnect(true, closed)).toBe(true);
+  expect(isExpectedRestartDisconnect(false, closed)).toBe(false);
+  expect(isExpectedRestartDisconnect(true, "insufficient permissions")).toBe(false);
+  expect(isExpectedRestartDisconnect(true, "Transport closed (code 4401)")).toBe(false);
+});
 
 test("settings restart completes when a replacement worker is observed without a sampled disconnect", async () => {
   let pid = 10;

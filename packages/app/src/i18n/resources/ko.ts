@@ -4178,7 +4178,7 @@ export const ko: TranslationResources = {
           confirm: "재시작",
           confirmTitle: "{{name}} 재시작",
           confirmMessage:
-            "데몬을 재시작합니다. 데몬에서 실행 중인 에이전트는 계속 동작하며 앱이 자동으로 다시 연결됩니다.",
+            "데몬을 다시 시작하면 진행 중인 작업이 중단됩니다. 복구 설정에 따라 일부 작업이 재개될 수 있습니다. 앱은 자동으로 다시 연결됩니다.",
           restarting: "재시작 중...",
           unableToReconnectTitle: "다시 연결할 수 없습니다",
           unableToReconnectMessage:

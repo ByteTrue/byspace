@@ -4117,7 +4117,8 @@ export const zhCN: TranslationResources = {
           hint: "重启守护进程。应用会自动重新连接",
           confirm: "重启",
           confirmTitle: "重启 {{name}}",
-          confirmMessage: "这会重启守护进程。其上运行的智能体会继续运行；应用会自动重新连接。",
+          confirmMessage:
+            "重启守护进程会中断正在运行的任务。哪些任务会自动恢复取决于恢复设置。应用会自动重新连接。",
           restarting: "正在重启...",
           unableToReconnectTitle: "无法重新连接",
           unableToReconnectMessage: "{{name}} 未重新上线。请检查 BySpace 是否正在该机器上运行。",

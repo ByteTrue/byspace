@@ -4172,7 +4172,7 @@ export const es: TranslationResources = {
           confirm: "Reiniciar",
           confirmTitle: "Reiniciar{{name}}",
           confirmMessage:
-            "Esto reiniciará el demonio. Los agentes que se ejecutan en él seguirán funcionando; la aplicación se volverá a conectar automáticamente.",
+            "Al reiniciar el demonio se interrumpirán las tareas activas. Los ajustes de recuperación determinan cuáles se reanudarán. La aplicación se volverá a conectar automáticamente.",
           restarting: "Reiniciando...",
           unableToReconnectTitle: "No se puede volver a conectar",
           unableToReconnectMessage:

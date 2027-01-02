@@ -65,7 +65,11 @@ import { HostAgentToolsRow } from "./agent-tools-row";
 import { HostDefaultSystemPromptRow } from "./default-system-prompt-row";
 import { RestartRecoveryRow } from "./restart-recovery-card";
 import { IdleRuntimeCleanupRow } from "./idle-runtime-cleanup-card";
-import { restartDaemonFromSettings, updateDaemonFromSettings } from "./daemon-lifecycle";
+import {
+  isExpectedRestartDisconnect,
+  restartDaemonFromSettings,
+  updateDaemonFromSettings,
+} from "./daemon-lifecycle";
 
 const ThemedRestart = withUnistyles(RotateCw);
 const ThemedUpdate = withUnistyles(ArrowUpToLine);
@@ -495,6 +499,14 @@ function HostAgentRuntimeSection({ serverId }: { serverId: string }) {
 }
 
 export function HostDaemonPage({ serverId }: { serverId: string }) {
+  return <DaemonSettings key={serverId} serverId={serverId} />;
+}
+
+function DaemonSettings({ serverId }: { serverId: string }) {
+  const [isRestarting, setIsRestarting] = useState(false);
+  const snapshot = useHostRuntimeSnapshot(serverId);
+  const reconnecting =
+    !snapshot?.helloRejection && isExpectedRestartDisconnect(isRestarting, snapshot?.lastError);
   const { t } = useTranslation();
   const host = useHostProfile(serverId);
   const isConnected = useHostRuntimeIsConnected(serverId);
@@ -506,8 +518,18 @@ export function HostDaemonPage({ serverId }: { serverId: string }) {
 
   return (
     <View>
-      <HostStatusBadges serverId={serverId} />
-      <HostOfflineConnectionBanner serverId={serverId} showFallback={!isConnected} />
+      {reconnecting ? (
+        <InlineAlert
+          size="sm"
+          variant="warning"
+          title={t("settings.host.daemon.restart.restarting")}
+        />
+      ) : (
+        <>
+          <HostStatusBadges serverId={serverId} />
+          <HostOfflineConnectionBanner serverId={serverId} showFallback={!isConnected} />
+        </>
+      )}
 
       {isLocalDaemon ? <LocalDaemonSection /> : null}
 
@@ -516,18 +538,29 @@ export function HostDaemonPage({ serverId }: { serverId: string }) {
       <HostAgentRuntimeSection serverId={serverId} />
 
       <SettingsSection title={t("settings.host.daemon.dangerZone")}>
-        <RestartDaemonCard host={host} />
+        <RestartDaemonCard
+          host={host}
+          isRestarting={isRestarting}
+          setIsRestarting={setIsRestarting}
+        />
       </SettingsSection>
     </View>
   );
 }
 
-function RestartDaemonCard({ host }: { host: HostProfile }) {
+function RestartDaemonCard({
+  host,
+  isRestarting,
+  setIsRestarting,
+}: {
+  host: HostProfile;
+  isRestarting: boolean;
+  setIsRestarting: (pending: boolean) => void;
+}) {
   const { t } = useTranslation();
   const daemonClient = useHostRuntimeClient(host.serverId);
   const isConnected = useHostRuntimeIsConnected(host.serverId);
   const runtime = useHostRuntimeStore();
-  const [isRestarting, setIsRestarting] = useState(false);
   // Rendered in the card, not an Alert.alert: react-native-web's Alert is a no-op, and a failed
   // close-terminals restart must name the processes left running until the user retries.
   const [restartError, setRestartError] = useState<string | null>(null);
@@ -549,18 +582,21 @@ function RestartDaemonCard({ host }: { host: HostProfile }) {
     [host.serverId, runtime],
   );
 
-  const waitForDaemonRestart = useCallback(async (request: Promise<void>) => {
-    try {
-      await request;
-    } catch (error) {
-      console.error("[HostPage] Daemon restart failed", error);
-      if (isMountedRef.current) {
-        setRestartError(error instanceof Error ? error.message : String(error));
+  const waitForDaemonRestart = useCallback(
+    async (request: Promise<void>) => {
+      try {
+        await request;
+      } catch (error) {
+        console.error("[HostPage] Daemon restart failed", error);
+        if (isMountedRef.current) {
+          setRestartError(error instanceof Error ? error.message : String(error));
+        }
+      } finally {
+        if (isMountedRef.current) setIsRestarting(false);
       }
-    } finally {
-      if (isMountedRef.current) setIsRestarting(false);
-    }
-  }, []);
+    },
+    [setIsRestarting],
+  );
 
   const startRestart = useCallback(
     (killTerminals: boolean) => {
@@ -618,7 +654,15 @@ function RestartDaemonCard({ host }: { host: HostProfile }) {
           }
         });
     },
-    [daemonClient, host.label, host.serverId, isHostConnected, t, waitForDaemonRestart],
+    [
+      daemonClient,
+      host.label,
+      host.serverId,
+      isHostConnected,
+      setIsRestarting,
+      t,
+      waitForDaemonRestart,
+    ],
   );
 
   const handleRestart = useCallback(() => startRestart(false), [startRestart]);
