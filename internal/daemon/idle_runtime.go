@@ -94,9 +94,7 @@ func (a *access) replaceInstances(next result) {
 		id, _, _ := strings.Cut(key, "\x00")
 		if changed(id) {
 			delete(a.sessions.catalogs, key)
-			if a.db != nil {
-				_, _ = a.db.Exec("DELETE FROM provider_catalogs WHERE provider=?", id)
-			}
+			a.forgetToolCatalog(id)
 		}
 	}
 	a.sessions.instances = next

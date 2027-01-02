@@ -64,6 +64,13 @@ func main() {
 			cwd, _ := os.Getwd()
 			out["result"] = obj{"data": []obj{{"cwd": cwd, "skills": []obj{{"name": "local-review", "path": "review/SKILL.md", "description": "Review a sample", "enabled": true}, {"name": "disabled", "description": "Unavailable", "enabled": false}}}}}
 		case "model/list":
+			if _, err := os.Stat(filepath.Join(os.Getenv("CODEX_HOME"), "fixture-incomplete")); err == nil {
+				break
+			}
+			if _, err := os.Stat(filepath.Join(os.Getenv("CODEX_HOME"), "fixture-empty")); err == nil {
+				out["result"] = obj{"data": []obj{}}
+				break
+			}
 			model, label := "isolated", "Isolated"
 			switch filepath.Base(os.Getenv("CODEX_HOME")) {
 			case "codex-lab":

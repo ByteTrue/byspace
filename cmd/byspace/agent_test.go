@@ -334,6 +334,34 @@ func TestProviderDirectoryPush(t *testing.T) {
 	}
 }
 
+func TestCodexCatalogRefreshValidity(t *testing.T) {
+	f, addr := codexFixture(t)
+	c, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	if len(providerEntries(t, c)["codex"]["models"].([]any)) == 0 {
+		t.Fatal("missing initial models")
+	}
+	for _, test := range []struct {
+		file, status string
+		count        int
+	}{{"fixture-incomplete", "error", 1}, {"fixture-empty", "ready", 0}} {
+		path := filepath.Join(filepath.Dir(f.home), "codex-home", test.file)
+		if err := os.WriteFile(path, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		send(t, c, record{"type": "session", "message": record{"type": "refresh_providers_snapshot_request", "requestId": test.file, "providers": []string{"codex"}}})
+		for receive(t, c)["message"].(record)["type"] != "refresh_providers_snapshot_response" {
+		}
+		row := providerEntries(t, c)["codex"]
+		models, _ := row["models"].([]any)
+		if len(models) != test.count || row["status"] != test.status {
+			t.Fatal(test.file, row["status"], len(models))
+		}
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestCodexInstanceCatalogs(t *testing.T) {
 	f, addr := codexFixture(t)
 	c, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])

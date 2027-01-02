@@ -310,7 +310,11 @@ func (a *access) codexModels(dir codexSpec) ([]result, error) {
 		if err != nil {
 			return nil, err
 		}
-		for _, raw := range array(out["data"]) {
+		rows := array(out["data"])
+		if rows == nil {
+			return nil, errors.New("Invalid Codex model list")
+		}
+		for _, raw := range rows {
 			v := object(raw)
 			if v["hidden"] == true {
 				continue

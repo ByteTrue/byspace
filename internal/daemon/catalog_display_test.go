@@ -2,6 +2,25 @@ package daemon
 
 import "testing"
 
+func TestEmptyCatalogUpdate(t *testing.T) {
+	for _, empty := range []result{
+		{"models": result{"availableModels": []any{}}},
+		{"configOptions": []any{result{"category": "model", "type": "select", "options": []any{}}}},
+	} {
+		a := new(access)
+		a.rememberCatalog("copilot", "", result{"models": result{"availableModels": []any{result{"modelId": "previous"}}}})
+		a.rememberCatalog("copilot", "", result{"modes": result{"availableModes": []any{result{"id": "plan"}}}})
+		if len(a.sessions.catalogs["copilot"].models) != 1 {
+			t.Fatal("mode-only response cleared models")
+		}
+		a.rememberCatalog("copilot", "", empty)
+		got := a.sessions.catalogs["copilot"]
+		if len(got.models) != 0 || len(got.modes) != 1 {
+			t.Fatal("empty list did not replace models independently", got)
+		}
+	}
+}
+
 func TestOpenCodeCatalogSources(t *testing.T) {
 	provider := func(id, source string) result {
 		return result{"id": id, "source": source, "models": result{"flash": result{"name": "Flash"}}}

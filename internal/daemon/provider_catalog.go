@@ -184,15 +184,24 @@ func (a *access) toolEntries(cwd string) []result {
 var museModes = []result{{"id": "onRequest", "label": "Default"}, {"id": "promptUnmatched", "label": "Ask"}, {"id": "denyUnmatched", "label": "Strict"}}
 
 type toolCatalog struct {
-	failure       string
+	failure string
+	// nil means the response omitted models. An explicit empty list clears them.
 	models, modes []result
 	mode          string
+}
+
+func initialModels(value any) []result {
+	if list := array(value); list != nil && len(list) == 0 {
+		return []result{}
+	}
+	return nil
 }
 
 func acpCatalog(data result) toolCatalog {
 	var out toolCatalog
 	models, modes := object(data["models"]), object(data["modes"])
 	out.mode = str(modes["currentModeId"])
+	out.models = initialModels(models["availableModels"])
 	for _, raw := range array(models["availableModels"]) {
 		model := object(raw)
 		if id := str(model["modelId"]); id != "" {
@@ -215,6 +224,9 @@ func acpCatalog(data result) toolCatalog {
 			continue
 		}
 		var rows []result
+		if kind == "model" && out.models == nil {
+			out.models = initialModels(cfg["options"])
+		}
 		for _, item := range array(cfg["options"]) {
 			choices := array(object(item)["options"])
 			if choices == nil {
@@ -253,15 +265,17 @@ func (a *access) catalogKey(id, cwd string) string {
 func (a *access) rememberCatalog(id, cwd string, data result) {
 	key := a.catalogKey(id, cwd)
 	out := acpCatalog(data)
-	if len(out.models) == 0 && len(out.modes) == 0 {
+	if out.models == nil && len(out.modes) == 0 {
 		return
 	}
 	if a.sessions.catalogs == nil {
 		a.sessions.catalogs = map[string]toolCatalog{}
 	}
 	prev := a.sessions.catalogs[key]
-	if len(out.models) == 0 {
+	if out.models == nil {
 		out.models = prev.models
+	} else if len(out.models) == 0 {
+		a.forgetToolCatalog(id)
 	}
 	if len(out.modes) == 0 {
 		out.modes, out.mode = prev.modes, prev.mode

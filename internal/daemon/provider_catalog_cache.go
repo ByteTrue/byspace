@@ -86,6 +86,12 @@ func (a *access) catalogFingerprint(id string) []byte {
 	return h.Sum(nil)
 }
 
+func (a *access) forgetToolCatalog(id string) {
+	if a.db != nil {
+		_, _ = a.db.Exec("DELETE FROM provider_catalogs WHERE provider=?", id)
+	}
+}
+
 func (a *access) saveToolCatalog(id string, c toolCatalog) {
 	if a.db == nil || c.failure != "" || len(c.models) == 0 {
 		return

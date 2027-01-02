@@ -63,6 +63,10 @@ func servePi(name string) {
 			enc.Encode(obj{"type": "message_update", "assistantMessageEvent": obj{"type": "text_delta", "delta": text}})
 			enc.Encode(obj{"type": "agent_end", "isTerminal": true})
 		case "get_available_models":
+			if _, err := os.Stat("fixture-unconfigured"); err == nil {
+				reply(obj{"models": []obj{}})
+				continue
+			}
 			reply(obj{"models": []obj{{"id": "fast", "name": "Fast", "provider": "demo"}}})
 		case "get_state":
 			reply(obj{"sessionId": "private", "sessionFile": file, "isStreaming": false, "isCompacting": false, "messageCount": 0, "queuedMessageCount": 0, "autoCompactionEnabled": auto})

@@ -40,6 +40,46 @@ func TestCopiedCatalogRestart(t *testing.T) {
 	check(0)
 }
 
+func TestDisconnectedCatalogRestart(t *testing.T) {
+	for _, id := range []string{"opencode", "pi"} {
+		t.Run(id, func(t *testing.T) { checkDisconnectedCatalog(t, id) })
+	}
+}
+
+func checkDisconnectedCatalog(t *testing.T, id string) {
+	t.Helper()
+	f, c := toolFixture(t, id)
+	models := func() int {
+		t.Helper()
+		for _, item := range f.ok("provider", "ls")["entries"].([]any) {
+			if row := item.(record); row["provider"] == id {
+				rows, _ := row["models"].([]any)
+				return len(rows)
+			}
+		}
+		t.Fatal("missing provider", id)
+		return 0
+	}
+	f.ok("provider", "models", id)
+	if models() == 0 {
+		t.Fatal("missing initial models")
+	}
+	if err := os.WriteFile(filepath.Join(f.home, id, "fixture-unconfigured"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	send(t, c, record{"type": "session", "message": record{"type": "refresh_providers_snapshot_request", "requestId": "refresh", "providers": []string{id}}})
+	for receive(t, c)["message"].(record)["type"] != "refresh_providers_snapshot_response" {
+	}
+	if models() != 0 {
+		t.Fatal("disconnected models still visible")
+	}
+	f.ok("stop")
+	f.ok("start")
+	if models() != 0 {
+		t.Fatal("daemon restored disconnected models")
+	}
+}
+
 func TestNativeCatalogRestart(t *testing.T) {
 	f, _ := toolFixture(t, "pi")
 	f.ok("provider", "models", "pi")
