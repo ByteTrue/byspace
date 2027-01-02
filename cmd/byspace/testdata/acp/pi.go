@@ -74,7 +74,7 @@ func servePi(name string) {
 				reply(obj{"models": []obj{}})
 				continue
 			}
-			reply(obj{"models": []obj{{"id": "fast", "name": "Fast", "provider": "demo"}}})
+			reply(obj{"models": []obj{{"id": "fast", "name": "Demo: Fast", "provider": "demo", "reasoning": true, "thinkingLevelMap": obj{"medium": nil, "max": "max"}, "thinking": obj{"efforts": []string{"low", "persistent"}, "defaultLevel": "persistent"}}}})
 		case "get_state":
 			reply(obj{"sessionId": "private", "sessionFile": file, "isStreaming": false, "isCompacting": false, "messageCount": 0, "queuedMessageCount": 0, "autoCompactionEnabled": auto})
 		case "set_auto_compaction":

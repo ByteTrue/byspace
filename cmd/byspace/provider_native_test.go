@@ -463,6 +463,12 @@ func TestNativeModels(t *testing.T) {
 		return entries
 	}
 	entries := refresh()
+	for provider, want := range map[string]string{"pi": "high", "omp": "persistent"} {
+		model := entries[provider]["models"].([]any)[0].(record)
+		if model["label"] != "Fast" || model["defaultThinkingOptionId"] != want || model["description"] != "demo/fast" {
+			t.Errorf("%s: %v", provider, model)
+		}
+	}
 	if rows, _ := entries["opencode"]["models"].([]any); len(rows) != 2 || rows[1].(record)["id"] != "opencode/fixture-free" {
 		t.Fatal("unexpected OpenCode catalog", rows)
 	}

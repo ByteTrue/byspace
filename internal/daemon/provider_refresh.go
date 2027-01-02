@@ -300,7 +300,7 @@ func (c *codexProcess) nativeCatalog() (toolCatalog, error) {
 		if c.protocol == "claude" {
 			add(str(model["value"]), str(model["displayName"]))
 		} else if str(model["provider"]) != "" && str(model["id"]) != "" {
-			add(str(model["provider"])+"/"+str(model["id"]), str(model["name"]))
+			out.models = append(out.models, piModel(c.protocol, model))
 		}
 	}
 	return out, nil

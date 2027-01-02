@@ -36,6 +36,9 @@ func (a *access) catalogFingerprint(id string) []byte {
 		return nil
 	}
 	h := sha256.New()
+	if tool.id == "pi" || tool.id == "omp" {
+		h.Write([]byte("efforts-v1\x00"))
+	}
 	if workspaceCatalog(tool.id) {
 		// Older builds could persist a project's models as the global catalog.
 		h.Write([]byte("global\x00"))
