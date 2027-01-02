@@ -118,7 +118,7 @@ func (a *access) serverInfo(p *peer) result {
 			"workspaceScriptTunnels": true, "tunnelProviders": true, "workspaceSetupRun": true, "workspaceSetupObservation": true, "workspaceScriptManagement": true,
 			"agentBackgroundWork": true, "agentBackgroundWorkStop": true, "agentConfigApply": true, "rewind": true, "timelineRewindOperations": true, "providerSwitching": true, "imperativeProviderSwitch": true, "agentHistorySearch": true, "archivedAgentsFilter": true, "unarchiveAgent": true,
 			"timelineFreshnessCheck": true, "agentTimelinePromptIndex": true, "agentForkContext": true, "agentForkContextCursor": true,
-			"agentMessageQueue": true, "nonAgentMessageQueue": true, "selectiveAgentTimeline": true, "agentTurnIdentity": true, "wholeTurnTimeline": true,
+			"canonicalSubmittedPrompts": true, "agentMessageQueue": true, "nonAgentMessageQueue": true, "selectiveAgentTimeline": true, "agentTurnIdentity": true, "wholeTurnTimeline": true,
 
 			"uploadedImageAttachments": true, "projectCustomIcon": true, "workspaceFileEditing": true, "fileByteWrites": true,
 			"terminal-grapheme-widths": true, "terminal-input-mode-replay": true,

@@ -450,7 +450,10 @@ func TestCodexInstanceCatalogs(t *testing.T) {
 
 func TestCodexFailedFollowUpReceipt(t *testing.T) {
 	f, addr := codexFixture(t)
-	c, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	c, server := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	if server["features"].(record)["canonicalSubmittedPrompts"] != true {
+		t.Error("composer cannot track the submitted prompt")
+	}
 	root := t.TempDir()
 	agent := rpc(t, c, record{"type": "agent.create.request", "config": record{"provider": "codex", "cwd": root}, "idempotencyKey": "follow"}, "agent.create.response")["agent"].(record)
 	req := record{"type": "send_agent_message_request", "agentId": agent["id"], "text": "reject", "messageId": "send-key"}
@@ -460,8 +463,13 @@ func TestCodexFailedFollowUpReceipt(t *testing.T) {
 			t.Fatal(attempt, result)
 		}
 	}
-	if len(f.ok("agent", "logs", agent["id"].(string))["entries"].([]any)) != 2 {
+	rows := f.ok("agent", "logs", agent["id"].(string))["entries"].([]any)
+	if len(rows) != 2 {
 		t.Fatal("duplicate prompt")
+	}
+	prompt := rows[0].(record)["item"].(record)
+	if prompt["clientMessageId"] != "send-key" || prompt["text"] != "reject" || rows[1].(record)["item"].(record)["text"] != "[System Error] Prompt rejected" {
+		t.Fatal(rows)
 	}
 }
 
