@@ -189,6 +189,35 @@ func TestCodexLostResponseAndSecondDevice(t *testing.T) {
 	}
 }
 
+func TestCodexConfiguredModelDefaults(t *testing.T) {
+	f, addr := codexFixture(t)
+	dir := filepath.Join(filepath.Dir(f.home), "codex-home")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "fixture-defaults"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	c, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	models := map[string]record{}
+	for _, entry := range rpc(t, c, record{"type": "get_providers_snapshot_request"}, "get_providers_snapshot_response")["entries"].([]any) {
+		if entry.(record)["provider"] == "codex" {
+			for _, raw := range entry.(record)["models"].([]any) {
+				m := raw.(record)
+				models[m["id"].(string)] = m
+			}
+		}
+	}
+	chosen := models["chosen"]
+	if chosen["isDefault"] != true || chosen["label"] != "GPT QA" || chosen["defaultThinkingOptionId"] != "high" || models["plain"]["isDefault"] == true || models["plain"]["defaultThinkingOptionId"] != nil || models["legacy"]["defaultThinkingOptionId"] != "high" || models["limited"]["defaultThinkingOptionId"] != "low" {
+		t.Fatal(models)
+	}
+	choices := chosen["thinkingOptions"].([]any)
+	if len(choices) != 2 || choices[1].(record)["isDefault"] != true {
+		t.Fatal(choices)
+	}
+}
+
 func TestCodexModelChoices(t *testing.T) {
 	f, addr := codexFixture(t)
 	c, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])

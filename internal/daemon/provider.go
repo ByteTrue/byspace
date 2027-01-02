@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os/exec"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -373,39 +374,104 @@ func (a *access) codexModels(dir codexSpec) ([]result, error) {
 			if v["hidden"] == true {
 				continue
 			}
-			id := str(v["model"])
-			if id == "" {
-				id = str(v["id"])
-			}
+			id := cmp.Or(str(v["id"]), str(v["model"]))
 			if id == "" {
 				continue
 			}
-			label := str(v["displayName"])
-			if label == "" {
-				label = id
-			}
-			model := result{"id": id, "provider": "codex", "label": label, "description": str(v["description"]), "isDefault": v["isDefault"] == true}
-			options := []result{}
-			for _, choice := range array(v["supportedReasoningEfforts"]) {
-				effort := str(object(choice)["reasoningEffort"])
-				if effort != "" {
-					options = append(options, result{"id": effort, "label": effort, "description": str(object(choice)["description"])})
-				}
-			}
-			if len(options) > 0 {
-				model["thinkingOptions"] = options
-			}
-			if effort := str(v["defaultReasoningEffort"]); effort != "" {
-				model["defaultThinkingOptionId"] = effort
-			}
-			models = append(models, model)
+			v["id"] = id
+			models = append(models, v)
 		}
 		if str(out["nextCursor"]) == "" {
+			if len(models) == 0 {
+				return models, nil
+			}
+			configured, effort := codexDefaults(c)
+			useConfigured := slices.ContainsFunc(models, func(v result) bool { return v["id"] == configured })
+			for i, v := range models {
+				label := cmp.Or(str(v["displayName"]), str(v["id"]))
+				selected := v["isDefault"] == true
+				if useConfigured {
+					selected = v["id"] == configured
+				}
+				model := result{"id": v["id"], "provider": "codex", "label": codexGPTLabel.ReplaceAllString(label, "GPT"), "description": str(v["description"]), "isDefault": selected}
+				applyCodexEfforts(model, v, effort)
+				models[i] = model
+			}
 			return models, nil
 		}
 		params["cursor"] = out["nextCursor"]
 	}
 	return nil, errors.New("Codex model list exceeds page limit")
+}
+
+var codexGPTLabel = regexp.MustCompile(`(?i)\bgpt\b`)
+
+func codexEffort(value any) string {
+	id := strings.TrimSpace(str(value))
+	if id == "default" {
+		return ""
+	}
+	return id
+}
+
+// Read only the model preferences from the selected app server. Older
+// versions may implement only one of these methods, or return partial values.
+func codexDefaults(c *codexProcess) (model, effort string) {
+	saved, _ := c.request("getUserSavedConfig", result{}, nil)
+	cfg := object(saved["config"])
+	model = strings.TrimSpace(str(cfg["model"]))
+	effort = codexEffort(cfg["modelReasoningEffort"])
+	if model == "" || effort == "" {
+		resolved, _ := c.request("config/read", result{}, nil)
+		cfg = object(resolved["config"])
+		model = cmp.Or(model, strings.TrimSpace(str(cfg["model"])))
+		effort = cmp.Or(effort, codexEffort(cfg["model_reasoning_effort"]))
+	}
+	return
+}
+
+func applyCodexEfforts(model, raw result, configured string) {
+	fallback := codexEffort(raw["defaultReasoningEffort"])
+	byID := map[string]result{}
+	var ids []string
+	for _, v := range array(raw["supportedReasoningEfforts"]) {
+		entry := object(v)
+		id := codexEffort(entry["reasoningEffort"])
+		if id == "" {
+			continue
+		}
+		if byID[id] == nil {
+			ids = append(ids, id)
+		}
+		byID[id] = result{"id": id, "label": id, "description": str(entry["description"])}
+	}
+	// An explicit empty array disables reasoning options. Only older
+	// servers that omit the list need a synthetic default.
+	if _, listed := raw["supportedReasoningEfforts"]; !listed {
+		if id := cmp.Or(configured, fallback); id != "" {
+			description := "Model default reasoning effort"
+			if id == configured {
+				description = "Configured default reasoning effort"
+			}
+			ids = append(ids, id)
+			byID[id] = result{"id": id, "label": id, "description": description}
+		}
+	}
+	if len(ids) == 0 {
+		return
+	}
+	selected := ids[0]
+	if byID[configured] != nil {
+		selected = configured
+	} else if byID[fallback] != nil {
+		selected = fallback
+	}
+	options := make([]result, 0, len(ids))
+	for _, id := range ids {
+		byID[id]["isDefault"] = id == selected
+		options = append(options, byID[id])
+	}
+	model["thinkingOptions"], model["defaultThinkingOptionId"] = options, selected
 }
 
 // The built-in Codex CLI lookup precedes the runtime configuration checks.

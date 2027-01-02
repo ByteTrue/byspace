@@ -63,7 +63,20 @@ func main() {
 		case "skills/list":
 			cwd, _ := os.Getwd()
 			out["result"] = obj{"data": []obj{{"cwd": cwd, "skills": []obj{{"name": "local-review", "path": "review/SKILL.md", "description": "Review a sample", "enabled": true}, {"name": "disabled", "description": "Unavailable", "enabled": false}}}}}
+		case "getUserSavedConfig":
+			if _, err := os.Stat(filepath.Join(os.Getenv("CODEX_HOME"), "fixture-defaults")); err == nil {
+				out["result"] = obj{"config": obj{"model": " chosen "}}
+			}
 		case "model/list":
+			if _, err := os.Stat(filepath.Join(os.Getenv("CODEX_HOME"), "fixture-defaults")); err == nil {
+				out["result"] = obj{"data": []obj{
+					{"id": "plain", "model": "plain", "isDefault": true, "defaultReasoningEffort": "high", "supportedReasoningEfforts": []obj{}},
+					{"id": "chosen", "model": "alias", "displayName": "gpt QA", "supportedReasoningEfforts": []obj{{"reasoningEffort": "low"}, {"reasoningEffort": "high"}, {"reasoningEffort": "high"}}},
+					{"id": "legacy", "model": "legacy"},
+					{"id": "limited", "model": "limited", "defaultReasoningEffort": "low", "supportedReasoningEfforts": []obj{{"reasoningEffort": "default"}, {"reasoningEffort": "low"}}},
+				}}
+				break
+			}
 			if _, err := os.Stat(filepath.Join(os.Getenv("CODEX_HOME"), "fixture-incomplete")); err == nil {
 				break
 			}
@@ -88,6 +101,10 @@ func main() {
 				return
 			}
 		case "config/read":
+			if _, err := os.Stat(filepath.Join(os.Getenv("CODEX_HOME"), "fixture-defaults")); err == nil && req.Params["cwd"] == nil {
+				out["result"] = obj{"config": obj{"model": "plain", "model_reasoning_effort": " high "}}
+				break
+			}
 			cwd, _ := os.Getwd()
 			if req.Params["cwd"] == cwd {
 				out["result"] = obj{"config": obj{"developer_instructions": "Configured locally."}}
