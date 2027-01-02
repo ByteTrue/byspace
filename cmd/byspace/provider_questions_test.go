@@ -2,6 +2,47 @@ package main_test
 
 import "testing"
 
+func TestNativeTextQuestion(t *testing.T) {
+	for _, provider := range []string{"pi", "omp"} {
+		for _, method := range []string{"input", "editor"} {
+			t.Run(provider+"/"+method, func(t *testing.T) {
+				f, c := toolFixture(t, provider)
+				if provider == "omp" {
+					rpc(t, c, record{"type": "set_daemon_config_request", "config": record{"providers": record{"omp": record{"enabled": true}}}}, "set_daemon_config_response")
+				}
+				id := toolConversation(t, c, provider, method)["agent"].(record)["id"].(string)
+				pending := awaitProvider(t, c, id, "permission")["pendingPermissions"].([]any)[0].(record)
+				q := pending["input"].(record)["questions"].([]any)[0].(record)
+				if pending["kind"] != "question" || q["header"] != "Response" || len(q["options"].([]any)) != 0 {
+					t.Fatal(q)
+				}
+				if method == "input" && (q["allowEmpty"] != true || q["dismissLabel"] != "Skip" || q["question"] != "Optional comment") {
+					t.Fatal(q)
+				}
+				if method == "editor" && (q["allowEmpty"] == true || q["question"] != "Notes" || q["multiline"] != true) {
+					t.Fatal(q)
+				}
+				want := "one, two\n三"
+				if method == "editor" {
+					send(t, c, record{"type": "session", "message": record{"type": "agent_permission_response", "agentId": id, "requestId": pending["id"], "response": record{"behavior": "allow", "updatedInput": record{"answers": record{"Response": ""}}}}})
+					if msg := receive(t, c)["message"].(record); msg["type"] != "rpc_error" {
+						t.Fatal(msg)
+					}
+				}
+				send(t, c, record{"type": "session", "message": record{"type": "agent_permission_response", "agentId": id, "requestId": pending["id"], "response": record{"behavior": "allow", "updatedInput": record{"answers": record{"Response": want}}}}})
+				if msg := receive(t, c)["message"].(record); msg["type"] != "agent_permission_resolved" {
+					t.Fatal(msg)
+				}
+				awaitProvider(t, c, id, "idle")
+				rows := f.ok("agent", "logs", id)["entries"].([]any)
+				if len(rows) != 2 || rows[1].(record)["item"].(record)["text"] != want {
+					t.Fatal(rows)
+				}
+			})
+		}
+	}
+}
+
 func TestNativeQuestionForm(t *testing.T) {
 	for provider, want := range map[string]string{"claude": `{"Which colours?":"Blue, Red, Teal","Which theme?":"Dark"}`, "opencode": `[["Dark"],["Blue","Red","Teal"]]`} {
 		t.Run(provider, func(t *testing.T) {

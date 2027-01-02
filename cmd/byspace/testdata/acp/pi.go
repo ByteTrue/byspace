@@ -120,7 +120,10 @@ func servePi(name string) {
 				enc.Encode(obj{"type": "agent_end"})
 			}
 		case "extension_ui_response":
-			if m["id"] == "tool-ui" {
+			if m["id"] == "question-ui" && m["value"] == "" {
+				m["value"] = "Skipped"
+			}
+			if m["id"] == "tool-ui" || m["id"] == "question-ui" {
 				enc.Encode(obj{"type": "message_update", "assistantMessageEvent": obj{"type": "text_delta", "delta": m["value"]}})
 				enc.Encode(obj{"type": "agent_end"})
 				continue
@@ -131,7 +134,7 @@ func servePi(name string) {
 			enc.Encode(obj{"type": "message_update", "assistantMessageEvent": obj{"type": "text_delta", "delta": "Denied"}})
 			enc.Encode(obj{"type": "agent_end"})
 		case "prompt":
-			if arg("--model") != "fast" {
+			if arg("--model") != "fast" && !(arg("--model") == "demo/fast" && (m["message"] == "input" || m["message"] == "editor")) {
 				return
 			}
 			if m["message"] == "now" || m["message"] == "later" {
@@ -168,6 +171,9 @@ func servePi(name string) {
 					enc.Encode(obj{"type": "message_update", "assistantMessageEvent": obj{"type": "text_delta", "delta": "Reply " + mid}})
 				}
 				enc.Encode(obj{"type": "agent_end"})
+				continue
+			case "input", "editor":
+				enc.Encode(obj{"type": "extension_ui_request", "id": "question-ui", "method": m["message"], "title": "Notes", "placeholder": "Optional comment"})
 				continue
 			case "details":
 				enc.Encode(obj{"type": "tool_execution_start", "toolName": "read", "args": obj{"path": "sample"}, "toolCallId": "call_example"})

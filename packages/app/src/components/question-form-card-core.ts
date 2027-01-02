@@ -11,6 +11,7 @@ export interface QuestionFormQuestion {
   multiSelect: boolean;
   allowOther: boolean;
   allowEmpty: boolean;
+  multiline?: boolean;
   placeholder?: string;
   dismissLabel?: string;
 }
@@ -57,6 +58,7 @@ export function parseQuestionFormQuestions(input: unknown): QuestionFormQuestion
       multiSelect: q.multiSelect === true,
       allowOther: q.allowOther === true || q.isOther === true,
       allowEmpty: q.allowEmpty === true,
+      multiline: options.length === 0 && q.multiline === true,
       placeholder: readOptionalString(q, "placeholder"),
       dismissLabel: readOptionalString(q, "dismissLabel"),
     });
@@ -117,7 +119,7 @@ export function buildQuestionFormAnswers(
   for (let i = 0; i < questions.length; i++) {
     const q = questions[i];
     const selected = selections[i];
-    const otherText = otherTexts[i]?.trim();
+    const otherText = q.multiline ? otherTexts[i] : otherTexts[i]?.trim();
     const labels = selected ? Array.from(selected).map((idx) => q.options[idx].label) : [];
 
     if (questionShowsTextInput(q)) {

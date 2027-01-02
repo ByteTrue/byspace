@@ -1,8 +1,10 @@
 package daemon
 
 import (
+	"cmp"
 	"encoding/json"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -20,6 +22,33 @@ func (r *agentRun) nativePermission(id, name string, input result, questions []a
 	return !r.ask(codexMessage{Method: "provider/permission", Params: result{"request": id, "approvalId": newAgentID(), "name": name, "input": input, "questions": questions, "once": once}})
 }
 
+var optionalPlaceholder = regexp.MustCompile(`(?i)\b(optional|skip)\b`)
+var commentPrompt = regexp.MustCompile(`(?i)\bcomment\b`)
+
+func nativeTextQuestion(p result) result {
+	title := strings.TrimSpace(str(p["title"]))
+	q := result{"header": "Response", "options": []result{}, "multiSelect": false}
+	if p["method"] == "editor" {
+		q["multiline"] = true
+		q["question"] = cmp.Or(title, "Edit text")
+		return q
+	}
+	q["question"] = cmp.Or(title, "Enter a value")
+	placeholder := str(p["placeholder"])
+	if placeholder != "" {
+		q["placeholder"] = placeholder
+	}
+	if optionalPlaceholder.MatchString(placeholder) {
+		q["allowEmpty"] = true
+		q["dismissLabel"] = "Skip"
+		q["question"] = "Optional response"
+		if commentPrompt.MatchString(title + "\n" + placeholder) {
+			q["question"] = "Optional comment"
+		}
+	}
+	return q
+}
+
 func (r *agentRun) nativeUI(p result) bool {
 	title := str(p["title"])
 	id := str(p["id"])
@@ -27,6 +56,9 @@ func (r *agentRun) nativeUI(p result) bool {
 		return r.piTool(id, str(p["placeholder"]))
 	}
 	switch p["method"] {
+	case "input", "editor":
+		q := nativeTextQuestion(p)
+		return r.nativePermission(id, str(q["question"]), result{}, []any{q}, "text")
 	case "confirm":
 		input := result{"message": p["message"]}
 		if r.client.protocol == "pi" && (title == "Pi: edit" || title == "Pi: write" || title == "Pi: bash") {
@@ -169,6 +201,20 @@ func (r *agentRun) nativeAnswer(p, response result) result {
 		switch p["once"] {
 		case "confirm":
 			frame["confirmed"] = allow
+		case "text":
+			if !allow {
+				frame["cancelled"] = true
+				return frame
+			}
+			q := object(questions[0])
+			value, ok := raw[str(q["header"])].(string)
+			if !ok {
+				value, ok = raw[str(q["question"])].(string)
+			}
+			if !ok || (strings.TrimSpace(value) == "" && q["allowEmpty"] != true) {
+				return nil
+			}
+			frame["value"] = value
 		case "select":
 			if !allow {
 				frame["cancelled"] = true

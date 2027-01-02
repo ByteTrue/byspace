@@ -304,6 +304,7 @@ function QuestionNav({
 
 interface QuestionOtherInputProps {
   qIndex: number;
+  multiline: boolean;
   inputRef: RefObject<EditingTextInputHandle | null>;
   accessibilityLabel: string;
   value: string;
@@ -315,6 +316,7 @@ interface QuestionOtherInputProps {
 
 function QuestionOtherInput({
   qIndex,
+  multiline,
   inputRef,
   accessibilityLabel,
   value,
@@ -336,7 +338,8 @@ function QuestionOtherInput({
       placeholder={placeholder}
       initialValue={value}
       onChangeText={handleChange}
-      onSubmitEditing={onSubmit}
+      multiline={multiline}
+      onSubmitEditing={multiline ? undefined : onSubmit}
       editable={!isResponding}
       blurOnSubmit={false}
     />
@@ -623,6 +626,7 @@ export function QuestionFormCard({
                 <QuestionOtherInput
                   qIndex={resolvedActiveQuestionIndex}
                   inputRef={otherInputRef}
+                  multiline={activeQuestion.multiline === true}
                   accessibilityLabel={activeQuestion.question}
                   value={otherText}
                   placeholder={getQuestionInputPlaceholder({

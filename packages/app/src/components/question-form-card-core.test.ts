@@ -9,6 +9,20 @@ import {
 } from "./question-form-card-core";
 
 describe("question form card core", () => {
+  test("preserves indentation and line breaks only for editor answers", () => {
+    const questions = parseQuestionFormQuestions({
+      questions: [
+        { question: "Edit", header: "Body", options: [], multiline: true },
+        { question: "Title", header: "Name", options: [] },
+      ],
+    });
+    if (!questions) throw new Error("questions did not parse");
+    const body = "  first\n  second\n";
+    expect(buildQuestionFormAnswers(questions, {}, { 0: body, 1: "  title " })).toMatchObject({
+      Body: body,
+      Name: "title",
+    });
+  });
   test("treats optional input prompts as skippable empty answers", () => {
     const questions = parseQuestionFormQuestions({
       questions: [
