@@ -9,6 +9,36 @@ import (
 	"time"
 )
 
+func TestCheckoutStatusRenameAndRemotes(t *testing.T) {
+	r, git, write := localReviewFixture(t)
+	write("UU old.txt", "tracked\n")
+	git("add", "UU old.txt")
+	git("commit", "-m", "track a conflict-like filename")
+	git("switch", "-c", "Team.A")
+	git("config", "remote.origin.url", "https://example.invalid/fixture.git")
+	git("config", "remote.pushDefault", "fallback")
+	git("config", "branch.Team.A.remote", "incoming")
+	git("config", "branch.team.a.remote", "wrong")
+	git("config", "branch.Team.A.pushRemote", "outgoing")
+	git("mv", "UU old.txt", "new.txt")
+	a := ordinaryStore(t)
+	row := result{}
+	a.checkoutStatus(r.Cwd, r.Cwd, row)
+	if row["isDirty"] != true || row["conflictedCount"] != 0 || row["hasConflicts"] != false {
+		t.Errorf("rename source mistaken for a conflict: %v", row)
+	}
+	if row["pullRemote"] != "incoming" || row["pushRemote"] != "outgoing" || row["remoteUrl"] != "https://example.invalid/fixture.git" {
+		t.Fatal("wrong remote selection", row)
+	}
+	git("config", "--unset", "branch.Team.A.pushRemote")
+	git("config", "remote.origin.url", "https://user@example.invalid/fixture.git")
+	row = result{}
+	a.checkoutStatus(r.Cwd, r.Cwd, row)
+	if row["pushRemote"] != "fallback" || row["hasRemote"] != true || row["remoteUrl"] != nil {
+		t.Fatal("incorrect push fallback or URL disclosure")
+	}
+}
+
 func TestCheckoutReadsLeaveSessionAvailable(t *testing.T) {
 	a := ordinaryStore(t)
 	a.data.Accounts = []account{{ID: "owner", Permissions: []string{"workspace.read"}}}

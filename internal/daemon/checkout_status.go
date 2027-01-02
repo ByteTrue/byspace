@@ -135,6 +135,38 @@ func gitCounts(dir, ref string) result {
 	behind, _ := strconv.Atoi(parts[1])
 	return result{"ahead": ahead, "behind": behind}
 }
+
+// Read related values in one Git invocation. Git lowercases section and
+// variable names, but branch names (including dots) are case sensitive.
+func checkoutRemotes(dir, branch string) (origin, pull, push string) {
+	const pattern = `^(remote\.(origin\.url|pushdefault)|branch\..*\.(remote|pushremote))$`
+	raw := gitValue(dir, "config", "--local", "--no-includes", "--null", "--get-regexp", pattern)
+	var fallback string
+	for entry := range strings.SplitSeq(raw, "\x00") {
+		key, value, _ := strings.Cut(entry, "\n")
+		switch key {
+		case "remote.origin.url":
+			origin = value
+		case "remote.pushdefault":
+			fallback = value
+		case "branch." + branch + ".remote":
+			pull = value
+		case "branch." + branch + ".pushremote":
+			push = value
+		}
+	}
+	if push == "" {
+		push = fallback
+	}
+	if push == "" {
+		push = pull
+	}
+	if push == "" && origin != "" {
+		push = "origin"
+	}
+	return
+}
+
 func (a *access) checkoutStatus(dir, cwd string, data result) {
 	raw, err := localGit(dir, "", "status", "--porcelain=v1", "-z", "--untracked-files=normal", "--ignore-submodules=all")
 	if err != nil {
@@ -150,32 +182,29 @@ func (a *access) checkoutStatus(dir, cwd string, data result) {
 	data["isGit"], data["repoRoot"], data["currentBranch"], data["isDirty"] = true, dir, nullable(branch), raw != ""
 	data["headShortSha"] = nullable(gitValue(dir, "rev-parse", "--verify", "--short", "HEAD"))
 	conflicts := 0
-	for entry := range strings.SplitSeq(raw, "\x00") {
-		if len(entry) >= 3 {
-			switch entry[:2] {
-			case "DD", "AU", "UD", "UA", "DU", "AA", "UU":
-				conflicts++
+	for raw != "" {
+		var entry string
+		entry, raw, _ = strings.Cut(raw, "\x00")
+		if len(entry) < 3 {
+			continue
+		}
+		switch entry[:2] {
+		case "DD", "AU", "UD", "UA", "DU", "AA", "UU":
+			conflicts++
+		default:
+			// With -z, a rename or copy has a second path without a status.
+			if strings.ContainsAny(entry[:2], "RC") {
+				_, raw, _ = strings.Cut(raw, "\x00")
 			}
 		}
 	}
 	data["hasConflicts"], data["conflictedCount"] = conflicts > 0, conflicts
-	origin := gitValue(dir, "config", "--local", "--get", "remote.origin.url")
+	origin, pull, push := checkoutRemotes(dir, branch)
 	data["hasRemote"] = origin != ""
 	if originName.MatchString(origin) {
 		data["remoteUrl"] = origin
 	}
 	upstream := gitValue(dir, "rev-parse", "--symbolic-full-name", "--verify", "@{upstream}")
-	pull := gitValue(dir, "config", "--local", "--get", "branch."+branch+".remote")
-	push := gitValue(dir, "config", "--local", "--get", "branch."+branch+".pushRemote")
-	if push == "" {
-		push = gitValue(dir, "config", "--local", "--get", "remote.pushDefault")
-	}
-	if push == "" {
-		push = pull
-	}
-	if push == "" && origin != "" {
-		push = "origin"
-	}
 	data["pullRemote"], data["pushRemote"], data["upstreamRef"], data["upstreamState"] = nullable(pull), nullable(push), nullable(upstream), "none"
 	if pull != "" {
 		data["upstreamState"] = "gone"
