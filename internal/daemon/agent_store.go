@@ -355,6 +355,14 @@ type agentRead struct {
 	}
 }
 
+// Paging walks the same history repeatedly. Events and rewinds both append
+// a new sequence, so visible counts stay valid until the high-water mark moves.
+// Keep only the last read, never the message bodies.
+type timelineStats struct {
+	agent, table          string
+	maxSeq, total, minSeq int
+}
+
 func (a *access) timeline(r agentRead) (result, error) {
 	s, e := a.loadAgent(r.AgentID)
 	if e != nil {
@@ -362,7 +370,7 @@ func (a *access) timeline(r agentRead) (result, error) {
 	}
 	id := r.AgentID
 	var maxSeq int
-	if e = a.db.QueryRow("SELECT coalesce(max(seq),0) FROM timeline_sequence WHERE agent=?", id).Scan(&maxSeq); e != nil {
+	if e = a.db.QueryRow("SELECT coalesce((SELECT seq FROM timeline_sequence WHERE agent=? ORDER BY seq DESC LIMIT 1),0)", id).Scan(&maxSeq); e != nil {
 		return nil, e
 	}
 	epoch := a.epoch(id, r.legacyRewind)
@@ -397,10 +405,15 @@ func (a *access) timeline(r agentRead) (result, error) {
 	if r.Projection == "canonical" {
 		table, anchor = "visible_events", "seq"
 	}
-	var total, minSeq int
-	if e = a.db.QueryRow("SELECT count(*),coalesce(min("+anchor+"),0) FROM "+table+" WHERE agent=?", id).Scan(&total, &minSeq); e != nil {
-		return nil, e
+	stats := a.sessions.lastPageStats
+	if stats.agent != id || stats.table != table || stats.maxSeq != maxSeq {
+		stats = timelineStats{agent: id, table: table, maxSeq: maxSeq}
+		if e = a.db.QueryRow("SELECT count(*),coalesce(min("+anchor+"),0) FROM "+table+" WHERE agent=?", id).Scan(&stats.total, &stats.minSeq); e != nil {
+			return nil, e
+		}
+		a.sessions.lastPageStats = stats
 	}
+	total, minSeq := stats.total, stats.minSeq
 	compare := anchor
 	if r.Direction == "after" {
 		compare = "seq"
@@ -411,7 +424,15 @@ func (a *access) timeline(r agentRead) (result, error) {
 	}
 	// The provider assigns turn IDs after the user prompt is committed. Join
 	// the immutable prompt to its receipt when serving either history view.
-	base := "SELECT " + anchor + ",seq,entry,coalesce(json_extract(entry,'$.turnId'),t.turn,'') FROM " + table + " v LEFT JOIN prompt_turns t ON t.agent=v.agent AND json_extract(entry,'$.item.type')='user_message' AND t.message=json_extract(entry,'$.item.messageId') WHERE v.agent=?"
+	// Return stored JSON unchanged unless the receipt supplies a missing turn.
+	// Decoding whole messages into map[string]any also rounds large integers.
+	base := "SELECT " + anchor + `,seq,
+		CASE WHEN t.turn IS NOT NULL AND t.turn<>'' THEN json_set(entry,'$.turnId',t.turn) ELSE entry END,
+		coalesce(json_extract(entry,'$.turnId'),t.turn,'')
+		FROM ` + table + ` v LEFT JOIN prompt_turns t ON t.agent=v.agent AND t.message=CASE
+			WHEN json_extract(entry,'$.turnId') IS NULL AND json_extract(entry,'$.item.type')='user_message'
+			THEN json_extract(entry,'$.item.messageId') END
+		WHERE v.agent=?`
 	// A whole-turn jump points just past the target prompt. Extend through
 	// its contiguous reply before using the remaining budget for earlier turns.
 	if r.MergeWindow && r.WholeTurns && r.Direction == "before" && bound > 0 {
@@ -461,19 +482,6 @@ func (a *access) timeline(r agentRead) (result, error) {
 			break
 		}
 		previousTurn = turn
-		if turn != "" {
-			var row result
-			if e = json.Unmarshal(b, &row); e != nil {
-				return nil, e
-			}
-			if row["turnId"] == nil {
-				row["turnId"] = turn
-				b, e = json.Marshal(row)
-				if e != nil {
-					return nil, e
-				}
-			}
-		}
 		size += len(b)
 		if !complete && size > 512<<10 && first > 0 {
 			break

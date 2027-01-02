@@ -11,6 +11,7 @@ import (
 )
 
 type agentSessions struct {
+	lastPageStats timelineStats
 	idle          map[string]*idleRuntime
 	openCode      openCodeServers
 	probes        map[string]*catalogProbe
