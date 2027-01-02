@@ -23,8 +23,9 @@ import (
 
 type result = map[string]any
 type workerBoot struct {
-	Deployment bool
-	Instance   string
+	Deployment  bool
+	Instance    string
+	Unconfirmed []result
 }
 type worker struct {
 	instance string
@@ -34,7 +35,7 @@ type worker struct {
 	done     chan error
 }
 
-func spawn(home string, deployment bool) (*worker, error) {
+func spawn(home string, deployment bool, unconfirmed []result) (*worker, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return nil, err
@@ -55,7 +56,7 @@ func spawn(home string, deployment bool) (*worker, error) {
 	}
 	w := &worker{instance: rand.Text(), cmd: cmd, input: input, output: json.NewDecoder(output), done: make(chan error, 1)}
 	go func() { w.done <- cmd.Wait(); close(w.done) }()
-	if err = json.NewEncoder(input).Encode(workerBoot{Deployment: deployment, Instance: w.instance}); err != nil {
+	if err = json.NewEncoder(input).Encode(workerBoot{Deployment: deployment, Instance: w.instance, Unconfirmed: unconfirmed}); err != nil {
 		w.close()
 		return nil, err
 	}
@@ -83,6 +84,7 @@ func (w *worker) call(command request) (result, error) {
 
 type request struct {
 	WorkerInstance string
+	KillTerminals  bool
 	Terminal       *TerminalCommand
 	PID            int
 	StartedAt      string
@@ -144,8 +146,9 @@ func Supervise(ctx context.Context, home string, deployment bool, ready io.Write
 		return errors.New("empty server-id")
 	}
 	var w *worker
+	var unconfirmed []result
 	launch := func() (result, error) {
-		next, err := spawn(home, deployment)
+		next, err := spawn(home, deployment, unconfirmed)
 		if err != nil {
 			return nil, err
 		}
@@ -261,6 +264,17 @@ func Supervise(ctx context.Context, home string, deployment bool, ready io.Write
 			case "restart":
 				previous := w.cmd.Process.Pid
 				w.close()
+				unconfirmed = nil
+				if req.KillTerminals {
+					// No new terminals can start between workers. Only stop
+					// workers discovered through this daemon's private sockets.
+					for _, h := range terminal.Discover(home) {
+						if err := h.Stop(); err != nil {
+							cleanupTerminals = true
+							unconfirmed = append(unconfirmed, result{"pid": h.WorkerPID, "role": "terminal", "reason": "stop_unconfirmed", "detail": "Terminal worker did not confirm exit"})
+						}
+					}
+				}
 				var launchErr error
 				data, launchErr = launch()
 				if launchErr != nil {
@@ -298,7 +312,7 @@ func Supervise(ctx context.Context, home string, deployment bool, ready io.Write
 }
 
 // An acknowledgement from an old connection cannot restart a replacement worker.
-func (a *access) restartLocalWorker() {
+func (a *access) restartLocalWorker(killTerminals bool) {
 	a.mu.Lock()
 	if a.restartPending {
 		a.mu.Unlock()
@@ -308,7 +322,7 @@ func (a *access) restartLocalWorker() {
 	a.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	_, _ = exchange(ctx, request{Home: a.home, Action: "worker-restart", PID: os.Getpid(), WorkerInstance: a.workerInstance})
+	_, _ = exchange(ctx, request{Home: a.home, Action: "worker-restart", KillTerminals: killTerminals, PID: os.Getpid(), WorkerInstance: a.workerInstance})
 	a.mu.Lock()
 	a.restartPending = false
 	a.mu.Unlock()

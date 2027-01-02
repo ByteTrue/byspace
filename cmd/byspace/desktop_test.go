@@ -154,14 +154,57 @@ func TestExpoTransportPerWindow(t *testing.T) {
 	}
 }
 
-func TestDesktopOwnerRestartRequest(t *testing.T) {
+func TestRestartFromSettings(t *testing.T) {
 	f, addr := startPrivate(t)
-	status := f.ok("status")
-	remote, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
-	req := record{"type": "restart_server_request", "reason": "settings"}
-	if got := rpc(t, remote, req, "rpc_error"); got["code"] != "permission_denied" {
+	owner, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	invite := rpc(t, owner, record{"type": "access.invitation.create.request", "targetKind": "new_account", "targetLabel": "Reader", "targetPermissions": []string{"daemon.read"}}, "access.invitation.create.response")
+	reader, _ := invited(t, addr, invite["token"])
+	root := t.TempDir()
+	w := rpc(t, owner, record{"type": "workspace.create.request", "source": record{"kind": "directory", "path": root}}, "workspace.create.response")["workspace"].(record)
+	if got := rpc(t, owner, record{"type": "create_terminal_request", "workspaceId": w["id"], "cwd": root, "terminalId": "qa"}, "create_terminal_response"); got["error"] != nil {
 		t.Fatal(got)
 	}
+	t.Cleanup(func() { f.cmd("terminal", "kill", "qa").Run() })
+	for _, kill := range []bool{false, true} {
+		req := record{"type": "restart_server_request", "killTerminals": kill}
+		if got := rpc(t, reader, req, "rpc_error"); got["code"] != "permission_denied" {
+			t.Fatal(got)
+		}
+		old := f.ok("status")
+		if got := rpc(t, owner, req, "status"); got["status"] != "restart_requested" {
+			t.Fatal(got)
+		}
+		var next record
+		for until := time.Now().Add(10 * time.Second); time.Now().Before(until); time.Sleep(50 * time.Millisecond) {
+			next = f.ok("status")
+			if next["workerPid"] != old["workerPid"] && next["localDaemon"] == "running" {
+				break
+			}
+		}
+		if next["workerPid"] == old["workerPid"] || next["pid"] != old["pid"] {
+			t.Fatal(next)
+		}
+		addr = next["listen"].(string)
+		owner, _ = invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+		status := rpc(t, owner, record{"type": "daemon.get_status.request"}, "daemon.get_status.response")
+		if status["terminalCleanupUnconfirmed"] != nil {
+			t.Fatal(status)
+		}
+		got := rpc(t, owner, record{"type": "list_terminals_request", "workspaceId": w["id"]}, "list_terminals_response")
+		if (len(got["terminals"].([]any)) == 0) != kill {
+			t.Fatal(got)
+		}
+		if !kill {
+			invite = rpc(t, owner, record{"type": "access.invitation.create.request", "targetKind": "new_account", "targetLabel": "Reader2", "targetPermissions": []string{"daemon.read"}}, "access.invitation.create.response")
+			reader, _ = invited(t, addr, invite["token"])
+		}
+	}
+}
+
+func TestDesktopOwnerRestartRequest(t *testing.T) {
+	f, _ := startPrivate(t)
+	status := f.ok("status")
+	req := record{"type": "restart_server_request", "reason": "settings"}
 	c, err := daemon.DialDesktop(t.Context(), f.home, status["serverId"].(string))
 	if err != nil {
 		t.Fatal(err)
@@ -170,9 +213,6 @@ func TestDesktopOwnerRestartRequest(t *testing.T) {
 	h := hello()
 	send(t, c, h)
 	receive(t, c)
-	if got := rpc(t, c, record{"type": "restart_server_request", "killTerminals": true}, "rpc_error"); got["code"] != "unsupported" {
-		t.Fatal(got)
-	}
 	if got := rpc(t, c, req, "status"); got["status"] != "restart_requested" || got["requestId"] != "call" || got["clientId"] != h["clientId"] || got["reason"] != "settings" {
 		t.Fatal(got)
 	}

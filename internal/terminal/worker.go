@@ -50,13 +50,14 @@ type Launch struct {
 	Size    Size
 }
 type Handle struct {
-	updates *json.Decoder
-	exited  chan struct{}
-	done    *scriptResult
-	Info    Info
-	dir     string
-	monitor net.Conn
-	parsed  bool
+	WorkerPID int
+	updates   *json.Decoder
+	exited    chan struct{}
+	done      *scriptResult
+	Info      Info
+	dir       string
+	monitor   net.Conn
+	parsed    bool
 }
 
 func (h *Handle) Wait() { h.WaitActivity(nil) }
@@ -169,9 +170,10 @@ func liveWatch(dir string) (*Handle, error) {
 		return nil, err
 	}
 	var greeting struct {
-		Version int
-		Parsed  bool
-		Info    Info
+		WorkerPID int
+		Version   int
+		Parsed    bool
+		Info      Info
 	}
 	h.updates = json.NewDecoder(c)
 	if h.updates.Decode(&greeting) != nil || greeting.Version != 1 {
@@ -181,6 +183,7 @@ func liveWatch(dir string) (*Handle, error) {
 	c.SetDeadline(time.Time{})
 	h.monitor = c
 	h.Info = greeting.Info
+	h.WorkerPID = greeting.WorkerPID
 	h.parsed = greeting.Parsed
 	return h, nil
 }

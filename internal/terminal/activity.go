@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net"
+	"os"
 	"strings"
 	"time"
 )
@@ -164,7 +165,7 @@ func (s *screen) watch(c net.Conn, info Info) {
 	s.mu.Unlock()
 	defer func() { s.mu.Lock(); delete(s.activity.listeners, ch); s.mu.Unlock() }()
 	enc := json.NewEncoder(c)
-	if enc.Encode(map[string]any{"Version": 1, "Info": info, "Parsed": true}) != nil {
+	if enc.Encode(map[string]any{"Version": 1, "WorkerPID": os.Getpid(), "Info": info, "Parsed": true}) != nil {
 		return
 	}
 	c.SetDeadline(time.Time{})

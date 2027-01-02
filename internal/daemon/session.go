@@ -489,12 +489,12 @@ func (a *access) dispatch(p *peer, r AccessRequest) {
 			before--
 		}
 	case "restart_server_request":
-		if !p.private || p.account != "owner" || !caller.can("daemon.manage") {
+		if !caller.can("daemon.manage") {
 			err = denied
 			break
 		}
-		if a.workerInstance == "" || r.KillTerminals {
-			err = errors.New("unsupported: Only a managed local restart preserving terminals is supported")
+		if a.workerInstance == "" {
+			err = errors.New("unsupported: Restart requires a managed daemon")
 			break
 		}
 		payload := result{"status": "restart_requested", "clientId": p.clientID, "requestId": r.RequestID}
@@ -502,7 +502,7 @@ func (a *access) dispatch(p *peer, r AccessRequest) {
 			payload["reason"] = r.Reason
 		}
 		// Only a successful write of the correlated acknowledgement may trigger restart.
-		p.offer(outbound{frame: result{"type": "session", "message": result{"type": "status", "payload": payload}}, afterWrite: func() { go a.restartLocalWorker() }})
+		p.offer(outbound{frame: result{"type": "session", "message": result{"type": "status", "payload": payload}}, afterWrite: func() { go a.restartLocalWorker(r.KillTerminals) }})
 		return
 	case "daemon.get_status.request":
 		if !caller.can("daemon.read") {
@@ -511,6 +511,9 @@ func (a *access) dispatch(p *peer, r AccessRequest) {
 		}
 		exe, _ := os.Executable()
 		data = result{"serverId": a.serverID, "pid": os.Getpid(), "nodePath": exe, "listen": a.relay.listen, "relay": a.relayStatus(p), "providers": []result{}, "passwordConfigured": a.password != "", "passwordManagedByEnv": a.envPassword}
+		if len(a.terminalCleanupUnconfirmed) > 0 {
+			data["terminalCleanupUnconfirmed"] = a.terminalCleanupUnconfirmed
+		}
 	case "daemon.get_pairing_offer.request":
 		if !caller.can("access.manage") {
 			err = denied

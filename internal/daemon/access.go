@@ -122,37 +122,38 @@ type accessData struct {
 // worker, access changes and observations are serialized; never publish a
 // change, including consuming an invite, before its durable replacement.
 type access struct {
-	reloadConfig        func() (result, error)
-	workerInstance      string
-	restartPending      bool
-	pushes              chan pushBatch
-	speechConfig        []any
-	speechDownloads     map[string]*modelDownload
-	mcp                 mcpService
-	heartbeatSeq        int
-	heartbeatEpoch      string
-	scheduleDue         map[string]time.Time
-	serviceHealth       map[string]string
-	serviceProvider     serviceProvider
-	exposures           map[string]serviceGrant
-	scriptRevision      map[string]string
-	setupCancel         map[string]context.CancelFunc
-	cleaningTree        map[string]bool
-	terminals           map[string]*terminal.Handle
-	usage               map[string]*usageSource
-	sessions            agentSessions
-	db                  *sql.DB
-	relay               relayControl
-	clientSettings      result
-	password            string
-	envPassword         bool
-	limiter             limiter
-	mu                  sync.Mutex
-	revision            int
-	home                string
-	data                accessData
-	serverID, publicKey string
-	peers               map[*peer]bool
+	reloadConfig               func() (result, error)
+	workerInstance             string
+	terminalCleanupUnconfirmed []result
+	restartPending             bool
+	pushes                     chan pushBatch
+	speechConfig               []any
+	speechDownloads            map[string]*modelDownload
+	mcp                        mcpService
+	heartbeatSeq               int
+	heartbeatEpoch             string
+	scheduleDue                map[string]time.Time
+	serviceHealth              map[string]string
+	serviceProvider            serviceProvider
+	exposures                  map[string]serviceGrant
+	scriptRevision             map[string]string
+	setupCancel                map[string]context.CancelFunc
+	cleaningTree               map[string]bool
+	terminals                  map[string]*terminal.Handle
+	usage                      map[string]*usageSource
+	sessions                   agentSessions
+	db                         *sql.DB
+	relay                      relayControl
+	clientSettings             result
+	password                   string
+	envPassword                bool
+	limiter                    limiter
+	mu                         sync.Mutex
+	revision                   int
+	home                       string
+	data                       accessData
+	serverID, publicKey        string
+	peers                      map[*peer]bool
 }
 
 func (d accessData) account(id string) *account {

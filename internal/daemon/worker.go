@@ -37,6 +37,7 @@ func ServeWorker(ctx context.Context, home string, in io.Reader, out io.Writer) 
 	defer acl.db.Close()
 	if !deployment {
 		acl.workerInstance = boot.Instance
+		acl.terminalCleanupUnconfirmed = boot.Unconfirmed
 	}
 	acl.startAgents(ctx)
 	providers, _ := live.Value("agents.providers")
