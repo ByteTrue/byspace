@@ -13,13 +13,12 @@ export function WorkspaceArchivedToast({
   onUndo: () => void;
 }) {
   const { t } = useTranslation();
-  const message =
-    customMessage ??
-    (pending
-      ? t("sidebar.workspace.actions.archiving")
-      : count === 1
-        ? t("sidebar.workspace.toasts.archived")
-        : t("sidebar.workspace.toasts.archivedCount", { count }));
+  let message = customMessage;
+  if (message == null) {
+    if (pending) message = t("sidebar.workspace.actions.archiving");
+    else if (count === 1) message = t("sidebar.workspace.toasts.archived");
+    else message = t("sidebar.workspace.toasts.archivedCount", { count });
+  }
 
   return (
     <ActionToast

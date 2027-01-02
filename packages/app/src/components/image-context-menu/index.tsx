@@ -79,6 +79,12 @@ export function ImageContextMenu({
   onDismissed,
   testID = "image-context-menu",
 }: ImageContextMenuProps): ReactElement | null {
+  const copy = useCallback(async () => {
+    if (uri) await copyImageFromUri(uri);
+  }, [uri]);
+  const save = useCallback(async () => {
+    if (uri) return saveImageFromUri(uri, suggestImageFileName(uri, suggestedFileName));
+  }, [uri, suggestedFileName]);
   if (!supportsImageContextMenu || !uri || !anchorRect) return null;
   return (
     <ImageMenuSurface
@@ -87,8 +93,8 @@ export function ImageContextMenu({
       onClose={onClose}
       onDismissed={onDismissed}
       testID={testID}
-      onCopy={() => copyImageFromUri(uri)}
-      onSave={() => saveImageFromUri(uri, suggestImageFileName(uri, suggestedFileName))}
+      onCopy={copy}
+      onSave={save}
     />
   );
 }

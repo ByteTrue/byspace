@@ -49,6 +49,7 @@ export async function reviewLocalGit({ page, ui, root, tab, git, shots }) {
         expect(message).toBe(
           'Discard changes?\n\nChanges to "staged.txt" will be permanently discarded.',
         );
+        return message;
       });
       await Promise.all([reply, ui("diff-tree-file-0-revert").click()]);
       if (choice === "Cancel") expect(git("diff", "--cached", "--name-only")).toBe("staged.txt");

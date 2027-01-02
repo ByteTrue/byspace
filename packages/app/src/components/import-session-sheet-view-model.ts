@@ -183,6 +183,14 @@ function withoutTrailingSlash(path: string): string {
   return path.length > 1 ? path.replace(/\/+$/, "") : path;
 }
 
+function matchesDirectoryRoot(normalized: string, root: string, windows: boolean): boolean {
+  if (normalized.length < root.length) return false;
+  if (normalized.length > root.length && normalized[root.length] !== "/") return false;
+  // Check the boundary before case conversion, which can change string length.
+  const prefix = normalized.slice(0, root.length);
+  return windows ? prefix.toLowerCase() === root.toLowerCase() : prefix === root;
+}
+
 /** The project's name when the app knows the directory, else the directory itself. */
 export function resolveDirectoryLabel(
   directory: string,
@@ -203,11 +211,7 @@ export function resolveDirectoryLabel(
     const root = labelPath(project.rootPath);
     if (!root) continue;
     if (bestRoot !== null && root.length <= bestRoot.length) continue;
-    if (normalized.length < root.length) continue;
-    if (normalized.length > root.length && normalized[root.length] !== "/") continue;
-    // Check the boundary before case conversion, which can change string length.
-    const prefix = normalized.slice(0, root.length);
-    if (windows ? prefix.toLowerCase() !== root.toLowerCase() : prefix !== root) continue;
+    if (!matchesDirectoryRoot(normalized, root, windows)) continue;
     bestRoot = root;
     bestName = project.name;
   }
@@ -235,7 +239,7 @@ export function resolveDirectoryLabel(
     depth = Math.max(depth, common + 1);
   }
   const suffix = depth ? parts.slice(-depth).join("/") : "";
-  const detail = suffix && relative ? `${suffix}/${relative}` : suffix || relative;
+  const detail = [suffix, relative].filter(Boolean).join("/");
   return detail ? { name: bestName, detail } : { name: bestName };
 }
 

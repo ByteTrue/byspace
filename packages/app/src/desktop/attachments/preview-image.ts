@@ -63,7 +63,7 @@ export function originalPreview(source: string) {
   // Bound the scan before stripping the ASCII whitespace ignored by atob.
   if (source.length - start > 4 * Math.ceil(maxOriginalBytes / 3)) return null;
   const payload = source.slice(start).replace(/[\t\n\f\r ]+/g, "");
-  const padding = payload.endsWith("==") ? 2 : payload.endsWith("=") ? 1 : 0;
+  const padding = Number(payload.endsWith("=")) + Number(payload.endsWith("=="));
   if (
     !fitsOriginalBudget(payload.length, padding) ||
     /[^A-Za-z0-9+/]/.test(payload.slice(0, payload.length - padding))

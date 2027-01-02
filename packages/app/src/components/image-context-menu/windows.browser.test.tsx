@@ -18,6 +18,9 @@ beforeEach(async () => {
 });
 afterEach(cleanup);
 
+function createToast() {
+  return { show: () => () => {}, copied: vi.fn(), error: vi.fn() };
+}
 async function mount({ browser = false, markdown = false } = {}) {
   if (markdown) await preloadMarkdownParser();
   const canvas = document.createElement("canvas");
@@ -27,9 +30,10 @@ async function mount({ browser = false, markdown = false } = {}) {
   context.fillStyle = "red";
   context.fillRect(0, 0, 3, 2);
   const action = vi.fn(async (_kind: string, _blob: Blob, _name?: string) => {});
-  const toast = { show: () => () => {}, copied: vi.fn(), error: vi.fn() };
+  const client = new QueryClient();
+  const toast = createToast();
   const view = render(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={client}>
       <CoreRegistriesProvider>
         <I18nextProvider i18n={i18n}>
           <ToastApiProvider api={toast}>

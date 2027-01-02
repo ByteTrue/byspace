@@ -91,24 +91,17 @@ try {
   const status = async () => (await owner.getDaemonStatus()).relay;
   const set = async (opt) => owner.setRelayConfig(opt);
   assert.equal((await status()).state, "off");
-  assert.equal(
-    (await set({ enabled: true, endpoint: first })).relay.state,
-    "connecting",
-  );
+  assert.equal((await set({ enabled: true, endpoint: first })).relay.state, "connecting");
   await until(async () => (await status()).state === "connected");
   console.log("control connected");
   const getOffer = async () =>
     JSON.parse(
-      Buffer.from(
-        (await owner.getDaemonPairingOffer()).url.split("#offer=")[1],
-        "base64url",
-      ),
+      Buffer.from((await owner.getDaemonPairingOffer()).url.split("#offer=")[1], "base64url"),
     );
   const offer = await getOffer();
   assert.equal(offer.relay.endpoint, first);
   const opts = (o) => ({
-    url:
-      "ws://" + o.relay.endpoint + "/ws?role=client&v=2&serverId=" + o.serverId,
+    url: "ws://" + o.relay.endpoint + "/ws?role=client&v=2&serverId=" + o.serverId,
     e2ee: {
       enabled: true,
       daemonPublicKeyB64: o.daemonPublicKeyB64,
@@ -116,10 +109,7 @@ try {
     },
     clientType: "mobile",
   });
-  await assert.rejects(
-    connect(opts(offer)),
-    /auth|sign.in|permission|invitation/i,
-  );
+  await assert.rejects(connect(opts(offer)), /auth|sign.in|permission|invitation/i);
   console.log("offer alone refused");
   const token = invite(),
     keys = createMemoryDeviceKeyStore();
@@ -142,35 +132,25 @@ try {
   });
   assert.equal((await phone.getDaemonStatus()).serverId, offer.serverId);
   console.log("phone authorized and target verified");
-  assert.equal(
-    (await phone.getDaemonStatus()).relay.disconnectsCurrentConnection,
-    true,
-  );
+  assert.equal((await phone.getDaemonStatus()).relay.disconnectsCurrentConnection, true);
   // An unfinished handshake must not stall an authorized connection.
   const waiting = new WebSocket(opts(offer).url);
   await new Promise((ok, bad) => {
-    waiting.onopen = ok;
-    waiting.onerror = bad;
+    waiting.addEventListener("open", ok, { once: true });
+    waiting.addEventListener("error", bad, { once: true });
   });
   const order = [];
   await Promise.all(
-    [randomBytes(110000).toString("hex"), "A".repeat(5000), "third"].map(
-      async (requestId, i) => {
-        await phone.ping({ requestId, timeoutMs: 10000 });
-        order.push(i);
-      },
-    ),
+    [randomBytes(110000).toString("hex"), "A".repeat(5000), "third"].map(async (requestId, i) => {
+      await phone.ping({ requestId, timeoutMs: 10000 });
+      order.push(i);
+    }),
   );
   waiting.close();
   assert.deepEqual(order, [0, 1, 2]);
   console.log("unfinished handshake isolated");
   assert.ok(encoded > 0 && decoded > 0, "deflate-raw not negotiated");
-  console.log(
-    "ordered ping replies, client encoded",
-    encoded,
-    "decoded",
-    decoded,
-  );
+  console.log("ordered ping replies, client encoded", encoded, "decoded", decoded);
   assert.equal((await set({ endpoint: second })).confirmationRequired, true);
   assert.equal((await status()).endpoint, first);
   const switched = await phone.setRelayConfig({
@@ -180,14 +160,10 @@ try {
   assert.equal(switched.disconnectedSessionCount, 1);
   assert.equal(switched.relay.endpoint, second);
   await until(async () => (await status()).state === "connected");
-  console.log(
-    "cancel preserved status; confirmed switch acknowledged before close",
-  );
+  console.log("cancel preserved status; confirmed switch acknowledged before close");
   const moved = await getOffer();
   assert.equal(moved.relay.endpoint, second);
-  await assert.rejects(
-    connect({ ...opts(offer), deviceKeyStore: keys, connectTimeoutMs: 1400 }),
-  );
+  await assert.rejects(connect({ ...opts(offer), deviceKeyStore: keys, connectTimeoutMs: 1400 }));
   await assert.rejects(connect({ ...opts(moved), invite: token }));
   console.log("old route inaccessible; spent invitation rejected");
   const resumed = await connect({

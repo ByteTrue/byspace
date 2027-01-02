@@ -25,8 +25,8 @@ function chips(
   });
   const { container } = render(
     <>
-      {definitions.map((label, index) => (
-        <WorkspaceLabelChip key={index} label={label} />
+      {definitions.map((label) => (
+        <WorkspaceLabelChip key={label.name} label={label} />
       ))}
     </>,
   );

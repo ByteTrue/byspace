@@ -25,7 +25,7 @@ export function createAgentQueueBackend({
   return createMemoryCollectionBackend({
     resource: AgentQueueCollection,
     read: async () => {
-      const { held, items } = await agentMessages.list();
+      const { held: queueHeld, items } = await agentMessages.list();
       return {
         items: items.map(
           ({ id, seq, enqueuedAt, text, held, state }): QueuedAgentMessagePayload => ({
@@ -38,7 +38,7 @@ export function createAgentQueueBackend({
             sender: { kind: "user" },
           }),
         ),
-        meta: { held },
+        meta: { held: queueHeld },
       };
     },
     onChange: (notify) => agentMessages.onChange((agentId) => notify({ agentId })),

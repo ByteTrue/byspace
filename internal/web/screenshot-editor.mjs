@@ -47,7 +47,7 @@ try {
     }
     const png = source.toDataURL().split(",")[1];
     window.writes = [];
-    document.querySelector("#start").onclick = async () => {
+    document.querySelector("#start").addEventListener("click", async () => {
       const out = document.querySelector("output");
       out.textContent = "";
       window.controller = new AbortController();
@@ -69,7 +69,7 @@ try {
             controller.signal,
           ),
       );
-    };
+    });
   });
   const click = (name) => page.getByRole("button", { name, exact: true }).click();
   const canvas = page.locator("dialog canvas");

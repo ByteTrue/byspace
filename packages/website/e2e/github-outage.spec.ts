@@ -13,9 +13,9 @@ test("visitors can still find local build instructions while GitHub refuses requ
     ).toHaveAttribute("href", "/docs/installation");
 
     await test.step("other pages render too", async () => {
-      const response = await page.goto(`${website.origin}/agents`);
+      const agentsResponse = await page.goto(`${website.origin}/agents`);
 
-      expect(response?.status()).toBe(200);
+      expect(agentsResponse?.status()).toBe(200);
       await expect(page.getByRole("heading", { level: 1, name: "Supported agents" })).toBeVisible();
     });
   } finally {

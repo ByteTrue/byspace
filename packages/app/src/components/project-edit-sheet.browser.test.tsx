@@ -11,14 +11,19 @@ import { ProjectEditSheet } from "./project-edit-sheet";
 
 afterEach(cleanup);
 
+function projectSnapshot(projectName: string, currentIconDataUri: string | null) {
+  return { projectName, projectCustomName: null, hasCustomIcon: false, currentIconDataUri };
+}
 function renderDraft(
   projectName: string,
   supportsCustomIcon: boolean,
   onClose: () => void,
   currentIconDataUri: string | null = null,
 ) {
+  const client = new QueryClient();
+  const snapshot = projectSnapshot(projectName, currentIconDataUri);
   return render(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={client}>
       <I18nextProvider i18n={i18n}>
         <CoreRegistriesProvider>
           <ToastProvider>
@@ -30,12 +35,7 @@ function renderDraft(
               client={null}
               supportsCustomIcon={supportsCustomIcon}
               onClose={onClose}
-              snapshot={{
-                projectName,
-                projectCustomName: null,
-                hasCustomIcon: false,
-                currentIconDataUri,
-              }}
+              snapshot={snapshot}
             />
           </ToastProvider>
         </CoreRegistriesProvider>

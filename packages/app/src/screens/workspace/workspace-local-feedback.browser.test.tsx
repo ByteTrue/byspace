@@ -42,17 +42,14 @@ it("distinguishes pending from archived workspaces and forwards a single Undo cl
   expect(undo).toHaveBeenCalledTimes(1);
 });
 
+const renamingTab = { kind: "agent", id: "sample", currentTitle: "Notes" } as const;
 it("keeps a rejected tab title editable, clears the error on correction and closes after retry", async () => {
   const close = vi.fn();
   const submit = vi
     .fn(async (_title: string) => {})
     .mockRejectedValueOnce(new Error("Title already used"));
   const view = mount(
-    <WorkspaceTabRenameModal
-      renamingTab={{ kind: "agent", id: "sample", currentTitle: "Notes" }}
-      onClose={close}
-      onSubmit={submit}
-    />,
+    <WorkspaceTabRenameModal renamingTab={renamingTab} onClose={close} onSubmit={submit} />,
   );
   const field = await view.findByRole("textbox");
   await act(async () => {

@@ -1,6 +1,12 @@
-type Point = { x: number; y: number };
+interface Point {
+  x: number;
+  y: number;
+}
 type Rect = Point & { w: number; h: number };
-type Edit = { rect: Rect; crop: boolean };
+interface Edit {
+  rect: Rect;
+  crop: boolean;
+}
 type Labels = Record<"title" | "crop" | "box" | "undo" | "copy" | "cancel", string>;
 
 // The only input is an already confirmed PNG. Coordinates stay in original image
@@ -33,7 +39,7 @@ export async function editScreenshot(png: string, labels: Labels, signal: AbortS
     b.textContent = label;
     b.style.cssText =
       "font:inherit;padding:7px 12px;color:white;background:#383e4b;border:0;border-radius:6px;cursor:pointer";
-    b.onclick = action;
+    b.addEventListener("click", action);
     toolbar.append(b);
     return b;
   };
@@ -95,12 +101,12 @@ export async function editScreenshot(png: string, labels: Labels, signal: AbortS
       y: view.y + scale((event.clientY - bounds.top) / bounds.height, view.h),
     };
   };
-  canvas.onpointerdown = (e) => {
+  canvas.addEventListener("pointerdown", (e) => {
     if (drag || e.button !== 0) return;
     canvas.setPointerCapture(e.pointerId);
     drag = { id: e.pointerId, start: point(e) };
-  };
-  canvas.onpointermove = canvas.onpointerup = (e) => {
+  });
+  const updateDrag = (e: PointerEvent) => {
     if (drag?.id !== e.pointerId) return;
     const a = drag.start,
       b = point(e);
@@ -115,12 +121,14 @@ export async function editScreenshot(png: string, labels: Labels, signal: AbortS
     if (rect.w >= 2 && rect.h >= 2) history.push({ rect, crop: cropping });
     render();
   };
-  canvas.onlostpointercapture = () => {
+  canvas.addEventListener("pointermove", updateDrag);
+  canvas.addEventListener("pointerup", updateDrag);
+  canvas.addEventListener("lostpointercapture", () => {
     if (drag) {
       drag = undefined;
       render();
     }
-  };
+  });
   tool(true);
   render();
   return new Promise<string | null>((resolve, reject) => {
@@ -138,11 +146,15 @@ export async function editScreenshot(png: string, labels: Labels, signal: AbortS
       close();
     });
     copy.style.background = "#167456";
-    dialog.onclose = () => {
-      signal.removeEventListener("abort", close);
-      dialog.remove();
-      resolve(null);
-    };
+    dialog.addEventListener(
+      "close",
+      () => {
+        signal.removeEventListener("abort", close);
+        dialog.remove();
+        resolve(null);
+      },
+      { once: true },
+    );
     document.body.append(dialog);
     dialog.showModal();
     signal.addEventListener("abort", close, { once: true });

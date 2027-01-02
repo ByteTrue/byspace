@@ -6,12 +6,10 @@ import { splitLocalePath, withLocalePrefix } from "~/i18n";
 export function retiredPageRedirect(url: URL): URL | null {
   const { locale, path } = splitLocalePath(url.pathname);
   const alternative = /^\/docs\/alternatives\/(.+?)\/?$/.exec(path);
-  const replacement =
-    path === "/cloud" || path === "/cloud/"
-      ? "/hub"
-      : alternative
-        ? `/alternatives/${alternative[1]}`
-        : getLegacyDocsRedirect(path);
+  let replacement;
+  if (path === "/cloud" || path === "/cloud/") replacement = "/hub";
+  else if (alternative) replacement = `/alternatives/${alternative[1]}`;
+  else replacement = getLegacyDocsRedirect(path);
   if (!replacement) return null;
 
   const target = new URL(url);

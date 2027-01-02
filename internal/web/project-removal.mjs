@@ -32,7 +32,8 @@ export async function checkRemoval({ page, click, cli, root, home, entry, trees 
     expect(cli("project", "ls").projects.map((p) => p.projectId)).toEqual([original.projectId]);
     expect(cli("workspace", "ls").entries.map((w) => w.id)).toEqual(entry ? [entry.id] : []);
   };
-  const kind = trees ? "worktree" : entry ? "local" : "empty";
+  const localKind = entry ? "local" : "empty";
+  const kind = trees ? "worktree" : localKind;
   const open = async () => {
     await project.click({ button: "right" });
     await click(/^sidebar-project-menu-remove-/);

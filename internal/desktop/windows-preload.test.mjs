@@ -103,7 +103,7 @@ test("Windows zoom keys follow capture in the sending window only", async () => 
     },
   });
   const b = desktop({ Window: { GetZoom: () => 1, SetZoom: () => calls.push("other") } });
-  const key = (key) => ({ key, shiftKey: false, isTrusted: true });
+  const key = (value) => ({ key: value, shiftKey: false, isTrusted: true });
   await a.host.menu.setCapturingShortcut(true);
   for (const k of ["=", "-", "0"]) assert.equal(a.keydown(key(k)), false);
   assert.equal(b.keydown(key("=")), true);
@@ -144,6 +144,7 @@ test("Windows waits for notification display and reports asynchronous errors", a
     let result;
     const sent = host.notification.sendNotification("Test").then((value) => {
       result = value;
+      return value;
     });
     await settle();
     assert.equal(result, undefined);

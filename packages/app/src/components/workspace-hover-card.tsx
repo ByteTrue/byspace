@@ -210,7 +210,7 @@ function CopyableInfoRow({
     void copyToClipboard(copyValue).then(
       () => {
         setCopied(true);
-        setTimeout(() => setCopied(false), 2000);
+        return setTimeout(() => setCopied(false), 2000);
       },
       () => {
         setCopied(false);

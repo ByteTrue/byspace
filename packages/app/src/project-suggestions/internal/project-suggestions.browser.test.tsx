@@ -24,19 +24,17 @@ it("names duplicate switches by their visible paths and keeps selection on reord
       checked: rootPath === selected,
       addFailure: undefined,
     }));
-    return (
-      <ProjectSuggestionList
-        serverId="sample"
-        suggestions={{
-          list: { status: "ready", rows, isReading: false, isAdding: false, toggle },
-          checkedCount: selected ? 1 : 0,
-          isAdding: false,
-          addChecked: async () => {
-            throw new Error("Unexpected add");
-          },
-        }}
-      />
-    );
+    function buildSuggestions() {
+      return {
+        list: { status: "ready" as const, rows, isReading: false, isAdding: false, toggle },
+        checkedCount: selected ? 1 : 0,
+        isAdding: false,
+        addChecked: async () => {
+          throw new Error("Unexpected add");
+        },
+      };
+    }
+    return <ProjectSuggestionList serverId="sample" suggestions={buildSuggestions()} />;
   }
   const view = render(list([north]));
   expect(screen.getByRole("switch", { name: "Atlas" })).toBeTruthy();

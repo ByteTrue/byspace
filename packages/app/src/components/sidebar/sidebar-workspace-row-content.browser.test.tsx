@@ -53,6 +53,23 @@ function makeWorkspace(): SidebarWorkspaceEntry {
   };
 }
 
+function RowMenu({
+  open,
+  hovered,
+  onChange,
+}: {
+  open: boolean;
+  hovered: boolean;
+  onChange: (value: boolean) => void;
+}) {
+  const toggleMenu = React.useCallback(() => onChange(!open), [onChange, open]);
+  return (
+    <button type="button" aria-expanded={open} data-hovered={hovered} onClick={toggleMenu}>
+      Row menu
+    </button>
+  );
+}
+
 describe("SidebarWorkspaceRowFrame", () => {
   it("suppresses hover while the row menu is open and restores it on re-entry", async () => {
     await act(async () => {
@@ -61,13 +78,11 @@ describe("SidebarWorkspaceRowFrame", () => {
           <SidebarWorkspaceRowFrame workspace={makeWorkspace()}>
             {({ isHovered, hoverHandlers, contextMenuOpen, onContextMenuOpenChange }) => (
               <View testID="hover-row" {...hoverHandlers}>
-                <button
-                  aria-expanded={contextMenuOpen}
-                  data-hovered={isHovered}
-                  onClick={() => onContextMenuOpenChange(!contextMenuOpen)}
-                >
-                  Row menu
-                </button>
+                <RowMenu
+                  open={contextMenuOpen}
+                  hovered={isHovered}
+                  onChange={onContextMenuOpenChange}
+                />
               </View>
             )}
           </SidebarWorkspaceRowFrame>

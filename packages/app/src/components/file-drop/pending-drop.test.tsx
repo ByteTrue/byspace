@@ -26,12 +26,12 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
-type Target = {
+interface Target {
   receiverKey: string;
   report: (event: string) => void;
   disabled?: boolean;
   busy?: boolean;
-};
+}
 function Receiver({ receiverKey, report, disabled, busy }: Target) {
   useFileDrop(
     {
@@ -94,8 +94,10 @@ for (const scenario of [
     });
     expect(mocks.prepareDrop).toHaveBeenCalledOnce();
     const later =
-      scenario === "replace-during-image" || scenario === "busy-after-generic" ||
-      imageOnly || scenario === "disable-mixed";
+      scenario === "replace-during-image" ||
+      scenario === "busy-after-generic" ||
+      imageOnly ||
+      scenario === "disable-mixed";
     if (scenario === "unmount") view.unmount();
     else if (!later)
       view.rerender(
@@ -122,16 +124,12 @@ for (const scenario of [
     await act(async () => {
       finishImage();
     });
-    expect(first.mock.calls.flat()).toEqual(later ? [imageOnly ? "files:1" : "files:2"] : []);
+    const firstFiles = imageOnly ? "files:1" : "files:2";
+    expect(first.mock.calls.flat()).toEqual(later ? [firstFiles] : []);
+    const fallback = scenario === "busy-after-generic" ? ["images:1"] : [];
     expect(next.mock.calls.flat()).toEqual(
-      scenario === "redraw"
-        ? ["files:2", "images:1"]
-        : scenario === "busy-after-generic"
-          ? ["images:1"]
-          : [],
+      scenario === "redraw" ? ["files:2", "images:1"] : fallback,
     );
-    expect(mocks.persist).toHaveBeenCalledTimes(
-      later || scenario === "redraw" ? 1 : 0,
-    );
+    expect(mocks.persist).toHaveBeenCalledTimes(later || scenario === "redraw" ? 1 : 0);
   });
 }

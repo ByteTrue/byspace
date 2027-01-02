@@ -43,13 +43,10 @@ test("ten npm versions resolve to nine upstream notices and two flagged director
     } else {
       assert.ok(provenance.source.endsWith("/LICENSE"));
       assert.match(row.text, /Permission is hereby granted/);
-      const owner = component.startsWith("@radix-ui/")
-        ? "WorkOS"
-        : component.startsWith("expo-router@")
-          ? "650 Industries"
-          : component === "standard-navigation@0.0.5"
-            ? "React Navigation Contributors"
-            : "Meta Platforms";
+      let owner = "Meta Platforms";
+      if (component.startsWith("@radix-ui/")) owner = "WorkOS";
+      else if (component.startsWith("expo-router@")) owner = "650 Industries";
+      else if (component === "standard-navigation@0.0.5") owner = "React Navigation Contributors";
       assert.ok(row.text.includes(owner));
     }
   }
@@ -89,12 +86,12 @@ test("the notice text, source and outstanding review cannot silently change", ()
 
 test("Expo fork has its own Apache text and modification record", async () => {
   const { expoHelmetNotice } = await import("./npm-notices.mjs");
-  const { component, record, text } = expoHelmetNotice();
+  const { component, record, text: notice } = expoHelmetNotice();
   assert.equal(component, "react-helmet-async@2.0.4");
   assert.equal(record.modified, true);
-  assert.match(text, /remove the dependency on .react-dom./);
-  assert.match(text, /react@19/);
-  assert.match(text, /Apache License\s+Version 2.0/);
+  assert.match(notice, /remove the dependency on .react-dom./);
+  assert.match(notice, /react@19/);
+  assert.match(notice, /Apache License\s+Version 2.0/);
 });
 
 test("standard-navigation 0.0.5 uses the exact later license confirmed for earlier versions", () => {
