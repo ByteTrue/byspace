@@ -38,7 +38,7 @@ func TestReviewEditorUpdatesOtherClient(t *testing.T) {
 	f := newWorktreeFixture(t)
 	f.create(record{"kind": "directory", "path": f.root})
 	other, _ := invited(t, f.addr, f.ok("access", "invite", "--add-device", "owner")["token"])
-	rpc(t, other, record{"type": "session.events.set_subscription.request", "events": []string{"checkout_status_update"}}, "session.events.set_subscription.response")
+	sub := rpc(t, other, record{"type": "session.events.set_subscription.request", "events": []string{"checkout_status_update"}}, "session.events.set_subscription.response")
 	cwd := filepath.ToSlash(f.root)
 	status := rpc(t, other, record{"type": "checkout_status_request", "cwd": cwd}, "checkout_status_response")
 	if status["isDirty"] != false {
@@ -52,7 +52,7 @@ func TestReviewEditorUpdatesOtherClient(t *testing.T) {
 	other.SetReadDeadline(time.Now().Add(5 * time.Second))
 	event := receive(t, other)["message"].(record)
 	data := event["payload"].(record)
-	if event["type"] != "checkout_status_update" || data["isDirty"] != true || filepath.FromSlash(data["cwd"].(string)) != f.root {
+	if event["type"] != "checkout_status_update" || data["subscriptionId"] != sub["subscriptionId"] || data["isDirty"] != true || filepath.FromSlash(data["cwd"].(string)) != f.root {
 		t.Fatal(event)
 	}
 }

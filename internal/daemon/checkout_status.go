@@ -343,7 +343,7 @@ func (a *access) scheduleCheckoutRead(p *peer, r checkoutRequest, err error) {
 					pr["requestId"] = local["requestId"]
 					local["prStatus"] = pr
 				}
-				p.emit("checkout_status_update", local)
+				p.emitEvent("checkout_status_update", "checkout_status_update", local)
 			}
 		}
 		if sha != "" {
