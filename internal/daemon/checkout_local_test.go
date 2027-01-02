@@ -9,6 +9,33 @@ import (
 	"time"
 )
 
+func TestCheckoutStatusHeadTransitions(t *testing.T) {
+	r, git, _ := localReviewFixture(t)
+	a := ordinaryStore(t)
+	read := func() result {
+		row := result{}
+		a.checkoutStatus(r.Cwd, r.Cwd, row)
+		return row
+	}
+	git("remote", "add", "origin", "https://example.invalid/test.git")
+	git("update-ref", "refs/remotes/origin/main", "HEAD")
+	git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+	git("branch", "--set-upstream-to=origin/main", "main")
+	git("commit", "--allow-empty", "-m", "ahead")
+	row := read()
+	if row["currentBranch"] != "main" || row["upstreamState"] != "tracked" || row["aheadOfOrigin"] != 1 || row["defaultBaseRef"] != "refs/remotes/origin/main" || object(row["aheadBehind"])["ahead"] != 1 {
+		t.Fatal(row)
+	}
+	git("switch", "--detach", "HEAD")
+	if row = read(); row["currentBranch"] != nil || row["headShortSha"] == nil || row["upstreamRef"] != nil {
+		t.Fatal(row)
+	}
+	git("switch", "--orphan", "empty")
+	if row = read(); row["currentBranch"] != nil || row["headShortSha"] != nil {
+		t.Fatal(row)
+	}
+}
+
 func TestCheckoutStatusRenameAndRemotes(t *testing.T) {
 	r, git, write := localReviewFixture(t)
 	write("UU old.txt", "tracked\n")

@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 type checkoutRequest struct {
@@ -151,9 +152,7 @@ func gitCounts(dir, ref string) result {
 
 // Read related values in one Git invocation. Git lowercases section and
 // variable names, but branch names (including dots) are case sensitive.
-func checkoutRemotes(dir, branch string) (origin, pull, push string) {
-	const pattern = `^(remote\.(origin\.url|pushdefault)|branch\..*\.(remote|pushremote))$`
-	raw := gitValue(dir, "config", "--local", "--no-includes", "--null", "--get-regexp", pattern)
+func checkoutRemotes(raw, branch string) (origin, pull, push string) {
 	var fallback string
 	for entry := range strings.SplitSeq(raw, "\x00") {
 		key, value, _ := strings.Cut(entry, "\n")
@@ -181,19 +180,52 @@ func checkoutRemotes(dir, branch string) (origin, pull, push string) {
 }
 
 func (a *access) checkoutStatus(dir, cwd string, data result) {
+	// These reads are independent after repository validation. In particular,
+	// avoid starting a separate Git process for each symbolic ref on Windows.
+	var wg sync.WaitGroup
+	var refList, config, short string
+	var trees []treeEntry
+	wg.Go(func() {
+		refList = gitValue(dir, "for-each-ref", "--format=%(HEAD)%00%(refname)%00%(symref)%00%(upstream)", "refs/heads", "refs/remotes")
+	})
+	wg.Go(func() {
+		const pattern = `^(remote\.(origin\.url|pushdefault)|branch\..*\.(remote|pushremote))$`
+		config = gitValue(dir, "config", "--local", "--no-includes", "--null", "--get-regexp", pattern)
+	})
+	wg.Go(func() { short = gitValue(dir, "rev-parse", "--verify", "--short", "HEAD") })
+	wg.Go(func() { trees, _ = registeredTrees(dir) })
 	raw, err := localGit(dir, "", "status", "--porcelain=v1", "-z", "--untracked-files=normal", "--ignore-submodules=all")
+	wg.Wait()
 	if err != nil {
 		data["error"] = checkoutError("UNKNOWN", "Cannot read checkout status")
 		return
 	}
-	branch := gitValue(dir, "symbolic-ref", "--quiet", "--short", "HEAD")
+	var branch, upstream, base string
+	refs := map[string]bool{}
+	for line := range strings.SplitSeq(refList, "\n") {
+		fields := strings.Split(line, "\x00")
+		if len(fields) != 4 {
+			continue
+		}
+		ref := fields[1]
+		refs[ref] = true
+		if fields[0] == "*" && strings.HasPrefix(ref, "refs/heads/") {
+			branch, upstream = strings.TrimPrefix(ref, "refs/heads/"), fields[3]
+		}
+		if ref == "refs/remotes/origin/HEAD" {
+			base = fields[2]
+		}
+	}
+	if !refs[upstream] {
+		upstream = ""
+	}
 	relative, _ := filepath.Rel(dir, cwd)
 	if relative == "." {
 		relative = ""
 	}
 	data["worktreeRelativeCwd"] = filepath.ToSlash(relative)
 	data["isGit"], data["repoRoot"], data["currentBranch"], data["isDirty"] = true, dir, nullable(branch), raw != ""
-	data["headShortSha"] = nullable(gitValue(dir, "rev-parse", "--verify", "--short", "HEAD"))
+	data["headShortSha"] = nullable(short)
 	conflicts := 0
 	for raw != "" {
 		var entry string
@@ -212,24 +244,19 @@ func (a *access) checkoutStatus(dir, cwd string, data result) {
 		}
 	}
 	data["hasConflicts"], data["conflictedCount"] = conflicts > 0, conflicts
-	origin, pull, push := checkoutRemotes(dir, branch)
+	origin, pull, push := checkoutRemotes(config, branch)
 	data["hasRemote"] = origin != ""
 	if originName.MatchString(origin) {
 		data["remoteUrl"] = origin
 	}
-	upstream := gitValue(dir, "rev-parse", "--symbolic-full-name", "--verify", "@{upstream}")
 	data["pullRemote"], data["pushRemote"], data["upstreamRef"], data["upstreamState"] = nullable(pull), nullable(push), nullable(upstream), "none"
 	if pull != "" {
 		data["upstreamState"] = "gone"
 	}
-	if counts := gitCounts(dir, upstream); counts != nil {
+	counts := gitCounts(dir, upstream)
+	if counts != nil {
 		data["aheadOfOrigin"], data["behindOfOrigin"], data["upstreamState"] = counts["ahead"], counts["behind"], "tracked"
 	}
-	refs := map[string]bool{}
-	for ref := range strings.SplitSeq(gitValue(dir, "for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes"), "\n") {
-		refs[ref] = true
-	}
-	base := gitValue(dir, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD")
 	if base == "" {
 		for _, name := range []string{"main", "master", "trunk"} {
 			if refs["refs/remotes/origin/"+name] {
@@ -243,7 +270,6 @@ func (a *access) checkoutStatus(dir, cwd string, data result) {
 		}
 	}
 	data["defaultBaseRef"] = nullable(base)
-	trees, _ := registeredTrees(dir)
 	if len(trees) > 0 && trees[0].path != dir {
 		data["mainRepoRoot"] = trees[0].path
 		if hasTreeStamp(a.db, dir) {
@@ -264,7 +290,13 @@ func (a *access) checkoutStatus(dir, cwd string, data result) {
 		if tail, ok := strings.CutPrefix(base, "refs/remotes/"); ok {
 			remote, name, _ = strings.Cut(tail, "/")
 		}
-		data["baseRef"], data["baseRefExact"], data["comparisonBaseRef"], data["aheadBehind"] = name, base, base, gitCounts(dir, base)
+		switch {
+		case base == "refs/heads/"+branch && short != "":
+			counts = result{"ahead": 0, "behind": 0}
+		case base != upstream:
+			counts = gitCounts(dir, base)
+		}
+		data["baseRef"], data["baseRefExact"], data["comparisonBaseRef"], data["aheadBehind"] = name, base, base, counts
 		data["baseRefBranch"] = result{"branch": name, "remote": nullable(remote), "isCurrent": branch == name || upstream == base}
 	}
 }
