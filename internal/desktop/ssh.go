@@ -43,7 +43,7 @@ func (w *Window) dialSSH(ctx context.Context, t target) (*websocket.Conn, error)
 		label += ":" + p
 		args = append(args, "-p", p)
 	}
-	if w.ConfirmSSH == nil || !w.ConfirmSSH(label+" → "+addr) {
+	if w.ConfirmSSH == nil || !w.ConfirmSSH(ctx, label+" → "+addr) {
 		return nil, errors.New("SSH connection requires approval")
 	}
 	if err := ctx.Err(); err != nil {

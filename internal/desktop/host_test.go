@@ -64,9 +64,12 @@ func TestSSHApprovalDoesNotBlockWindow(t *testing.T) {
 			w := h.Window(func(any) { t.Error("cancelled connection opened") })
 			asked := make(chan string, 1)
 			answer := make(chan struct{})
-			w.ConfirmSSH = func(label string) bool {
+			w.ConfirmSSH = func(ctx context.Context, label string) bool {
 				asked <- label
 				<-answer
+				if ctx.Err() == nil {
+					t.Error("confirmation still active after close")
+				}
 				return true
 			}
 			done := make(chan error, 1)
@@ -139,7 +142,7 @@ func TestSSHRequiresConsentAndReportsFailure(t *testing.T) {
 	if err := open("test-box"); err == nil || !strings.Contains(err.Error(), "approval") {
 		t.Fatal(err)
 	}
-	w.ConfirmSSH = func(host string) bool { return host == "test-box → 127.0.0.1:6867" }
+	w.ConfirmSSH = func(_ context.Context, host string) bool { return host == "test-box → 127.0.0.1:6867" }
 	for _, detail := range []string{"Host key verification failed", "Permission denied (publickey)", "connect failed: Connection refused", "Could not resolve hostname"} {
 		t.Setenv("BYSPACE_TEST_SSH_ERROR", detail)
 		if err := open("test-box"); err == nil || !strings.Contains(err.Error(), detail) {

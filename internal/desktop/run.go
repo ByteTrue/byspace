@@ -200,9 +200,9 @@ func (s *shell) openWindow(project string, target fields, geometry *windowGeomet
 		t := v.session.prompts()
 		return err == nil && info.Mode().IsRegular() && s.confirm(win, t.file, name, t.attach, t.cancel)
 	}
-	v.session.ConfirmSSH = func(endpoint string) bool {
+	v.session.ConfirmSSH = func(ctx context.Context, endpoint string) bool {
 		t := v.session.prompts()
-		return s.confirm(win, "BySpace SSH", endpoint, t.connect, t.cancel)
+		return s.confirmSSH(ctx, win, endpoint, t)
 	}
 	s.windows.Store(win.ID(), v)
 	win.OnWindowEvent(events.Common.WindowFilesDropped, func(e *application.WindowEvent) {

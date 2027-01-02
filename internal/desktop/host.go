@@ -66,7 +66,7 @@ type Window struct {
 	ConfirmUpdate  func(string) bool
 	refs           map[string]bool
 	ConfirmFile    func(string) bool
-	ConfirmSSH     func(string) bool
+	ConfirmSSH     func(context.Context, string) bool
 	host           *Host
 	emit           func(any)
 	mu             sync.Mutex
