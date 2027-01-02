@@ -36,11 +36,19 @@ func (a *access) refreshTools(p *peer, ids []string, cwd string, done func()) {
 		// The app uses slash-normalized snapshot keys. Match the native
 		// workspace path before authorizing a provider launch.
 		cwd = filepath.FromSlash(cwd)
-		var n int
-		if a.db.QueryRow("SELECT count(*) FROM workspaces WHERE cwd=? AND archived IS NULL", cwd).Scan(&n) != nil || n == 0 {
+		// The new-workspace picker needs models before a workspace exists.
+		// Only accept the registered project root or an active workspace.
+		var known bool
+		if a.db.QueryRow("SELECT EXISTS(SELECT 1 FROM projects WHERE root=? UNION ALL SELECT 1 FROM workspaces WHERE cwd=? AND archived IS NULL)", cwd, cwd).Scan(&known) != nil || !known {
 			done()
 			return
 		}
+		root, err := a.openWorkspaceRoot(cwd)
+		if err != nil {
+			done()
+			return
+		}
+		root.Close()
 	}
 	if a.sessions.probes == nil {
 		a.sessions.probes = map[string]*catalogProbe{}

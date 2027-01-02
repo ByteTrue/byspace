@@ -6,6 +6,21 @@ import (
 	"testing"
 )
 
+func TestProviderPickerBeforeFirstWorkspace(t *testing.T) {
+	_, c := toolFixture(t, "pi", "opencode")
+	root := t.TempDir()
+	rpc(t, c, record{"type": "project.add.request", "cwd": root}, "project.add.response")
+	send(t, c, record{"type": "session", "message": record{"type": "refresh_providers_snapshot_request", "requestId": "picker", "cwd": filepath.ToSlash(root), "providers": []string{"opencode", "pi"}}})
+	for receive(t, c)["message"].(record)["type"] != "refresh_providers_snapshot_response" {
+	}
+	rows := providerEntries(t, c)
+	for _, id := range []string{"pi", "opencode"} {
+		if models, _ := rows[id]["models"].([]any); len(models) == 0 {
+			t.Errorf("no models before workspace creation: %v", rows[id])
+		}
+	}
+}
+
 func TestCopiedCatalogRestart(t *testing.T) {
 	f, c := toolFixture(t, "pi")
 	edit := record{"providers": record{"pi-work": record{"extends": "pi", "label": "Work"}}}
