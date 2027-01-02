@@ -5,14 +5,7 @@ import { SPONSORS, SPONSOR_CONTACT_HREF, sponsorHref } from "./sponsors";
 
 const REPO_ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
 const WEBSITE_PUBLIC = fileURLToPath(new URL("../../public", import.meta.url));
-// Each README invites sponsors to the sponsor page in its own language, where the website has one.
-const READMES = [
-  { readme: "README.md", sponsorPage: "https://paseo.sh/sponsor" },
-  { readme: "README.zh-CN.md", sponsorPage: "https://paseo.sh/zh-CN/sponsor" },
-  { readme: "README.ja.md", sponsorPage: "https://paseo.sh/sponsor" },
-  { readme: "README.ko.md", sponsorPage: "https://paseo.sh/sponsor" },
-];
-const README_CELLS_PER_ROW = 2;
+const READMES = ["README.md", "README.zh-CN.md", "README.ja.md", "README.ko.md"];
 
 const ACME = {
   name: "Acme",
@@ -35,24 +28,19 @@ describe("sponsorHref", () => {
   });
 });
 
-function readmeSponsorRows(readme: string) {
-  const text = readFileSync(`${REPO_ROOT}${readme}`, "utf8");
-  const table = text.slice(text.indexOf("<!-- Sponsors:")).split("</table>")[0];
-  return [...table.matchAll(/<tr[^>]*>(.*?)<\/tr>/gs)].map(([, row]) =>
-    [...row.matchAll(/<td[^>]*>(.*?)<\/td>/g)].map(([, cell]) => readmeSponsorCell(cell)),
-  );
-}
-
-function readmeSponsorCell(cell: string) {
-  const logo = cell.match(
-    /^<a href="([^"]+)"><picture><source media="\(prefers-color-scheme: dark\)" srcset="([^"]+)"><img src="([^"]+)"[^>]*><\/picture><\/a><br><sub>([^<]+)<\/sub>$/,
-  );
-  if (logo) {
-    const [, href, onDark, onLight, description] = logo;
-    return { href, onDark, onLight, description };
-  }
-  return { invite: cell.match(/^<a href="([^"]+)">/)?.[1] };
-}
+// This website still describes upstream Paseo. Attribution does not imply sponsorship of the fork.
+describe("BySpace README attribution", () => {
+  it.each(READMES)("credits upstream without claiming its sponsors in %s", (readme) => {
+    const text = readFileSync(`${REPO_ROOT}${readme}`, "utf8");
+    expect(text).toMatch(/^# BySpace\r?\n/);
+    expect(text).toContain("[PASEO](https://github.com/getpaseo/paseo)");
+    expect(text).toContain("](LICENSE)");
+    expect(text).toContain("](third_party/)");
+    expect(text).not.toContain("<!-- Sponsors:");
+    expect(text).not.toContain("utm_campaign=sponsor");
+    expect(text).not.toMatch(/paseo\.sh\/(?:zh-CN\/)?sponsor/);
+  });
+});
 
 describe("SPONSORS", () => {
   it.each(SPONSORS)("ships both logo inks for $name", (sponsor) => {
@@ -60,27 +48,12 @@ describe("SPONSORS", () => {
     expect(existsSync(`${WEBSITE_PUBLIC}${sponsor.logo.onLight}`)).toBe(true);
   });
 
-  it.each(READMES)(
-    "fill the sponsors table in $readme, inviting the next one in a row left short",
-    ({ readme, sponsorPage }) => {
-      const cells = [
-        ...SPONSORS.map((sponsor) => ({
-          href: sponsorHref(sponsor, "readme"),
-          onDark: `packages/website/public${sponsor.logo.onDark}`,
-          onLight: `packages/website/public${sponsor.logo.onLight}`,
-          description: sponsor.description,
-        })),
-        ...Array.from({ length: SPONSORS.length % README_CELLS_PER_ROW }, () => ({
-          invite: sponsorPage,
-        })),
-      ];
-      const rows = Array.from({ length: cells.length / README_CELLS_PER_ROW }, (_, row) =>
-        cells.slice(row * README_CELLS_PER_ROW, (row + 1) * README_CELLS_PER_ROW),
-      );
-
-      expect(readmeSponsorRows(readme)).toEqual(rows);
-    },
-  );
+  it.each(SPONSORS)("tags the upstream README URL for $name", (sponsor) => {
+    const url = new URL(sponsorHref(sponsor, "readme"));
+    expect(url.searchParams.get("utm_source")).toBe("paseo");
+    expect(url.searchParams.get("utm_medium")).toBe("readme");
+    expect(url.searchParams.get("utm_campaign")).toBe("sponsor");
+  });
 });
 
 describe("SPONSOR_CONTACT_HREF", () => {

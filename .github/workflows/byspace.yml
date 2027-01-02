@@ -24,6 +24,9 @@ jobs:
             target: windows/amd64
           - runner: windows-11-arm
             target: windows/arm64
+            # Wrangler's workerd postinstall has no Windows ARM64 binary.
+            # Use emulation only for JS tooling. Go and the desktop stay native.
+            node_arch: x64
           - runner: macos-15
             target: darwin/arm64
           - runner: ubuntu-24.04
@@ -44,7 +47,10 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "24"
-      - run: test "$(go env GOHOSTOS)/$(go env GOHOSTARCH)" = "${{ matrix.target }}"
+          architecture: ${{ matrix.node_arch || '' }}
+      - run: |
+          test "$(go env GOHOSTOS)/$(go env GOHOSTARCH)" = "${{ matrix.target }}"
+          test "$(go env GOOS)/$(go env GOARCH)" = "${{ matrix.target }}"
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update
