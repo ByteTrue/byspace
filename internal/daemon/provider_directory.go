@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"maps"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -57,9 +58,33 @@ func customDirectory(cfg result) string {
 	return ""
 }
 
+func profileEndpoint(cfg result) string {
+	return strings.TrimSpace(str(object(cfg["instanceSettings"])["baseUrl"]))
+}
+
+func validEndpoint(value any) bool {
+	s, ok := value.(string)
+	if !ok {
+		return false
+	}
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return true
+	}
+	u, err := url.Parse(s)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != "" && u.User == nil && !strings.ContainsAny(s, "?#\\")
+}
+
+func privateProfile(cfg result) bool {
+	return customDirectory(cfg) != "" || profileEndpoint(cfg) != ""
+}
+
 // Never copy arbitrary settings, paths or credentials into shared snapshots.
 func directoryValues(cfg result, private bool) result {
 	values := result{}
+	if private && profileEndpoint(cfg) != "" {
+		values["baseUrl"] = profileEndpoint(cfg)
+	}
 	if object(cfg["instanceSettings"])["shareStaticConfig"] == true {
 		values["shareStaticConfig"] = true
 	}
@@ -85,7 +110,7 @@ func (a *access) profileSettingsFor(p *peer) result {
 	rows := maps.Clone(object(out["providers"]))
 	for id, v := range rows {
 		cfg := object(a.sessions.instances[id])
-		if customDirectory(cfg) == "" {
+		if !privateProfile(cfg) {
 			continue
 		}
 		row := maps.Clone(object(v))
@@ -110,7 +135,7 @@ func (a *access) describeProfileDirectories(entries []result, private bool) {
 			continue
 		}
 		cfg := object(a.sessions.instances[id])
-		if !supportedToolSettings(base, cfg) || !private && customDirectory(cfg) != "" {
+		if !supportedToolSettings(base, cfg) || !private && privateProfile(cfg) {
 			continue
 		}
 		field := result{"key": key, "type": "directory", "label": "Config folder", "description": "Uses the CLI configuration (normally " + def + "). Managed and custom folders use a separate login. Set custom paths on the host desktop."}
@@ -124,7 +149,11 @@ func (a *access) describeProfileDirectories(entries []result, private bool) {
 			"description": "Link " + entries + " from the main CLI profile. Changes are shared. Existing files are kept.",
 			"visibleWhen": result{"key": key, "equals": result{"mode": "managed"}},
 		}
-		s := result{"fields": []result{field, share}, "values": directoryValues(cfg, private), "secretStatus": result{}}
+		fields := []result{field, share}
+		if private {
+			fields = append(fields, result{"type": "text", "key": "baseUrl", "label": "Base URL", "description": "Use a trusted API endpoint for this profile. Leave empty for the CLI default."})
+		}
+		s := result{"fields": fields, "values": directoryValues(cfg, private), "secretStatus": result{}}
 		if private {
 			dir := profileHome(a.home, id, cfg)
 			if base == "claude" {

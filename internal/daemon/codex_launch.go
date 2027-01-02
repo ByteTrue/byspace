@@ -61,6 +61,9 @@ func (a *access) codexLaunch(id string) (codexSpec, error) {
 	spec, err := a.codexSpecFor(id)
 	if err == nil {
 		spec.dir, err = a.prepareCodexDir(id)
+		if endpoint := profileEndpoint(object(a.sessions.instances[id])); endpoint != "" {
+			spec.env = append([]string{"OPENAI_BASE_URL=" + endpoint}, spec.env...)
+		}
 	}
 	return spec, err
 }

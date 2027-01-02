@@ -198,7 +198,7 @@ func supportedToolSettings(id string, cfg result) bool {
 				return false
 			}
 		case "baseUrl":
-			if value != "" {
+			if !validEndpoint(value) {
 				return false
 			}
 		case "shareStaticConfig":
@@ -226,6 +226,14 @@ func isolatedTool(cfg result) bool {
 }
 
 func configuredToolEnv(id string, cfg result, home string) []string {
+	env := profileToolEnv(id, cfg, home)
+	if endpoint := profileEndpoint(cfg); id == "claude" && endpoint != "" {
+		env = append(env, "ANTHROPIC_BASE_URL="+endpoint)
+	}
+	return env
+}
+
+func profileToolEnv(id string, cfg result, home string) []string {
 	if path := customDirectory(cfg); id == "claude" && path != "" {
 		return append(baseToolEnv(), "CLAUDE_CONFIG_DIR="+path, "CLAUDE_SECURESTORAGE_CONFIG_DIR="+path, "DISABLE_AUTOUPDATER=1")
 	}

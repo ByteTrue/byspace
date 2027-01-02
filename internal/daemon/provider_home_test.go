@@ -93,6 +93,46 @@ func TestExplicitProfilePreservesUserHome(t *testing.T) {
 	}
 }
 
+func TestProfileEndpoint(t *testing.T) {
+	const endpoint = "https://example.invalid/v1"
+	for id, key := range map[string]string{"claude": "ANTHROPIC_BASE_URL", "codex": "OPENAI_BASE_URL"} {
+		settings := result{"baseUrl": " " + endpoint + " "}
+		cfg := result{"instanceSettings": settings}
+		a := access{home: t.TempDir()}
+		a.sessions.instances = result{id: cfg}
+		if !supportedToolSettings(id, cfg) {
+			t.Fatal("endpoint rejected", id)
+		}
+		var env []string
+		if id == "codex" {
+			spec, err := a.codexLaunch(id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			env = spec.env
+		} else {
+			env = configuredToolEnv(id, cfg, a.home)
+		}
+		if !slices.Contains(env, key+"="+endpoint) {
+			t.Fatal("missing endpoint", id)
+		}
+		for _, private := range []bool{true, false} {
+			row := result{"provider": id}
+			a.describeProfileDirectories([]result{row}, private)
+			form := object(row["instanceSettings"])
+			if private && object(form["values"])["baseUrl"] != endpoint || !private && form != nil {
+				t.Fatal("endpoint visibility", id, private)
+			}
+		}
+		for _, v := range []string{"unqualified", "https://account@example.invalid", "file:///tmp", "https://example.invalid/?key=test"} {
+			settings["baseUrl"] = v
+			if supportedToolSettings(id, cfg) {
+				t.Fatal("invalid endpoint accepted", id)
+			}
+		}
+	}
+}
+
 func TestProfileSelection(t *testing.T) {
 	for provider, key := range map[string]string{"codex": "codexHome", "claude": "configDir"} {
 		settings := result{"credentialSource": "cli_login", "baseUrl": "", "shareStaticConfig": false}

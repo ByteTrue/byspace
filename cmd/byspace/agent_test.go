@@ -299,6 +299,16 @@ func TestRemoveManagedProfile(t *testing.T) {
 	}
 }
 
+func TestRemoteProfileEndpoint(t *testing.T) {
+	f, addr := codexFixture(t)
+	c, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	cfg := record{"codex": record{"instanceSettings": record{"baseUrl": "https://example.invalid"}}}
+	reply := rpc(t, c, record{"type": "set_daemon_config_request", "config": record{"providers": cfg}}, "rpc_error")
+	if reply["code"] != "permission_denied" {
+		t.Fatal(reply["code"])
+	}
+}
+
 func TestProviderDirectoryPush(t *testing.T) {
 	f, addr := codexFixture(t)
 	owner, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])

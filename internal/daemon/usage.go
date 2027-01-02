@@ -66,6 +66,10 @@ func (a *access) configureUsage(live *config.Live) {
 	if object(a.clientSettings["usage"])["enabled"] == true {
 		for _, raw := range array(v) {
 			id := str(raw)
+			// Usage readers have no grant for a custom API endpoint.
+			if profileEndpoint(object(a.sessions.instances[id])) != "" {
+				continue
+			}
 			source, label := id, usageLabels[id]
 			if spec, err := a.codexSpecFor(id); err == nil {
 				if spec.path != "" {

@@ -179,8 +179,11 @@ func (a *access) patchProviders(p *peer, patch result) (result, error) {
 			cfg := combineProvider(object(saved[id]), v)
 			// The settings form submits all fields, omitting cleared values.
 			if settings, ok := v["instanceSettings"]; ok {
-				if !private && (customDirectory(cfg) != "" || customDirectory(object(saved[id])) != "") {
+				if !private && (privateProfile(cfg) || privateProfile(object(saved[id]))) {
 					return denied
+				}
+				if v, ok := object(settings)["baseUrl"]; ok && !validEndpoint(v) {
+					return invalid
 				}
 				cfg["instanceSettings"] = settings
 				if path := customDirectory(cfg); path != "" && !validProfilePath(path) {

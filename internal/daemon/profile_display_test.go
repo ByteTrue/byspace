@@ -40,6 +40,11 @@ func TestExplicitUsageSourceDisplay(t *testing.T) {
 	if len(object(live.ClientSettings()["usage"])) != 2 {
 		t.Fatal("source details exposed")
 	}
+	a.sessions.instances["demo"] = result{"extends": "codex", "instanceSettings": result{"baseUrl": "https://example.invalid"}}
+	a.configureUsage(live)
+	if len(a.usage) != 1 || a.usage["demo"] != nil {
+		t.Fatal("usage grant followed custom endpoint")
+	}
 	a.sessions.instances["demo"] = result{"extends": "codex", "enabled": false}
 	a.configureUsage(live)
 	if len(a.usage) != 1 || a.usage["demo"] != nil {
