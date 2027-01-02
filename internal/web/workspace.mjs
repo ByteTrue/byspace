@@ -43,7 +43,25 @@ const selected = paginationOnly ? groups[2] : shard && groups[Number(shard[0]) -
 const covers = (name) => !projectRemoval && (!selected || selected[1] === name);
 const scenarios = selected ? [selected[0]] : ["git", "plain", "worktree"];
 if (covers("settings")) scenarios.push("usage");
-for (const scenario of compactOnly ? ["plain"] : preferencesOnly ? ["git"] : usageOnly ? ["usage"] : scenarios) {
+function stopFixture(cli) {
+  // Terminal workers survive a daemon stop and hold their cwd open on Windows.
+  try {
+    for (const terminal of cli("terminal", "ls", "--all").terminals) {
+      cli("terminal", "kill", terminal.id);
+    }
+  } finally {
+    cli("daemon", "stop");
+  }
+}
+
+function selectedScenarios() {
+  if (compactOnly) return ["plain"];
+  if (preferencesOnly) return ["git"];
+  if (usageOnly) return ["usage"];
+  return scenarios;
+}
+
+for (const scenario of selectedScenarios()) {
   const sandbox = mkdtempSync(path.join(tmpdir(), "byspace-ui-"));
   const bin = path.join(sandbox, "bin");
   const root = path.join(sandbox, "ExampleProject");
@@ -88,15 +106,11 @@ for (const scenario of compactOnly ? ["plain"] : preferencesOnly ? ["git"] : usa
     mkdirSync(root);
     mkdirSync(bin);
     // Resolve model and usage reads only against checkout-built fixtures.
-    const tools =
-      scenario === "usage" && !noQuota
-        ? [
-            ["codex", "usage"],
-            ["opencode", "acp"],
-          ]
-        : compactOnly || preferencesOnly || noQuota || projectRemoval || process.argv.includes("--empty-import") || process.argv.includes("--static-pi")
-          ? []
-          : [["pi", "acp"]];
+    const noTools = compactOnly || preferencesOnly || noQuota || projectRemoval ||
+      process.argv.includes("--empty-import") || process.argv.includes("--static-pi");
+    let tools = [];
+    if (scenario === "usage" && !noQuota) tools = [["codex", "usage"], ["opencode", "acp"]];
+    else if (!noTools) tools = [["pi", "acp"]];
     for (const [name, fixture] of tools) {
       execFileSync(
         "go",
@@ -464,6 +478,10 @@ for (const scenario of compactOnly ? ["plain"] : preferencesOnly ? ["git"] : usa
       .poll(() => readFileSync(source, "utf8"), { timeout: 10000 })
       .toContain("const after");
     if (scenario === "plain") {
+      await checkPlain();
+      continue;
+    }
+    async function checkPlain() {
       await page.reload();
       await toggle.waitFor();
       if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
@@ -562,7 +580,8 @@ for (const scenario of compactOnly ? ["plain"] : preferencesOnly ? ["git"] : usa
         // transitions on the same Go host before reloading or seeding archived rows.
         const hostState = () => {
           const entry = cli("workspace", "ls").entries.find((w) => w.id === workspaceId);
-          return !entry ? "absent" : entry.archivingAt ? "archiving" : "active";
+          if (!entry) return "absent";
+          return entry.archivingAt ? "archiving" : "active";
         };
         const shot = async (name) => {
           if (process.env.BYSPACE_TEST_SHOTS)
@@ -594,7 +613,7 @@ for (const scenario of compactOnly ? ["plain"] : preferencesOnly ? ["git"] : usa
             hostState,
             shots: process.env.BYSPACE_TEST_SHOTS,
           });
-          continue;
+          return;
         }
         const renameWorkspace = async () => {
           await row.hover();
@@ -656,7 +675,7 @@ for (const scenario of compactOnly ? ["plain"] : preferencesOnly ? ["git"] : usa
           await page.reload();
           await toggle.waitFor();
           console.log("PASS filtered label rename returns to unfiltered manager");
-          if (process.argv.includes("--label-manager")) continue;
+          if (process.argv.includes("--label-manager")) return;
         }
         await archiveRow();
         if (feedback) hold = "workspace.archive.undo.request";
@@ -730,7 +749,7 @@ for (const scenario of compactOnly ? ["plain"] : preferencesOnly ? ["git"] : usa
         if (process.argv.includes("--direct-projects")) {
           const { directProjects } = await import("./project-local.mjs");
           await directProjects({ page, origin, ui, click, sandbox, cli });
-          continue;
+          return;
         }
         const { reviewFilter } = await import("./project-filter.mjs");
         await reviewFilter({
@@ -749,7 +768,6 @@ for (const scenario of compactOnly ? ["plain"] : preferencesOnly ? ["git"] : usa
         await checkTimes({ page, click, home, id: entries[0].id });
       }
       console.log("PASS non-Git project, Files browse/edit, disk and refresh");
-      continue;
     }
     if (covers("changes")) {
       assert.match(
@@ -786,7 +804,7 @@ for (const scenario of compactOnly ? ["plain"] : preferencesOnly ? ["git"] : usa
         await versionBadge({ page, ui, click, origin, home });
         continue;
       }
-      const sessions = path.join(home, "pi", ".pi", "agent", "sessions", "fixture");
+      const sessions = path.join(sandbox, ".pi", "agent", "sessions", "fixture");
       mkdirSync(sessions, { recursive: true });
       const transcript = [
         { type: "session", id: randomUUID(), cwd: root, version: 3 },
@@ -832,7 +850,7 @@ for (const scenario of compactOnly ? ["plain"] : preferencesOnly ? ["git"] : usa
       assert.ok(row && target);
       const x = row.x + row.width / 2,
         y = row.y + row.height / 2;
-      for (const cancel of [true, false]) {
+      async function dragFile(cancel) {
         await page.mouse.move(x, y);
         await page.mouse.down();
         try {
@@ -851,6 +869,8 @@ for (const scenario of compactOnly ? ["plain"] : preferencesOnly ? ["git"] : usa
           cancel ? 0 : 1,
         );
       }
+      await dragFile(true);
+      await dragFile(false);
       await expect(ui("composer-workspace-file-attachment-pill")).toContainText("second.txt");
       await expect(page.getByTestId("workspace-tab-file_second.txt")).toHaveCount(0);
       console.log(
@@ -914,7 +934,7 @@ for (const scenario of compactOnly ? ["plain"] : preferencesOnly ? ["git"] : usa
     }
   } finally {
     await browser?.close();
-    if (started) cli("daemon", "stop");
+    if (started) stopFixture(cli);
     rmSync(sandbox, { recursive: true, force: true, maxRetries: 10, retryDelay: 150 });
   }
 }
