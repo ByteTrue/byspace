@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 
 	"golang.org/x/mod/semver"
 )
@@ -22,6 +23,8 @@ type OfflineUpdate struct {
 	Executable string
 	Restart    func() error
 }
+
+var errVersionInstalled = errors.New("BySpace version already installed")
 
 func (o OfflineUpdate) verify(dir, channel string, dst io.Writer) (release, error) {
 	var r release
@@ -54,8 +57,11 @@ func (o OfflineUpdate) verify(dir, channel string, dst io.Writer) (release, erro
 	if err != nil || !ed25519.Verify(key, manifest, sig) {
 		return r, errors.New("Invalid BySpace publisher signature")
 	}
-	if json.Unmarshal(manifest, &r) != nil || r.Product != "BySpace" || r.Platform != runtime.GOOS || r.Arch != runtime.GOARCH || r.Channel != channel || !semver.IsValid("v"+Version) || semver.Compare("v"+r.Version, "v"+Version) <= 0 {
+	if json.Unmarshal(manifest, &r) != nil || r.Product != "BySpace" || r.Platform != runtime.GOOS || r.Arch != runtime.GOARCH || r.Channel != channel || !semver.IsValid("v"+Version) || semver.Compare("v"+r.Version, "v"+Version) < 0 {
 		return r, errors.New("Wrong product, platform, channel or update version")
+	}
+	if semver.Compare("v"+r.Version, "v"+Version) == 0 {
+		return r, errVersionInstalled
 	}
 	f, err := root.Open(updateBinary())
 	if err != nil {
@@ -79,7 +85,8 @@ func (o OfflineUpdate) install(dir, channel string, confirm func(string) bool) (
 		return "", errors.New("No approved BySpace installer")
 	}
 	current, err := os.Lstat(o.Executable)
-	if err != nil || !current.Mode().IsRegular() || filepath.Base(o.Executable) != updateBinary() {
+	name := filepath.Base(o.Executable)
+	if err != nil || !current.Mode().IsRegular() || name != updateBinary() && !(runtime.GOOS == "windows" && strings.EqualFold(name, updateBinary())) {
 		return "", errors.New("Invalid BySpace install target")
 	}
 	f, err := os.CreateTemp(filepath.Dir(o.Executable), ".byspace-candidate-*")
@@ -118,7 +125,10 @@ func (o OfflineUpdate) install(dir, channel string, confirm func(string) bool) (
 		}
 		return "", err
 	}
-	return r.Version, os.Remove(backup)
+	// The old image can remain mapped until this desktop and its managed
+	// daemon exit. A cleanup failure cannot undo a successful restart.
+	_ = os.Remove(backup)
+	return r.Version, nil
 }
 
 func updateBinary() string {

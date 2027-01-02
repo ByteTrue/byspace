@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"testing"
@@ -16,7 +17,23 @@ import (
 	"github.com/ByteTrue/byspace/internal/desktop"
 )
 
+func TestOfflineRunningWindowsImage(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows image lock")
+	}
+	if os.Getenv("BYSPACE_TEST_HOLD_IMAGE") == "1" {
+		var b [1]byte
+		os.Stdin.Read(b[:])
+		return
+	}
+	testOfflinePackage(t, true)
+}
+
 func TestOfflinePackageRequiresPublisherConsentAndRollback(t *testing.T) {
+	testOfflinePackage(t, false)
+}
+
+func testOfflinePackage(t *testing.T, running bool) {
 	pub, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -72,8 +89,36 @@ func TestOfflinePackageRequiresPublisherConsentAndRollback(t *testing.T) {
 	}
 
 	old := filepath.Join(t.TempDir(), name)
-	if err := os.WriteFile(old, []byte("old"), 0600); err != nil {
+	previous := []byte("old")
+	if running {
+		self, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		previous, err = os.ReadFile(self)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(old, previous, 0600); err != nil {
 		t.Fatal(err)
+	}
+	if running {
+		cmd := exec.Command(old, "-test.run=^TestOfflineRunningWindowsImage$")
+		cmd.Env = append(os.Environ(), "BYSPACE_TEST_HOLD_IMAGE=1")
+		stdin, err := cmd.StdinPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			stdin.Close()
+			if err := cmd.Wait(); err != nil {
+				t.Error(err)
+			}
+		}()
 	}
 	h.Offline.Executable = old
 	restarted := 0
@@ -91,7 +136,7 @@ func TestOfflinePackageRequiresPublisherConsentAndRollback(t *testing.T) {
 	if got := call("install_app_update"); got["installed"] != false || restarted != 1 {
 		t.Fatal(got, restarted)
 	}
-	if b, _ := os.ReadFile(old); string(b) != "old" {
+	if b, _ := os.ReadFile(old); sha256.Sum256(b) != sha256.Sum256(previous) {
 		t.Fatal("failed to recover prior fixture")
 	}
 	h.Offline.Restart = func() error { restarted++; return nil }
@@ -100,5 +145,18 @@ func TestOfflinePackageRequiresPublisherConsentAndRollback(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(old); string(b) != string(payload) {
 		t.Fatal("wrong staged package")
+	}
+	before := desktop.Version
+	defer func() { desktop.Version = before }()
+	desktop.Version = "9.0.0"
+	if got := call("check_app_update"); got["errorMessage"] != nil || got["hasUpdate"] != false || got["readyToInstall"] != false {
+		t.Fatal("installed manifest should not trigger another update", got)
+	}
+	if got := call("install_app_update"); got["installed"] != false || restarted != 2 {
+		t.Fatal("same version reinstalled", got)
+	}
+	desktop.Version = "9.0.1"
+	if got := call("check_app_update"); got["errorMessage"] == nil || got["hasUpdate"] != false {
+		t.Fatal("downgrade accepted", got)
 	}
 }

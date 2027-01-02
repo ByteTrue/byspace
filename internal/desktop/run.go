@@ -24,10 +24,11 @@ import (
 )
 
 type shell struct {
-	app      *application.App
-	host     *Host
-	windows  sync.Map
-	geometry *windowGeometry
+	app        *application.App
+	host       *Host
+	windows    sync.Map
+	geometry   *windowGeometry
+	updateExit *os.File
 }
 
 type view struct {
@@ -97,6 +98,28 @@ func Run(ctx context.Context, home string, target fields) error {
 	}
 	done := context.AfterFunc(ctx, s.app.Quit)
 	defer done()
+	if runtime.GOOS == "windows" && UpdatePublicKey != "" {
+		exe, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		h.Offline = OfflineUpdate{PublicKey: UpdatePublicKey, Executable: exe, Restart: func() error {
+			exit, err := launchUpdatedDesktop(exe, h.home)
+			if err != nil {
+				return err
+			}
+			s.updateExit = exit
+			go s.app.Quit()
+			return nil
+		}}
+	}
+	defer func() {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if s.updateExit != nil {
+			s.updateExit.Close()
+		}
+	}()
 	return s.app.Run()
 }
 

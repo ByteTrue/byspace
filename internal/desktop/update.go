@@ -111,6 +111,11 @@ func (h *Host) updates(ctx context.Context, command string, args json.RawMessage
 		if err == nil {
 			response["hasUpdate"] = true
 			response["readyToInstall"] = true
+		} else if errors.Is(err, errVersionInstalled) {
+			if UpdateOrigin == "" {
+				return response, save(h.home, "desktop-update.json", updateState{})
+			}
+			r, err = checkRelease(ctx, request.ReleaseChannel)
 		}
 	} else if request.Intent == "automatic" && UpdateOrigin == "" {
 		return response, nil

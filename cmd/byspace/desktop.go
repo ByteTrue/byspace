@@ -18,6 +18,12 @@ func init() {
 			return errors.New("BySpace requires the WebKitGTK process sandbox")
 		}
 		home := os.Getenv("BYSPACE_HOME")
+		if len(args) == 3 && args[0] == "--after-update" && args[1] == "--home" {
+			if err := desktop.AwaitUpdateExit(); err != nil {
+				return err
+			}
+			args = args[1:]
+		}
 		var target map[string]any
 		if len(args) > 0 {
 			target = desktop.Navigation(args[len(args)-1])
