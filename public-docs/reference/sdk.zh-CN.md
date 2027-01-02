@@ -672,7 +672,7 @@ try {
 
 > 以下示例描述 SDK 的可选字段。当前 BySpace Go 服务拒绝非空的 `providerOptions`，Codex 仅支持 `auto` 和 `read-only`。使用当前版本时，请省略 `options`，按[快速入门](/docs/sdk)连接并选择可用模式。
 
-### 兼容支持 Provider 选项的主机
+### 兼容支持 Provider 选项的主机 {#compatibility-with-hosts-that-accept-provider-options}
 
 Provider 选项是传给 Provider 的一个不透明的 `Record<string, unknown>`。如何校验和应用它由 Provider 决定。Claude、Codex 和 OpenCode 使用严格的 schema：未知或拼错的键会使 Agent 创建失败，并在错误信息中指出该键。不处理选项的 Provider 会忽略这个记录。Pi、OMP、ACP 和插件 Provider 会解释它们自己的键。
 
