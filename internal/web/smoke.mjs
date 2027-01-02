@@ -115,6 +115,7 @@ try {
     }
   }
   records.push({ blocked });
+  assert.equal(blocked, 0, "The embedded client attempted an unexpected network request");
 } finally {
   await browser?.close();
   invoke("daemon", "stop");
@@ -125,5 +126,6 @@ try {
       "<test-root>",
     ),
   );
-  await rm(sandbox, { recursive: true, force: true });
+  // On Windows the supervisor can still hold daemon.log just after stop.
+  await rm(sandbox, { recursive: true, force: true, maxRetries: 10, retryDelay: 150 });
 }
