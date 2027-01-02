@@ -293,6 +293,16 @@ describe("readHostRegistry and writeHostRegistry", () => {
 });
 
 describe("createRemoteSshHostConnection", () => {
+  it("keeps a selected Paseo port distinct from the BySpace SSH default", () => {
+    const legacy = createRemoteSshHostConnection({ host: "build-box", daemonPort: 6767 });
+    const current = createRemoteSshHostConnection({ host: "build-box", daemonPort: 6867 });
+    expect(legacy.id).not.toBe(current.id);
+    expect(legacy.daemonPort).toBe(6767);
+    expect(hostConnectionUri(legacy, "srv")).toBe("ssh://build-box?daemonPort=6767");
+    expect(current).toEqual(createRemoteSshHostConnection({ host: "build-box" }));
+    expect(hostConnectionUri(current, "srv")).toBe("ssh://build-box");
+  });
+
   it("keeps optional SSH settings absent", () => {
     expect(createRemoteSshHostConnection({ host: "build-box" })).toEqual({
       id: "ssh:build-box::",
