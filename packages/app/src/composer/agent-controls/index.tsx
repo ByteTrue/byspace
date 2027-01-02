@@ -2211,7 +2211,7 @@ export const AgentControls = memo(function AgentControls({
     isRefreshing: snapshotIsRefreshing,
     refresh: refreshSnapshot,
     refetchIfStale: refetchSnapshotIfStale,
-  } = useProvidersSnapshot(serverId, { cwd: agent?.cwd });
+  } = useProvidersSnapshot(serverId, { cwd: agent?.cwd, activeAgentProvider: agent?.provider });
 
   const effectiveProvider = activeStagedSwitch?.provider ?? agent?.provider ?? "";
   const snapshotSelectedEntry = useMemo(

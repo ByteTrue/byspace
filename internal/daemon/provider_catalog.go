@@ -173,6 +173,10 @@ func (a *access) toolEntries(cwd string) []result {
 		}
 		if models := catalogModels(id, cfg, cached.models); models != nil {
 			row["models"] = models
+		} else if cwd != "" && (tool.id == "pi" || tool.id == "omp" || tool.id == "opencode") && !hasProviderOverride(cfg) && !privateProfile(cfg) && cfg["enabled"] != false && cached.failure == "" {
+			// Allow the active composer to request only its missing workspace catalog.
+			// Passive snapshots and custom commands still never start a probe.
+			row["refreshOnAgentOpen"] = true
 		}
 		if cfg["enabled"] == false {
 			row["status"], row["error"] = "unavailable", "Provider disabled in host settings"
@@ -259,6 +263,7 @@ func acpCatalog(data result) toolCatalog {
 	}
 	return out
 }
+
 // PASEO uses the snapshot directory unless the adapter advertises a
 // shared catalog key. Resolve the base tool so copies keep the same scope.
 func workspaceCatalog(base string) bool {

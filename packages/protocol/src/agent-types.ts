@@ -140,6 +140,7 @@ export interface ProviderSnapshotEntry {
   status: ProviderStatus;
   enabled: boolean;
   source?: "builtin" | "custom";
+  refreshOnAgentOpen?: boolean;
   extends?: string;
   error?: string;
   models?: AgentModelDefinition[];

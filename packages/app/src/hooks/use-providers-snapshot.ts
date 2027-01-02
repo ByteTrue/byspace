@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { AgentProvider, ProviderSnapshotEntry } from "@getpaseo/protocol/agent-types";
 import type { DaemonClient } from "@byspace/client/internal/daemon-client";
@@ -46,6 +46,15 @@ export function missingSelectorCatalogs(
     .map((entry) => entry.provider);
 }
 
+export function agentCatalogToRefresh(
+  entries: ProviderSnapshotEntry[] | undefined,
+  provider?: AgentProvider,
+): AgentProvider | undefined {
+  if (!provider || !entries?.find((entry) => entry.provider === provider)?.refreshOnAgentOpen)
+    return;
+  return missingSelectorCatalogs(entries, provider)[0];
+}
+
 export function selectorOpenRefetchDecision(input: {
   entries: ProviderSnapshotEntry[] | undefined;
   selectedProvider: AgentProvider | null | undefined;
@@ -85,6 +94,7 @@ interface UseProvidersSnapshotResult {
 }
 
 interface UseProvidersSnapshotOptions {
+  activeAgentProvider?: AgentProvider;
   enabled?: boolean;
   cwd?: string | null;
 }
@@ -152,6 +162,22 @@ export function useProvidersSnapshot(
     },
     [refreshSnapshot],
   );
+
+  // A restored chat needs its own model controls before the picker opens.
+  // A later daemon restart can drop a previously loaded catalog.
+  const attempted = useRef<{ client: typeof client; key: string } | null>(null);
+  const provider = agentCatalogToRefresh(snapshotQuery.data?.entries, options.activeAgentProvider);
+  useEffect(() => {
+    if (!provider) {
+      attempted.current = null;
+      return;
+    }
+    if (!enabled || !client || !cwd || !serverId || isRefreshing || !supportsSnapshot) return;
+    const key = JSON.stringify([serverId, cwd, provider]);
+    if (attempted.current?.client === client && attempted.current.key === key) return;
+    attempted.current = { client, key };
+    requestCatalogs([provider]);
+  }, [enabled, client, cwd, provider, serverId, isRefreshing, supportsSnapshot, requestCatalogs]);
 
   const refetchIfStale = useCallback(
     (selectedProvider?: AgentProvider | null, refetchOptions?: { fixedProvider?: boolean }) => {

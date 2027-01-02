@@ -593,6 +593,7 @@ const AgentModelDefinitionSchema = z.object({
 }) satisfies z.ZodType<AgentModelDefinition>;
 
 export const ProviderSnapshotEntrySchema = z.object({
+  refreshOnAgentOpen: z.boolean().optional(),
   authentication: AuthenticationLinkSchema.optional(),
   provider: AgentProviderSchema,
   status: ProviderStatusSchema,

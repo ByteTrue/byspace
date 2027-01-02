@@ -18,6 +18,7 @@ import {
   refreshAndApplyProvidersSnapshot,
   selectorOpenRefetchDecision,
   missingSelectorCatalogs,
+  agentCatalogToRefresh,
   type ProvidersSnapshotClient,
 } from "./use-providers-snapshot";
 
@@ -676,6 +677,22 @@ describe("applyProvidersSnapshotUpdate", () => {
 });
 
 describe("selectorOpenRefetchDecision", () => {
+  it("refills only the open conversation's missing host-approved catalog", () => {
+    const entry: ProviderSnapshotEntry = {
+      provider: "pi",
+      status: "ready",
+      enabled: true,
+      refreshOnAgentOpen: true,
+    };
+    expect(agentCatalogToRefresh([entry], "pi")).toBe("pi");
+    expect(agentCatalogToRefresh([entry], undefined)).toBeUndefined();
+    expect(agentCatalogToRefresh([entry], "omp")).toBeUndefined();
+    expect(agentCatalogToRefresh([{ ...entry, models: [] }], "pi")).toBeUndefined();
+    expect(
+      agentCatalogToRefresh([{ ...entry, refreshOnAgentOpen: undefined }], "pi"),
+    ).toBeUndefined();
+    expect(agentCatalogToRefresh([{ ...entry, status: "error" }], "pi")).toBeUndefined();
+  });
   it("requests missing catalogs only for ready providers visible in this picker", () => {
     const entries: ProviderSnapshotEntry[] = [
       codexEntry("ready", [readyCodexModel]),

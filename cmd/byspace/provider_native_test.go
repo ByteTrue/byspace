@@ -79,6 +79,9 @@ func TestProviderPickerBeforeFirstWorkspace(t *testing.T) {
 	for _, cwd := range []string{other, ""} {
 		snapshot := providerEntriesAt(t, c, cwd)
 		for _, id := range []string{"pi", "opencode", "omp"} {
+			if (snapshot[id]["refreshOnAgentOpen"] == true) != (cwd != "") {
+				t.Errorf("wrong refresh scope for %s %q", id, cwd)
+			}
 			if snapshot[id]["models"] != nil {
 				t.Errorf("%s project models leaked to %q", id, cwd)
 			}
