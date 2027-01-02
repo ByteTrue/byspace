@@ -30,6 +30,7 @@ func gitWithProtocol(dir, input, protocol string, args ...string) (string, error
 	defer cancel()
 	options := []string{"-c", "core.hooksPath=" + os.DevNull, "-c", "core.fsmonitor=false", "-c", "credential.helper=", "-c", "safe.bareRepository=explicit", "-c", "submodule.recurse=false", "-c", "maintenance.auto=false", "-c", "gc.auto=0", "-c", "core.excludesFile=" + os.DevNull, "-c", "core.attributesFile=" + os.DevNull}
 	cmd := exec.CommandContext(ctx, "git", append(options, args...)...)
+	configureGitProcess(cmd)
 	cmd.Dir = dir
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "SYSTEMROOT=" + os.Getenv("SYSTEMROOT"), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + os.DevNull, "GIT_TERMINAL_PROMPT=0", "GIT_ALLOW_PROTOCOL=" + protocol, "GIT_NO_LAZY_FETCH=1", "GIT_ATTR_NOSYSTEM=1", "GIT_OPTIONAL_LOCKS=0"}
 	cmd.Stdin = strings.NewReader(input)
@@ -44,16 +45,25 @@ func repository(cwd string) (string, error) {
 		return "", errors.New("not_git_repo: Git checkout required")
 	}
 	root = filepath.Clean(root)
-	keys, err := localGit(root, "", "config", "--local", "--no-includes", "--list", "--name-only", "-z")
+	keys, err := localGit(cwd, "", "config", "--local", "--no-includes", "--list", "--name-only", "-z")
 	if err != nil {
 		return "", errors.New("invalid_config: Cannot validate repository settings")
 	}
-	for k := range strings.SplitSeq(strings.ToLower(keys), "\x00") {
-		if strings.HasPrefix(k, "filter.") || strings.HasPrefix(k, "include.") || strings.HasPrefix(k, "includeif.") || k == "extensions.worktreeconfig" || k == "core.worktree" {
-			return "", errors.New("invalid_config: Unsupported repository settings")
-		}
+	if err := validateLocalConfig(keys); err != nil {
+		return "", err
 	}
 	return root, nil
+}
+
+func validateLocalConfig(raw string) error {
+	for entry := range strings.SplitSeq(raw, "\x00") {
+		key, _, _ := strings.Cut(entry, "\n")
+		k := strings.ToLower(key)
+		if strings.HasPrefix(k, "filter.") || strings.HasPrefix(k, "include.") || strings.HasPrefix(k, "includeif.") || k == "extensions.worktreeconfig" || k == "core.worktree" {
+			return errors.New("invalid_config: Unsupported repository settings")
+		}
+	}
+	return nil
 }
 
 func treeDirectory(home, root, slug string) (string, error) {

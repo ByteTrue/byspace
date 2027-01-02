@@ -129,10 +129,8 @@ func (a *access) readCheckout(r checkoutRequest, err error) result {
 	data := result{"isGit": false, "isPaseoOwnedWorktree": false, "repoRoot": nil, "currentBranch": nil, "isDirty": nil, "baseRef": nil, "aheadBehind": nil, "aheadOfOrigin": nil, "behindOfOrigin": nil, "hasRemote": false, "remoteUrl": nil, "error": nil}
 	if err != nil {
 		data["error"] = checkoutError("NOT_ALLOWED", "Workspace unavailable")
-	} else if dir, e := repository(r.Cwd); e == nil {
-		a.checkoutStatus(dir, r.Cwd, data)
-	} else if !strings.HasPrefix(e.Error(), "not_git_repo:") {
-		data["error"] = checkoutError("NOT_ALLOWED", e.Error())
+	} else {
+		a.checkoutStatus(r.Cwd, data)
 	}
 	return data
 }
@@ -179,21 +177,41 @@ func checkoutRemotes(raw, branch string) (origin, pull, push string) {
 	return
 }
 
-func (a *access) checkoutStatus(dir, cwd string, data result) {
-	// These reads are independent after repository validation. In particular,
-	// avoid starting a separate Git process for each symbolic ref on Windows.
+func (a *access) checkoutStatus(cwd string, data result) {
+	// Validate configuration at the requested location, before following
+	// any repository-supplied worktree path. Reuse it for remote selection.
 	var wg sync.WaitGroup
-	var refList, config, short string
+	var config string
+	var configErr error
+	wg.Go(func() {
+		config, configErr = localGit(cwd, "", "config", "--local", "--no-includes", "--null", "--list")
+	})
+	info, err := localGit(cwd, "", "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir", "--git-common-dir", "--short", "HEAD")
+	wg.Wait()
+	if err != nil {
+		// An unborn branch has no HEAD to abbreviate.
+		info, err = localGit(cwd, "", "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir", "--git-common-dir")
+		if err != nil {
+			return
+		}
+	}
+	fields := strings.Split(info, "\n")
+	if configErr != nil || validateLocalConfig(config) != nil || (len(fields) != 3 && len(fields) != 4) {
+		data["error"] = checkoutError("NOT_ALLOWED", "Cannot validate repository settings")
+		return
+	}
+	dir := filepath.Clean(fields[0])
+	var short, refList string
+	if len(fields) == 4 {
+		short = fields[3]
+	}
 	var trees []treeEntry
 	wg.Go(func() {
 		refList = gitValue(dir, "for-each-ref", "--format=%(HEAD)%00%(refname)%00%(symref)%00%(upstream)", "refs/heads", "refs/remotes")
 	})
-	wg.Go(func() {
-		const pattern = `^(remote\.(origin\.url|pushdefault)|branch\..*\.(remote|pushremote))$`
-		config = gitValue(dir, "config", "--local", "--no-includes", "--null", "--get-regexp", pattern)
-	})
-	wg.Go(func() { short = gitValue(dir, "rev-parse", "--verify", "--short", "HEAD") })
-	wg.Go(func() { trees, _ = registeredTrees(dir) })
+	if fields[1] != fields[2] {
+		wg.Go(func() { trees, _ = registeredTrees(dir) })
+	}
 	raw, err := localGit(dir, "", "status", "--porcelain=v1", "-z", "--untracked-files=normal", "--ignore-submodules=all")
 	wg.Wait()
 	if err != nil {

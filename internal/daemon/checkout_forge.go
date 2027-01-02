@@ -84,6 +84,7 @@ func (t forgeTarget) run(args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, path, args...)
+	configureGitProcess(cmd)
 	// CLI owns login. No token, shell, repository config, pager or proxy is inherited.
 	cmd.Dir = os.TempDir()
 	cmd.Env = []string{"GIT_TERMINAL_PROMPT=0", "GH_PROMPT_DISABLED=1", "GLAB_PROMPT_DISABLED=1", "NO_COLOR=1", "GH_PAGER=", "PAGER=", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + os.DevNull}

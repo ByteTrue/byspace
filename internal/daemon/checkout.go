@@ -50,6 +50,7 @@ func (a *access) cloneProject(p *peer, r directoryRequest) (result, error) {
 	defer cancel()
 	checkout := filepath.Join(stage, "checkout")
 	cmd := exec.CommandContext(ctx, "git", "-c", "credential.helper=", "-c", "http.followRedirects=false", "-c", "core.hooksPath="+os.DevNull, "clone", "--template=", "--", "https://github.com/"+repo+".git", checkout)
+	configureGitProcess(cmd)
 	cmd.Dir = stage
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + stage, "USERPROFILE=" + stage, "SYSTEMROOT=" + os.Getenv("SYSTEMROOT"), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + os.DevNull, "GIT_TERMINAL_PROMPT=0", "GIT_ALLOW_PROTOCOL=https"}
 	a.mu.Unlock()

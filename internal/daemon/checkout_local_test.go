@@ -9,12 +9,36 @@ import (
 	"time"
 )
 
+func TestCheckoutStatusValidatesOriginalDirectory(t *testing.T) {
+	r, git, _ := localReviewFixture(t)
+	other, _, _ := localReviewFixture(t)
+	a := ordinaryStore(t)
+	sub := filepath.Join(r.Cwd, "nested")
+	if err := os.Mkdir(sub, 0700); err != nil {
+		t.Fatal(err)
+	}
+	r.Type = "checkout_status_request"
+	r.Cwd = sub
+	row := a.readCheckout(r, nil)
+	if row["currentBranch"] != "main" || row["worktreeRelativeCwd"] != "nested" || row["isDirty"] != false {
+		t.Fatal(row)
+	}
+	git("config", "core.worktree", filepath.ToSlash(other.Cwd))
+	if dir, err := repository(sub); err == nil {
+		t.Fatalf("unexpected repository %s", dir)
+	}
+	row = a.readCheckout(r, nil)
+	if row["isGit"] != false || object(row["error"])["code"] != "NOT_ALLOWED" {
+		t.Fatal(row)
+	}
+}
+
 func TestCheckoutStatusHeadTransitions(t *testing.T) {
 	r, git, _ := localReviewFixture(t)
 	a := ordinaryStore(t)
 	read := func() result {
 		row := result{}
-		a.checkoutStatus(r.Cwd, r.Cwd, row)
+		a.checkoutStatus(r.Cwd, row)
 		return row
 	}
 	git("remote", "add", "origin", "https://example.invalid/test.git")
@@ -50,7 +74,7 @@ func TestCheckoutStatusRenameAndRemotes(t *testing.T) {
 	git("mv", "UU old.txt", "new.txt")
 	a := ordinaryStore(t)
 	row := result{}
-	a.checkoutStatus(r.Cwd, r.Cwd, row)
+	a.checkoutStatus(r.Cwd, row)
 	if row["isDirty"] != true || row["conflictedCount"] != 0 || row["hasConflicts"] != false {
 		t.Errorf("rename source mistaken for a conflict: %v", row)
 	}
@@ -60,7 +84,7 @@ func TestCheckoutStatusRenameAndRemotes(t *testing.T) {
 	git("config", "--unset", "branch.Team.A.pushRemote")
 	git("config", "remote.origin.url", "https://user@example.invalid/fixture.git")
 	row = result{}
-	a.checkoutStatus(r.Cwd, r.Cwd, row)
+	a.checkoutStatus(r.Cwd, row)
 	if row["pushRemote"] != "fallback" || row["hasRemote"] != true || row["remoteUrl"] != nil {
 		t.Fatal("incorrect push fallback or URL disclosure")
 	}

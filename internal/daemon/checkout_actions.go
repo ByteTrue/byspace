@@ -24,6 +24,7 @@ func checkoutIdentity(dir string, owner bool) ([]string, bool) {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		cmd := exec.CommandContext(ctx, "git", "config", "--includes", "--get", key)
+		configureGitProcess(cmd)
 		cmd.Dir = dir
 		cmd.Env = append(baseToolEnv("GIT_CONFIG_GLOBAL"), "GIT_TERMINAL_PROMPT=0")
 		raw, err := cmd.Output()
