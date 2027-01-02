@@ -239,8 +239,13 @@ func main() {
 			}
 			if behavior == "child observation" {
 				enc.Encode(obj{"id": req.ID, "result": obj{"turn": obj{"id": "collab"}}})
-				for _, state := range []string{"running", "completed"} {
-					enc.Encode(obj{"method": "item/completed", "params": obj{"threadId": "test-thread", "turnId": "collab", "item": obj{"id": "native-call", "type": "collabAgentToolCall", "tool": "spawnAgent", "status": "completed", "prompt": "Review only", "senderThreadId": "test-thread", "receiverThreadIds": []string{"native-review"}, "agentsStates": obj{"native-review": obj{"status": state, "message": "Reviewed."}}}}})
+				for _, item := range []obj{
+					{"id": "native-call", "tool": "spawnAgent", "prompt": "Review only", "receiverThreadIds": []string{"native-review"}},
+					{"id": "wait", "tool": "wait", "agentsStates": obj{"native-review": obj{"status": "completed", "message": "Reviewed."}}},
+					{"id": "close", "tool": "closeAgent", "receiverThreadIds": []string{"native-review"}, "agentsStates": obj{"native-review": obj{"status": "shutdown"}}},
+				} {
+					item["type"], item["status"], item["senderThreadId"] = "collabAgentToolCall", "completed", "test-thread"
+					enc.Encode(obj{"method": "item/completed", "params": obj{"threadId": "test-thread", "turnId": "collab", "item": item}})
 				}
 				enc.Encode(obj{"method": "turn/completed", "params": obj{"turn": obj{"id": "collab", "status": "completed"}}})
 				continue

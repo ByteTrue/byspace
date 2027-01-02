@@ -113,7 +113,7 @@ func (a *access) serverInfo(p *peer) result {
 			"gitUnavailable": gitErr != nil,
 			"commitsList":    true, "commitBaseClassification": true,
 			"speechSettings": true, "localTtsUnavailable": !ttsReady(), "mcpServer": true, "mcpServerOAuth": true,
-			"liveHeartbeats": true, "backgroundAgents": true, "providerSubagents": true, "providerSubagentArchive": true, "agentDetach": true, "daemonToolsConfig": true, "skillManagement": true, "agentProfiles": true,
+			"liveHeartbeats": true, "backgroundAgents": true, "providerSubagents": true, "projectedSubagentTimeline": true, "providerSubagentArchive": true, "agentDetach": true, "daemonToolsConfig": true, "skillManagement": true, "agentProfiles": true,
 			"resumeOnStartupSetting": true, "idleRuntimeCleanupSetting": true, "metadataGenerationInstructions": true, "defaultSystemPrompt": true,
 			"workspaceScriptTunnels": true, "tunnelProviders": true, "workspaceSetupRun": true, "workspaceSetupObservation": true, "workspaceScriptManagement": true,
 			"agentBackgroundWork": true, "agentBackgroundWorkStop": true, "agentConfigApply": true, "rewind": true, "timelineRewindOperations": true, "providerSwitching": true, "imperativeProviderSwitch": true, "agentHistorySearch": true, "archivedAgentsFilter": true, "unarchiveAgent": true,

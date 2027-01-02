@@ -28,7 +28,15 @@ func (r *agentRun) observeChildren(v result) result {
 		return nil
 	}
 	var marker result
-	for _, receiver := range array(v["receiverThreadIds"]) {
+	receivers := array(v["receiverThreadIds"])
+	if v["tool"] == "wait" || v["tool"] == "closeAgent" {
+		for id := range object(v["agentsStates"]) {
+			if !slices.Contains(receivers, any(id)) {
+				receivers = append(receivers, id)
+			}
+		}
+	}
+	for _, receiver := range receivers {
 		id := str(receiver)
 		if id == "" || len(id) > 512 || id == v["senderThreadId"] {
 			continue
@@ -46,16 +54,25 @@ func (r *agentRun) observeChildren(v result) result {
 		now := nowISO()
 		d := result{"id": id, "parentAgentId": parent, "provider": r.agent["provider"], "title": nil, "description": nullable(str(v["prompt"])), "toolCallId": v["id"], "createdAt": now}
 		var raw []byte
-		if a.db.QueryRow("SELECT descriptor FROM provider_children WHERE parent=? AND id=?", parent, id).Scan(&raw) == nil {
+		var previous string
+		answer := str(state["message"])
+		if a.db.QueryRow("SELECT descriptor,answer FROM provider_children WHERE parent=? AND id=?", parent, id).Scan(&raw, &previous) == nil {
 			if json.Unmarshal(raw, &d) != nil || d["archivedAt"] != nil {
 				continue
+			}
+			// A later wait or close may omit the answer or only report shutdown.
+			if d["status"] != "running" && (status == "running" || state["status"] == "shutdown" || v["tool"] == "closeAgent") {
+				continue
+			}
+			if answer == "" {
+				answer = previous
 			}
 		} else if v["tool"] != "spawnAgent" {
 			continue
 		}
 		d["updatedAt"], d["status"] = now, status
 		b, _ := json.Marshal(d)
-		if _, e := a.db.Exec("INSERT INTO provider_children VALUES(?,?,?,?) ON CONFLICT(parent,id) DO UPDATE SET descriptor=excluded.descriptor,answer=excluded.answer", parent, id, string(b), str(state["message"])); e != nil {
+		if _, e := a.db.Exec("INSERT INTO provider_children VALUES(?,?,?,?) ON CONFLICT(parent,id) DO UPDATE SET descriptor=excluded.descriptor,answer=excluded.answer", parent, id, string(b), answer); e != nil {
 			continue
 		}
 		a.publishChild(d)
@@ -69,9 +86,68 @@ func (r *agentRun) observeChildren(v result) result {
 	}
 	return marker
 }
+
+// A provider observation exposes the delegation prompt and the most recent
+// reported answer. If a later report replaces the answer, invalidate cursors
+// rather than silently treating an edited row as already delivered.
+func childTimeline(parent, id, direction string, cursor timelineCursor, limit int, d result, answer string) result {
+	if direction == "" {
+		direction = "tail"
+	}
+	out := result{"parentAgentId": parent, "subagentId": id, "provider": d["provider"], "direction": direction, "epoch": "", "projection": "projected", "startCursor": nil, "endCursor": nil, "reset": false, "staleCursor": false, "gap": false, "hasOlder": false, "hasNewer": false, "error": nil, "descriptor": nil}
+	if d == nil {
+		out["error"] = "Provider subagent not found"
+		out["window"] = result{"minSeq": 0, "maxSeq": 0, "nextSeq": 0}
+		out["rows"] = []result{}
+		return out
+	}
+	out["descriptor"] = d
+	rows := []result{}
+	add := func(kind, text string, at any) {
+		if text == "" {
+			return
+		}
+		seq := len(rows) + 1
+		rows = append(rows, result{"item": result{"type": kind, "text": text}, "timestamp": at, "seq": seq, "seqStart": seq, "seqEnd": seq, "sourceSeqRanges": []result{{"startSeq": seq, "endSeq": seq}}})
+	}
+	add("user_message", str(d["description"]), d["createdAt"])
+	add("assistant_message", answer, d["updatedAt"])
+	n := len(rows)
+	epoch := digest(parent + "\x00" + id + "\x00" + answer)
+	out["epoch"] = epoch
+	out["window"] = result{"minSeq": min(1, n), "maxSeq": n, "nextSeq": n + 1}
+	reset := cursor.supplied && (cursor.Epoch != epoch || cursor.Seq < 0 || cursor.Seq > n+1 || direction == "after" && cursor.Seq > n)
+	out["reset"], out["staleCursor"] = reset, reset
+	start, end := 0, n
+	if !reset && cursor.supplied {
+		switch direction {
+		case "after":
+			start = cursor.Seq
+		case "before":
+			end = max(0, cursor.Seq-1)
+		}
+	}
+	if limit > 0 && limit < end-start {
+		if direction == "after" && !reset {
+			end = start + limit
+		} else {
+			start = end - limit
+		}
+	}
+	if start < end {
+		out["startCursor"] = result{"epoch": epoch, "seq": start + 1}
+		out["endCursor"] = result{"epoch": epoch, "seq": end}
+		out["hasOlder"], out["hasNewer"] = start > 0, end < n
+	}
+	out["rows"] = rows[start:end]
+	return out
+}
+
 func (a *access) childFrame(p *peer, raw []byte) bool {
 	var q struct {
 		Type, RequestID, ParentAgentID, SubagentID, ParentSubagentID, Direction string
+		Cursor                                                                  timelineCursor
+		Limit                                                                   int
 		IncludeArchived                                                         bool
 		SubagentIDs                                                             []string
 	}
@@ -143,21 +219,12 @@ func (a *access) childFrame(p *peer, raw []byte) bool {
 		}
 		out["archived"], out["skippedIds"] = archived, skipped
 	case timeline:
-		if len(list) != 1 {
-			return fail("subagent_unavailable")
+		var d result
+		if len(list) == 1 {
+			d = list[0]
 		}
-		d := list[0]
-		items := []result{}
-		if answer := answers[q.SubagentID]; answer != "" {
-			items = append(items, result{"timestamp": d["updatedAt"], "seq": 1, "item": result{"type": "assistant_message", "text": answer}})
-		}
-		if q.Direction == "" {
-			q.Direction = "tail"
-		}
-		out["subagentId"], out["provider"], out["descriptor"], out["direction"] = q.SubagentID, d["provider"], d, q.Direction
-		out["epoch"], out["reset"], out["staleCursor"], out["gap"] = q.ParentAgentID+"/"+q.SubagentID, false, false, false
-		out["window"] = result{"minSeq": len(items), "maxSeq": len(items), "nextSeq": len(items) + 1}
-		out["rows"], out["hasOlder"], out["hasNewer"] = items, false, false
+		out = childTimeline(q.ParentAgentID, q.SubagentID, q.Direction, q.Cursor, q.Limit, d, answers[q.SubagentID])
+		out["requestId"] = q.RequestID
 	default:
 		out["subagents"] = list
 	}

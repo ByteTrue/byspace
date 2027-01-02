@@ -411,6 +411,43 @@ func TestAgentDetachedSubscription(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+func TestChildTimelinePages(t *testing.T) {
+	f, a, _, parent := conversation(t, "child observation")
+	waitAgentTool(t, a, parent, "idle")
+	addr := f.ok("restart")["listen"].(string)
+	c, info := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	if info["features"].(record)["projectedSubagentTimeline"] != true {
+		t.Fatal("SDK cannot open child timeline")
+	}
+	page := func(id, direction string, cursor any) record {
+		return rpc(t, c, record{"type": "agent.provider_subagents.timeline.get.request", "parentAgentId": parent, "subagentId": id, "direction": direction, "cursor": cursor, "limit": 1}, "agent.provider_subagents.timeline.get.response")
+	}
+	last := page("native-review", "tail", nil)
+	row := func(p record) record {
+		rows := p["rows"].([]any)
+		if len(rows) != 1 || p["projection"] != "projected" || rows[0].(record)["seqEnd"] != p["endCursor"].(record)["seq"] {
+			t.Fatal(p)
+		}
+		return rows[0].(record)["item"].(record)
+	}
+	if row(last)["text"] != "Reviewed." || last["hasOlder"] != true || last["descriptor"].(record)["status"] != "completed" {
+		t.Fatal(last)
+	}
+	first := page("native-review", "before", last["startCursor"])
+	if row(first)["text"] != "Review only" || row(first)["type"] != "user_message" || first["hasNewer"] != true {
+		t.Fatal(first)
+	}
+	if p := page("native-review", "after", last["endCursor"]); len(p["rows"].([]any)) != 0 {
+		t.Fatal(p)
+	}
+	if p := page("native-review", "after", record{"epoch": "old", "seq": 99}); p["reset"] != true || row(p)["text"] != "Reviewed." {
+		t.Fatal(p)
+	}
+	if p := page("missing", "tail", nil); p["error"] == nil || p["descriptor"] != nil {
+		t.Fatal(p)
+	}
+}
+
 func TestAgentNativeObservation(t *testing.T) {
 	f, a, b, parent := conversation(t, "child observation")
 	waitAgentTool(t, a, parent, "idle")
@@ -427,7 +464,7 @@ func TestAgentNativeObservation(t *testing.T) {
 		t.Fatal("incorrect archive visibility")
 	}
 	timeline := rpc(t, b, record{"type": "agent.provider_subagents.timeline.get.request", "parentAgentId": parent, "subagentId": id}, "agent.provider_subagents.timeline.get.response")
-	if timeline["descriptor"].(record)["archivedAt"] == nil || timeline["rows"].([]any)[0].(record)["item"].(record)["text"] != "Reviewed." {
+	if timeline["descriptor"].(record)["archivedAt"] == nil || len(timeline["rows"].([]any)) != 2 || timeline["rows"].([]any)[1].(record)["item"].(record)["text"] != "Reviewed." {
 		t.Fatal(timeline)
 	}
 }
