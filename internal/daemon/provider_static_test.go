@@ -6,6 +6,35 @@ import (
 	"testing"
 )
 
+func TestManagedCodexStore(t *testing.T) {
+	const prefix = "cli_auth_credentials_store = \"file\"\n"
+	for _, tc := range []struct{ mode, before, want string }{
+		{"managed", "", prefix},
+		{"managed", "\ufeff[tools]\r\n", prefix + "[tools]\r\n"},
+		{"managed", "  'cli_auth_credentials_store' = \"keyring\"\n", "  'cli_auth_credentials_store' = \"keyring\"\n"},
+		{"custom", "[tools]\n", "[tools]\n"},
+		{"default", "", ""},
+	} {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "config.toml")
+		if tc.before != "" {
+			if err := os.WriteFile(path, []byte(tc.before), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		cfg := result{"instanceSettings": result{"codexHome": result{"mode": tc.mode}}}
+		for range 2 {
+			if err := prepareProviderHome("codex", cfg, dir); err != nil {
+				t.Fatal(err)
+			}
+			got, err := os.ReadFile(path)
+			if string(got) != tc.want || (tc.want == "" && !os.IsNotExist(err)) {
+				t.Fatalf("%s got %q %v", tc.mode, got, err)
+			}
+		}
+	}
+}
+
 func TestSharedProviderEntries(t *testing.T) {
 	for _, tc := range []struct{ id, key, env, instructions string }{
 		{"codex", "codexHome", "CODEX_HOME", "AGENTS.md"},
@@ -55,6 +84,12 @@ func TestSharedProviderEntries(t *testing.T) {
 				t.Fatal("existing instructions changed")
 			}
 			for _, name := range []string{"auth.json", "config.toml", "settings.json", "rules"} {
+				if tc.id == "codex" && name == "config.toml" {
+					if data, e := os.ReadFile(filepath.Join(dir, name)); e != nil || string(data) != "cli_auth_credentials_store = \"file\"\n" {
+						t.Fatal("unexpected Codex settings")
+					}
+					continue
+				}
 				if _, e := os.Lstat(filepath.Join(dir, name)); !os.IsNotExist(e) {
 					t.Fatal("unexpected entry", name)
 				}

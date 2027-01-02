@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 
@@ -45,6 +46,11 @@ func prepareProviderHome(id string, cfg result, home string) error {
 	if fi, err := os.Lstat(target); err != nil || !fi.IsDir() {
 		return errors.New("Invalid managed profile directory")
 	}
+	if id == "codex" {
+		if err := keepManagedCodexLogin(target); err != nil {
+			return fmt.Errorf("prepare managed Codex config: %w", err)
+		}
+	}
 	enabled := settings["shareStaticConfig"] == true
 	if enabled && !validProfilePath(source) {
 		return errors.New("Sharing requires an absolute local CLI directory")
@@ -58,6 +64,40 @@ func prepareProviderHome(id string, cfg result, home string) error {
 		}
 	}
 	return nil
+}
+
+var loginStoreSetting = regexp.MustCompile("(?m)^[ \\t]*[\"']?cli_auth_credentials_store[\"']?[ \\t]*=")
+
+// Keep managed logins scoped to this directory. Codex requires root keys
+// before the first table. Preserve explicit settings and never follow links.
+func keepManagedCodexLogin(dir string) error {
+	path := filepath.Join(dir, "config.toml")
+	var config string
+	if info, err := os.Lstat(path); err == nil {
+		if !info.Mode().IsRegular() {
+			return errors.New("expected a regular config.toml")
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		config = strings.TrimPrefix(string(data), "\ufeff")
+		if loginStoreSetting.MatchString(config) {
+			return nil
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".config-*.toml")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	_, err = tmp.WriteString("cli_auth_credentials_store = \"file\"\n" + config)
+	if closeErr := tmp.Close(); err != nil || closeErr != nil {
+		return errors.Join(err, closeErr)
+	}
+	return os.Rename(tmp.Name(), path)
 }
 
 // Only retire links we created. Never replace an existing destination, even
