@@ -1069,7 +1069,10 @@ test("desktop packaging resolves the workspace Expo CLI and builds the Go binary
     new URL(cli, new URL("packages/app/", repoRoot)).href,
     new URL(bin, new URL("node_modules/expo/", repoRoot)).href,
   );
-  assert.match(scripts["build:wails"], /^go build -tags desktop,production .*\.\/cmd\/byspace$/);
+  assert.equal(
+    scripts["build:wails"],
+    "node scripts/check-exports.mjs web desktop && go build -tags desktop,production -trimpath -o build/ ./cmd/byspace",
+  );
   assert.equal(lock.packages["node_modules/electron-builder"], undefined);
 });
 
