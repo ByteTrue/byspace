@@ -32,6 +32,7 @@ const groups = [
 const projectRemoval = process.argv.includes("--project-removal");
 const paginationOnly = process.argv.includes("--archive-pages");
 const preferencesOnly = process.argv.includes("--preferences");
+const compactOnly = process.argv.includes("--compact");
 const providerPreferences = process.argv.includes("--provider-preferences");
 const noQuota = providerPreferences && process.argv.includes("--no-quota");
 const usageOnly = providerPreferences || process.argv.slice(2).includes("--catalog-usage");
@@ -42,7 +43,7 @@ const selected = paginationOnly ? groups[2] : shard && groups[Number(shard[0]) -
 const covers = (name) => !projectRemoval && (!selected || selected[1] === name);
 const scenarios = selected ? [selected[0]] : ["git", "plain", "worktree"];
 if (covers("settings")) scenarios.push("usage");
-for (const scenario of preferencesOnly ? ["git"] : usageOnly ? ["usage"] : scenarios) {
+for (const scenario of compactOnly ? ["plain"] : preferencesOnly ? ["git"] : usageOnly ? ["usage"] : scenarios) {
   const sandbox = mkdtempSync(path.join(tmpdir(), "byspace-ui-"));
   const bin = path.join(sandbox, "bin");
   const root = path.join(sandbox, "ExampleProject");
@@ -93,7 +94,7 @@ for (const scenario of preferencesOnly ? ["git"] : usageOnly ? ["usage"] : scena
             ["codex", "usage"],
             ["opencode", "acp"],
           ]
-        : preferencesOnly || noQuota || projectRemoval || process.argv.includes("--empty-import") || process.argv.includes("--static-pi")
+        : compactOnly || preferencesOnly || noQuota || projectRemoval || process.argv.includes("--empty-import") || process.argv.includes("--static-pi")
           ? []
           : [["pi", "acp"]];
     for (const [name, fixture] of tools) {
@@ -169,11 +170,12 @@ for (const scenario of preferencesOnly ? ["git"] : usageOnly ? ["usage"] : scena
     assert.match(listen, /^127\.0\.0\.1:\d+$/);
     const origin = "http://" + listen.replace("127.0.0.1", "localhost");
     browser = await chromium.launch({
-      executablePath: process.argv[2] === "--catalog-usage" ? undefined : process.argv[2],
+      executablePath: process.argv[2]?.startsWith("--") ? undefined : process.argv[2],
       args: ["--disable-background-networking", "--disable-sync", "--disable-component-update"],
     });
     const ctx = await browser.newContext({
-      viewport: { width: 1440, height: 900 },
+      viewport: compactOnly ? { width: 390, height: 844 } : { width: 1440, height: 900 },
+      hasTouch: compactOnly,
       locale: "en-US",
       serviceWorkers: "block",
       reducedMotion: "reduce",
@@ -223,6 +225,11 @@ for (const scenario of preferencesOnly ? ["git"] : usageOnly ? ["usage"] : scena
     );
     await click("direct-host-submit");
     await page.getByRole("button", { name: "Skip setup", exact: true }).click();
+    if (compactOnly) {
+      const { checkCompact } = await import("./compact.mjs");
+      await checkCompact({ page, cli, root });
+      continue;
+    }
     if (providerPreferences) {
       const { checkPreferences } = await import("./provider-preferences.mjs");
       await checkPreferences({ page, origin, home, ui, click, cli, noQuota, win });
