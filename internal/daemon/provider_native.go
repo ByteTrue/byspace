@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -464,10 +465,10 @@ func (r *agentRun) nativeTool(id, name string, input, output any, status string)
 	if name == "" {
 		return false
 	}
-	detail := result{"type": "unknown", "input": input, "output": output}
+	detail := nativeToolDetail(name, input, output)
 	item := result{"type": "tool_call", "callId": id, "name": name, "status": status, "detail": detail, "error": nil}
 	if status == "failed" {
-		item["error"] = "Tool failed"
+		item["error"] = cmp.Or(nativeOutputText(output), "Tool failed")
 	}
 	if status == "running" {
 		r.client.tools[id] = result{"name": name, "input": input}

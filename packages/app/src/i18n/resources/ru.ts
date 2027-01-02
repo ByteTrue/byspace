@@ -3108,6 +3108,8 @@ export const ru: TranslationResources = {
     showLess: "Свернуть",
   },
   toolCallGroup: {
+    pendingCount: "в процессе — {{count}}",
+    unsuccessfulCount: "без успеха — {{count}}",
     thought: "Обдумал",
     editedFiles: {
       one: "изменён {{count}} файл",

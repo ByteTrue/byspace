@@ -3069,6 +3069,8 @@ export const ja: TranslationResources = {
     showLess: "折りたたむ",
   },
   toolCallGroup: {
+    pendingCount: "処理中 {{count}} 件",
+    unsuccessfulCount: "未成功 {{count}} 件",
     thought: "思考",
     editedFiles: {
       one: "{{count}}個のファイルを編集",

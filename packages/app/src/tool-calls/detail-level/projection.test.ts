@@ -193,7 +193,7 @@ describe("tool call detail-level projection", () => {
     expect(result.groupsByHostId.get("1")).toMatchObject({
       run: { latest: calls[3], isSealed: false },
       isLoading: true,
-      summary: { commandCount: 4 },
+      summary: { commandCount: 0, pendingCount: 4 },
     });
   });
 
@@ -245,7 +245,9 @@ describe("tool call detail-level projection", () => {
       isLoading: false,
       summary: {
         thoughtCount: 0,
-        editedFileCount: 1,
+        pendingCount: 0,
+        unsuccessfulCount: 1,
+        editedFileCount: 0,
         commandCount: 1,
         readFileCount: 2,
         searchCount: 0,
@@ -275,7 +277,8 @@ describe("tool call detail-level projection", () => {
         editedFileCount: 0,
         commandCount: 0,
         readFileCount: 2,
-        searchCount: 1,
+        searchCount: 0,
+        unsuccessfulCount: 1,
         otherToolCount: 2,
       },
     });

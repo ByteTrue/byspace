@@ -3115,6 +3115,8 @@ export const fr: TranslationResources = {
     showLess: "Afficher moins",
   },
   toolCallGroup: {
+    pendingCount: "en attente ({{count}})",
+    unsuccessfulCount: "sans succès ({{count}})",
     thought: "Réfléchi",
     editedFiles: {
       one: "{{count}} fichier modifié",

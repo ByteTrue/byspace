@@ -39,6 +39,10 @@ export function useOverviewSummaryLabel(
         parts.push(t(`${key}.${count === 1 ? "one" : "other"}`, { count }));
       }
     }
+    if (summary.pendingCount > 0)
+      parts.push(t("toolCallGroup.pendingCount", { count: summary.pendingCount }));
+    if (summary.unsuccessfulCount > 0)
+      parts.push(t("toolCallGroup.unsuccessfulCount", { count: summary.unsuccessfulCount }));
     for (const [action, count] of Object.entries(summary.paseoActions)) {
       parts.push(
         count === 1 ? action.toLocaleLowerCase() : `${action.toLocaleLowerCase()} ×${count}`,

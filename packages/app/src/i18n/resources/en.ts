@@ -3050,6 +3050,8 @@ export const en = {
     showLess: "Show less",
   },
   toolCallGroup: {
+    pendingCount: "{{count}} pending",
+    unsuccessfulCount: "{{count}} unsuccessful",
     thought: "Thought",
     editedFiles: {
       one: "edited {{count}} file",

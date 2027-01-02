@@ -512,6 +512,10 @@ func TestNativeToolTimeline(t *testing.T) {
 				t.Fatal(rows)
 			}
 			row := rows[len(rows)-2].(record)["item"].(record)
+			detail := row["detail"].(record)
+			if detail["type"] != "read" || detail["filePath"] != "sample" || detail["content"] != "example" {
+				t.Error(detail)
+			}
 			if row["type"] != "tool_call" || row["status"] != "completed" || row["callId"] != "call_example" || row["name"] != "read" {
 				t.Fatal(row)
 			}

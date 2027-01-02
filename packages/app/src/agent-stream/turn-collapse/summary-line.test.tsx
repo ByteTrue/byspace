@@ -21,6 +21,8 @@ function summaryItem(
     timestamp: new Date("2026-01-01T00:00:00.000Z"),
     expanded: false,
     tools: {
+      pendingCount: 0,
+      unsuccessfulCount: 0,
       editedFileCount: 0,
       commandCount: 0,
       readFileCount: 0,

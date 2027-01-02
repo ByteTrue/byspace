@@ -3060,6 +3060,8 @@ export const ko: TranslationResources = {
     showLess: "접기",
   },
   toolCallGroup: {
+    pendingCount: "진행 중 {{count}}건",
+    unsuccessfulCount: "실패 또는 취소 {{count}}건",
     thought: "생각함",
     editedFiles: {
       one: "파일 {{count}}개 편집",

@@ -3067,6 +3067,8 @@ export const ptBR: TranslationResources = {
     showLess: "Mostrar menos",
   },
   toolCallGroup: {
+    pendingCount: "pendentes ({{count}})",
+    unsuccessfulCount: "sem sucesso ({{count}})",
     thought: "Pensou",
     editedFiles: {
       one: "editou {{count}} arquivo",

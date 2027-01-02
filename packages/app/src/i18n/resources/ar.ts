@@ -3100,6 +3100,8 @@ export const ar: TranslationResources = {
     showLess: "عرض أقل",
   },
   toolCallGroup: {
+    pendingCount: "قيد الانتظار ({{count}})",
+    unsuccessfulCount: "لم تنجح ({{count}})",
     thought: "فكّر",
     editedFiles: {
       one: "حرّر {{count}} ملفًا",

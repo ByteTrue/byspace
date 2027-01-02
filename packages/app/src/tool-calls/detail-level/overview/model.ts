@@ -7,6 +7,8 @@ const DIRECT_SEARCH_TOOL_SUFFIX_PATTERN = /(?:^|[_.:/])(?:web_search|llm_context
 
 export interface OverviewSummary {
   thoughtCount: number;
+  pendingCount: number;
+  unsuccessfulCount: number;
   editedFileCount: number;
   commandCount: number;
   readFileCount: number;
@@ -31,6 +33,8 @@ export function summarizeToolCalls(calls: readonly GroupableItem[]): OverviewSum
   const editedFiles = new Set<string>();
   const readFiles = new Set<string>();
   let thoughtCount = 0;
+  let pendingCount = 0;
+  let unsuccessfulCount = 0;
   let commandCount = 0;
   let searchCount = 0;
   let otherToolCount = 0;
@@ -43,6 +47,11 @@ export function summarizeToolCalls(calls: readonly GroupableItem[]): OverviewSum
     }
     if (isTurnTrigger(call)) continue;
     const descriptor = describeToolCall(call);
+    if (descriptor.status !== "completed") {
+      if (descriptor.status === "running" || descriptor.status === "executing") pendingCount++;
+      else unsuccessfulCount++;
+      continue;
+    }
     const normalizedName = descriptor.name.trim().toLowerCase();
     const action = getPaseoToolActionLabel(descriptor.name, descriptor.mcp);
     if (action) {
@@ -62,6 +71,8 @@ export function summarizeToolCalls(calls: readonly GroupableItem[]): OverviewSum
 
   return {
     thoughtCount,
+    pendingCount,
+    unsuccessfulCount,
     editedFileCount: editedFiles.size,
     commandCount,
     readFileCount: readFiles.size,
