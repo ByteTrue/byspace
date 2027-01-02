@@ -32,6 +32,11 @@ const usage = `BySpace
   byspace provider ls                      Show provider availability
   byspace provider models <id>             List models reported by this host
   byspace provider login <id>               Sign in interactively with the installed CLI
+  byspace provider review <id>              Inspect a custom command on this host without running it
+  byspace provider approve <id> <revision>  Approve the reviewed executable and arguments
+  byspace provider revoke <id>              Remove local approval
+    Restart this daemon to apply approval changes. Commands with environment overrides
+    require manual review in the host configuration.
   byspace usage [ls] [--agent <id>] [--refresh]
   byspace usage inspect <report-id> [--refresh]
     Usage is opt-in. Set daemon.usage.sources to a JSON array of source or instance IDs

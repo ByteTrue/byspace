@@ -4,12 +4,18 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+
+	"github.com/ByteTrue/byspace/internal/daemon"
 )
 
 // Use the same local session and read requests as the workspace UI.
 func localQuery(ctx context.Context, o options) (result, error) {
 	req := result{"requestId": "local-query"}
 	switch {
+	case o.cmd == "provider" && len(o.args) == 2 && (o.args[0] == "review" || o.args[0] == "revoke"):
+		return daemon.ProviderApproval(o.home, o.args[0], o.args[1], "")
+	case o.cmd == "provider" && len(o.args) == 3 && o.args[0] == "approve":
+		return daemon.ProviderApproval(o.home, o.args[0], o.args[1], o.args[2])
 	case o.cmd == "worktree":
 		dir := "."
 		if len(o.args) == 3 && o.args[0] == "ls" && o.args[1] == "--cwd" {
@@ -27,7 +33,7 @@ func localQuery(ctx context.Context, o options) (result, error) {
 	case len(o.args) == 2 && o.args[0] == "models" && o.args[1] != "":
 		req["type"], req["provider"] = "list_provider_models_request", o.args[1]
 	default:
-		return nil, errors.New("INVALID_OPTIONS: provider ls | models <id> | login <id>")
+		return nil, errors.New("INVALID_OPTIONS: provider ls | models <id> | login <id> | review <id> | approve <id> <revision> | revoke <id>")
 	}
 	out, err := sessionCommand(ctx, o, req)
 	if err != nil {

@@ -236,6 +236,74 @@ func TestApprovedCodexLaunch(t *testing.T) {
 	}
 }
 
+func TestProviderApprovalLifecycle(t *testing.T) {
+	f, c := toolFixture(t, "approved")
+	path := filepath.Join(filepath.Dir(f.home), "approved")
+	if runtime.GOOS == "windows" {
+		path += ".exe"
+	}
+	command := []string{"approved", "acp"}
+	cfg := record{"extends": "acp", "label": "QA", "command": command}
+	patch := func(changes record) {
+		t.Helper()
+		if got := rpc(t, c, record{"type": "set_daemon_config_request", "config": changes}, "set_daemon_config_response"); got["error"] != nil {
+			t.Fatal(got)
+		}
+	}
+	add := record{"providers": record{"qa-acp": cfg}}
+	patch(add)
+	grant, _ := json.Marshal(record{"path": path, "command": command})
+	f.ok("daemon", "config", "set", "agents.approvedProviderCommands.qa-acp", string(grant))
+	restart := func() {
+		addr := f.ok("restart")["listen"].(string)
+		c, _ = invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	}
+	restart()
+	patch(record{"providers": record{"qa-acp": record{"label": "Renamed"}}})
+	if row := providerEntries(t, c)["qa-acp"]; row["status"] != "ready" {
+		t.Fatal(row)
+	}
+	patch(record{"removeProviders": []string{"qa-acp"}})
+	patch(add)
+	check := func() {
+		t.Helper()
+		if row := providerEntries(t, c)["qa-acp"]; row["status"] == "ready" || row["error"] == nil {
+			t.Fatal("recreated provider retained previous approval", row)
+		}
+	}
+	check()
+	restart()
+	check()
+}
+
+func TestLocalProviderReview(t *testing.T) {
+	f, c := toolFixture(t, "approved")
+	command := func(arg string) {
+		cfg := record{"extends": "acp", "label": "Local", "command": []string{"approved", arg}}
+		rpc(t, c, record{"type": "set_daemon_config_request", "config": record{"providers": record{"qa-review": cfg}}}, "set_daemon_config_response")
+	}
+	command("acp")
+	review := f.ok("provider", "review", "qa-review")
+	if !filepath.IsAbs(review["path"].(string)) || review["command"].([]any)[1] != "acp" {
+		t.Fatal(review)
+	}
+	rev := review["revision"].(string)
+	command("modified")
+	f.fails("PROVIDER_CHANGED", "provider", "approve", "qa-review", rev)
+	command("acp")
+	f.ok("provider", "approve", "qa-review", rev)
+	ready := func(want bool) {
+		addr := f.ok("restart")["listen"].(string)
+		c, _ = invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+		if row := providerEntries(t, c)["qa-review"]; (row["status"] == "ready") != want {
+			t.Fatal(row)
+		}
+	}
+	ready(true)
+	f.ok("provider", "revoke", "qa-review")
+	ready(false)
+}
+
 func TestProviderCommandApproval(t *testing.T) {
 	f, c := toolFixture(t, "approved")
 	cfg := record{"extends": "acp", "label": "My tool", "command": []string{"approved", "acp"}}

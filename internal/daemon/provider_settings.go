@@ -152,6 +152,7 @@ func (a *access) patchProviders(p *peer, patch result) (result, error) {
 	}
 	var saved result
 	var retired []string
+	var removed []string
 	err := config.Edit(a.home, func(d config.Document) error {
 		prev, _ := d.Get("agents.providers")
 		saved = combineProvider(object(prev), nil)
@@ -171,6 +172,12 @@ func (a *access) patchProviders(p *peer, patch result) (result, error) {
 					return errors.New("PROVIDER_BUSY: Wait for the provider check to finish")
 				}
 				retired = append(retired, dir)
+			}
+			if saved[id] != nil {
+				removed = append(removed, id)
+				if err := d.Set("agents.approvedProviderCommands."+id, nil, true); err != nil {
+					return err
+				}
 			}
 			delete(saved, id)
 		}
@@ -232,6 +239,19 @@ func (a *access) patchProviders(p *peer, patch result) (result, error) {
 	doc["agents"] = combineProvider(object(doc["agents"]), nil)
 	if err = doc.Set("agents.providers", saved, false); err != nil {
 		return nil, err
+	}
+	// Remove only these grants from the running configuration. Unrelated
+	// local command edits must still wait for an explicit daemon restart.
+	if len(removed) > 0 {
+		if raw, ok := doc.Get("agents.approvedProviderCommands"); ok {
+			grants := maps.Clone(object(raw))
+			for _, id := range removed {
+				delete(grants, id)
+			}
+			if err = doc.Set("agents.approvedProviderCommands", grants, false); err != nil {
+				return nil, err
+			}
+		}
 	}
 	live.Current = doc
 	var refresh []string

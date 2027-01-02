@@ -165,7 +165,7 @@ func (a *access) toolPath(id string, tool providerTool, cfg result) (string, err
 		grant := object(v)
 		command = str(grant["path"])
 		if !filepath.IsAbs(command) || !reflect.DeepEqual(grant["command"], cfg["command"]) || !reflect.DeepEqual(combineProvider(object(grant["env"]), nil), combineProvider(object(cfg["env"]), nil)) {
-			return "", errors.New("Local approval required for agents.approvedProviderCommands." + id)
+			return "", errors.New("Local approval required. On the host, run byspace provider review " + id + " before enabling this command.")
 		}
 		for k := range object(cfg["env"]) {
 			switch strings.ToUpper(k) {
