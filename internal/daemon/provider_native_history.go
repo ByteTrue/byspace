@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 )
@@ -110,21 +111,57 @@ func (o *openCodeConnection) history(handle string, all bool) (result, []history
 }
 
 var ompProfileName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+var ompReservedName = regexp.MustCompile(`^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\.|$)`)
+
+func ompProfile() string {
+	profile, ok := os.LookupEnv("OMP_PROFILE")
+	if !ok {
+		profile = os.Getenv("PI_PROFILE")
+	}
+	if profile = strings.TrimSpace(profile); profile == "default" {
+		return ""
+	}
+	return profile
+}
+
+func ompSessionBase(platform, agent string) string {
+	base, profile := os.Getenv("XDG_DATA_HOME"), ompProfile()
+	if base == "" || (platform != "linux" && platform != "darwin") || (profile == "" && strings.TrimSpace(os.Getenv("PI_CODING_AGENT_DIR")) != "") {
+		return agent
+	}
+	root := filepath.Join(base, "omp")
+	if profile != "" {
+		root = filepath.Join(root, "profiles", profile)
+	}
+	if info, err := os.Stat(root); err == nil && info.IsDir() {
+		return root
+	}
+	return agent
+}
+
+func piConfigPath(home, p string) (string, error) {
+	if p == "~" {
+		return home, nil
+	}
+	if strings.HasPrefix(p, "~/") {
+		return filepath.Join(home, p[2:]), nil
+	}
+	return filepath.Abs(p)
+}
 
 func piProfileDir(provider, home string) (string, error) {
 	agent := os.Getenv("PI_CODING_AGENT_DIR")
+	if strings.TrimSpace(agent) == "" {
+		agent = ""
+	}
 	if provider == "omp" {
-		profile, ok := os.LookupEnv("OMP_PROFILE")
-		if !ok {
-			profile = os.Getenv("PI_PROFILE")
-		}
-		profile = strings.TrimSpace(profile)
+		profile := ompProfile()
 		root := filepath.Join(home, ".omp")
 		if cfg := os.Getenv("PI_CONFIG_DIR"); cfg != "" {
 			root = filepath.Join(home, cfg)
 		}
-		if profile != "" && profile != "default" {
-			if !ompProfileName.MatchString(profile) || strings.HasSuffix(profile, ".") || !filepath.IsLocal(profile) {
+		if profile != "" {
+			if !ompProfileName.MatchString(profile) || strings.HasSuffix(profile, ".") || ompReservedName.MatchString(profile) || !filepath.IsLocal(profile) {
 				return "", errors.New("Invalid OMP profile")
 			}
 			agent = filepath.Join(root, "profiles", profile, "agent")
@@ -136,7 +173,7 @@ func piProfileDir(provider, home string) (string, error) {
 		agent = filepath.Join(home, "."+provider, "agent")
 	}
 
-	return agent, nil
+	return piConfigPath(home, agent)
 }
 
 // Keep transcript discovery and resume scoped to the same account as the CLI.
@@ -159,30 +196,17 @@ func transcriptRoot(provider string, isolated bool, managed string) (string, err
 	if err != nil {
 		return "", err
 	}
-	resolve := func(p string) (string, error) {
-		if p == "~" {
-			return home, nil
-		}
-		if strings.HasPrefix(p, "~/") {
-			return filepath.Join(home, p[2:]), nil
-		}
-		return filepath.Abs(p)
-	}
 	if provider == "claude" {
 		dir := os.Getenv("CLAUDE_CONFIG_DIR")
 		if dir == "" {
 			dir = filepath.Join(home, ".claude")
 		}
-		return resolve(filepath.Join(dir, "projects"))
+		return filepath.Abs(filepath.Join(dir, "projects"))
 	}
-	if dir := os.Getenv("PI_CODING_AGENT_SESSION_DIR"); dir != "" {
-		return resolve(dir)
+	if dir := os.Getenv("PI_CODING_AGENT_SESSION_DIR"); strings.TrimSpace(dir) != "" {
+		return piConfigPath(home, dir)
 	}
 	agent, err := piProfileDir(provider, home)
-	if err != nil {
-		return "", err
-	}
-	agent, err = resolve(agent)
 	if err != nil {
 		return "", err
 	}
@@ -192,9 +216,12 @@ func transcriptRoot(provider string, isolated bool, managed string) (string, err
 			defer f.Close()
 			var cfg struct{ SessionDir string }
 			if json.NewDecoder(io.LimitReader(f, 1<<20)).Decode(&cfg) == nil && strings.TrimSpace(cfg.SessionDir) != "" {
-				return resolve(cfg.SessionDir)
+				return piConfigPath(home, cfg.SessionDir)
 			}
 		}
+	}
+	if provider == "omp" {
+		agent = ompSessionBase(runtime.GOOS, agent)
 	}
 	return filepath.Join(agent, "sessions"), nil
 }

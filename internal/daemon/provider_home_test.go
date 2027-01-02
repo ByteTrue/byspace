@@ -116,6 +116,42 @@ func TestProfileSelection(t *testing.T) {
 	}
 }
 
+func TestProfileHistoryLocations(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("HOME", home)
+	t.Setenv("PI_CODING_AGENT_SESSION_DIR", "")
+	t.Setenv("PI_CODING_AGENT_DIR", "~/personal")
+	t.Setenv("PI_CONFIG_DIR", "")
+	t.Setenv("OMP_PROFILE", "default")
+	for _, id := range []string{"pi", "omp"} {
+		if got, err := piProfileDir(id, home); err != nil || got != filepath.Join(home, "personal") {
+			t.Errorf("%s model and history directories disagree: %s %v", id, got, err)
+		}
+	}
+	xdg := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", xdg)
+	t.Setenv("OMP_PROFILE", "com0.extra")
+	if _, err := piProfileDir("omp", home); err == nil {
+		t.Fatal("reserved profile accepted")
+	}
+	t.Setenv("OMP_PROFILE", "work")
+	root := filepath.Join(xdg, "omp", "profiles", "work")
+	if err := os.MkdirAll(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, platform := range []string{"windows", "darwin", "linux"} {
+		agent := filepath.Join(home, ".omp", "profiles", "work", "agent")
+		want := root
+		if platform == "windows" {
+			want = agent
+		}
+		if got := ompSessionBase(platform, agent); got != want {
+			t.Errorf("%s history: %s", platform, got)
+		}
+	}
+}
+
 func TestInstalledProviderProfiles(t *testing.T) {
 	home, managed := t.TempDir(), t.TempDir()
 	for _, key := range []string{"HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_STATE_HOME"} {
