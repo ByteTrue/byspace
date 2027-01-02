@@ -26,11 +26,9 @@ func (l *Live) Value(key string) (any, bool) {
 }
 
 func (l *Live) Settings() map[string]any {
-	enabled, wasSet := l.Value("daemon.relay.enabled")
-	_, wasSetAtStart := l.Startup.Get("daemon.relay.enabled")
-	if !wasSet {
-		enabled = !wasSetAtStart
-	}
+	// Partial configuration files and removed keys are not an opt-in.
+	relay, _ := l.Value("daemon.relay.enabled")
+	enabled := relay == true
 	p := l.Policy()
 	out := map[string]any{"relayEnabled": enabled, "webUiEnabled": l.WebEnabled(), "hostnames": p.Hosts, "trustedProxies": p.Proxies, "corsAllowedOrigins": p.Origins}
 	if p.AllHosts {
