@@ -57,15 +57,6 @@ func prepareToolHome(dir string) error {
 	}
 	return local.Prepare(dir)
 }
-func toolEnv(dir string) []string {
-	env := []string{"HOME=" + dir, "USERPROFILE=" + dir, "XDG_CONFIG_HOME=" + filepath.Join(dir, ".config"), "APPDATA=" + dir, "LOCALAPPDATA=" + dir, "AGY_CLI_DISABLE_AUTO_UPDATE=true"}
-	for _, key := range []string{"PATH", "SYSTEMROOT", "TEMP", "TMP", "TMPDIR"} {
-		if v := os.Getenv(key); v != "" {
-			env = append(env, key+"="+v)
-		}
-	}
-	return env
-}
 
 var providerUpdates = map[string][]string{
 	"copilot": {"update"}, "antigravity": {"update"}, "claude": {"update"}, "opencode": {"upgrade"}, "pi": {"update", "--self"}, "omp": {"update"},
@@ -155,7 +146,7 @@ func (a *access) updateTool(p *peer, id string, out result) {
 // Keep the installed CLI's settings locations without forwarding arbitrary
 // daemon variables, credentials, or startup hooks to child processes.
 func hostToolEnv(id string) []string {
-	keys := []string{"PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "TMPDIR", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR"}
+	var keys []string
 	switch id {
 	case "codex":
 		keys = append(keys, "CODEX_HOME")
@@ -177,8 +168,15 @@ func hostToolEnv(id string) []string {
 	case "mistral-vibe":
 		keys = append(keys, "VIBE_HOME")
 	}
+	return baseToolEnv(keys...)
+}
+
+// An explicit account replaces only the provider's own directory selectors.
+// Keep the OS profile intact without forwarding ambient account overrides.
+func baseToolEnv(selectors ...string) []string {
+	keys := []string{"PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "TMPDIR", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR"}
 	env := []string{}
-	for _, k := range keys {
+	for _, k := range append(keys, selectors...) {
 		if v := os.Getenv(k); v != "" {
 			env = append(env, k+"="+v)
 		}
@@ -232,7 +230,7 @@ func isolatedTool(cfg result) bool {
 
 func configuredToolEnv(id string, cfg result, home string) []string {
 	if path := customDirectory(cfg); id == "claude" && path != "" {
-		return append(toolEnv(home), "CLAUDE_CONFIG_DIR="+path, "CLAUDE_SECURESTORAGE_CONFIG_DIR="+path, "DISABLE_AUTOUPDATER=1")
+		return append(baseToolEnv(), "CLAUDE_CONFIG_DIR="+path, "CLAUDE_SECURESTORAGE_CONFIG_DIR="+path, "DISABLE_AUTOUPDATER=1")
 	}
 	return providerEnv(id, isolatedTool(cfg), home)
 }
@@ -248,7 +246,7 @@ func providerEnv(id string, isolated bool, home string) []string {
 		}
 		return env
 	}
-	env := toolEnv(home)
+	env := baseToolEnv()
 	switch id {
 	case "claude":
 		dir := filepath.Join(home, ".claude")

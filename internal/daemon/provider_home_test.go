@@ -52,6 +52,47 @@ func TestCustomProfileDirectory(t *testing.T) {
 	}
 }
 
+func TestExplicitProfilePreservesUserHome(t *testing.T) {
+	user, profile, ambient := t.TempDir(), t.TempDir(), t.TempDir()
+	keys := []string{"HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME"}
+	for _, key := range keys {
+		t.Setenv(key, user)
+	}
+	for _, key := range []string{"CODEX_HOME", "CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR"} {
+		t.Setenv(key, ambient)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd, err := (codexSpec{path: exe, dir: profile}).command(t.Context(), user, "app-server")
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(env []string, path string, providerKeys ...string) {
+		t.Helper()
+		for _, key := range keys {
+			if !slices.Contains(env, key+"="+user) {
+				t.Errorf("%s replaced by account directory", key)
+			}
+		}
+		for _, key := range providerKeys {
+			if !slices.Contains(env, key+"="+path) || slices.Contains(env, key+"="+ambient) {
+				t.Errorf("ambiguous account selection for %s", key)
+			}
+		}
+	}
+	check(cmd.Env, profile, "CODEX_HOME")
+	for _, mode := range []string{"custom", "managed"} {
+		cfg := result{"instanceSettings": result{"configDir": result{"mode": mode, "path": profile}}}
+		want := profile
+		if mode == "managed" {
+			want = filepath.Join(profile, ".claude")
+		}
+		check(configuredToolEnv("claude", cfg, profile), want, "CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR")
+	}
+}
+
 func TestProfileSelection(t *testing.T) {
 	for provider, key := range map[string]string{"codex": "codexHome", "claude": "configDir"} {
 		settings := result{"credentialSource": "cli_login", "baseUrl": "", "shareStaticConfig": false}

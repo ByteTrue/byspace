@@ -200,7 +200,7 @@ func (spec codexSpec) command(ctx context.Context, cwd, action string) (*exec.Cm
 		if err := local.Prepare(dir); err != nil {
 			return nil, err
 		}
-		cmd.Env = append(toolEnv(dir), "CODEX_HOME="+dir)
+		cmd.Env = append(baseToolEnv(), "CODEX_HOME="+dir)
 	} else {
 		cmd.Env = hostToolEnv("codex")
 	}
