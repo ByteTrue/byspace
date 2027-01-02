@@ -3,11 +3,11 @@ import { PluginIdSchema } from "@getpaseo/protocol/plugin-config";
 /**
  * A plugin's action, keybinding and scope ids are bare (`"decision.next"`). In
  * the app's registries they are prefixed with their author, so two plugins never
- * share an id and core's `paseo.*` ids stay core's.
+ * share an id and core actions keep their own scope.
  */
 const BARE_ID = /^[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)*$/;
 /** The author segment of core's ids. Reserved, so no plugin can have it. */
-const CORE_AUTHOR = "paseo";
+const CORE_AUTHORS = new Set(["byspace", "paseo"]);
 
 /** Throws unless `value` is a bare id such as `"open"` or `"decision.next"`. */
 export function requireBareId(value: unknown, label: string): string {
@@ -35,7 +35,7 @@ export function pluginIdOfAction(actionId: string): string | null {
   const dot = actionId.indexOf(".");
   if (dot === -1) return null;
   const author = actionId.slice(0, dot);
-  if (author === CORE_AUTHOR) return null;
+  if (CORE_AUTHORS.has(author)) return null;
   return PluginIdSchema.safeParse(author).success ? author : null;
 }
 

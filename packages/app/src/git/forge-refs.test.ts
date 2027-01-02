@@ -5,7 +5,7 @@ describe("parseForgeRef", () => {
   it.each([
     [
       "GitHub pull request",
-      "git@github.com:getpaseo/byspace.git",
+      "git@github.com:ByteTrue/byspace.git",
       "https://github.com/ByteTrue/byspace/pull/994/files?diff=split#discussion_r123",
       { kind: "change_request", number: 994 },
     ],
@@ -73,7 +73,7 @@ describe("parseForgeRef", () => {
     expect(
       parseForgeRef(
         "https://github.com/ByteTrue/byspace/pulls/31",
-        "git@github.com:getpaseo/byspace.git",
+        "git@github.com:ByteTrue/byspace.git",
       ),
     ).toBeNull();
     expect(
@@ -98,7 +98,7 @@ describe("extractForgeRefs", () => {
   });
 
   it("returns no references without text or a valid remote", () => {
-    expect(extractForgeRefs("", "git@github.com:getpaseo/byspace.git")).toEqual([]);
+    expect(extractForgeRefs("", "git@github.com:ByteTrue/byspace.git")).toEqual([]);
     expect(extractForgeRefs("https://github.com/ByteTrue/byspace/pull/1", null)).toEqual([]);
   });
 });

@@ -49,7 +49,7 @@ describe("deriveProjectDisplayName", () => {
         projectKey: "remote:github.com/ByteTrue/byspace",
         projectName: "paseo",
       }),
-    ).toBe("getpaseo/paseo");
+    ).toBe("ByteTrue/byspace");
   });
 
   it("shows remote path for non-GitHub remote keys", () => {
@@ -114,7 +114,7 @@ describe("groupAgents", () => {
     ];
 
     const { activeGroups } = groupAgents(agents, {
-      getRemoteUrl: () => "git@github.com:getpaseo/byspace.git",
+      getRemoteUrl: () => "git@github.com:ByteTrue/byspace.git",
     });
 
     expect(activeGroups).toHaveLength(1);

@@ -270,7 +270,7 @@ describe("compileMarkdownMatcherPattern", () => {
         /\bENG-\d+\b/v,
         'remove the "v" flag: \\d, \\w and \\b always match ASCII only, on every platform',
       ],
-      [/\bENG-\d+\b/y, 'remove the "y" flag: Paseo decides where matching starts'],
+      [/\bENG-\d+\b/y, 'remove the "y" flag: BySpace decides where matching starts'],
       [/\bENG-\d+\b/d, 'remove the "d" flag: only "i" and "g" are supported'],
       [
         /\bENG-.+\b/,

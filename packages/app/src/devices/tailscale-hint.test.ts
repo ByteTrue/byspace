@@ -35,6 +35,6 @@ describe("the Tailscale row's hint", () => {
     expect(hint({ ...off, lockedBy: "launch", lockedBySource: "--listen" })).toBe(
       "Set by --listen",
     );
-    expect(hint({ ...off, lockedBy: "launch" })).toBe("Set by PASEO_LISTEN or --listen");
+    expect(hint({ ...off, lockedBy: "launch" })).toBe("Set by BYSPACE_LISTEN or --listen");
   });
 });

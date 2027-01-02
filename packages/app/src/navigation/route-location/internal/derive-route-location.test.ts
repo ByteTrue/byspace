@@ -360,7 +360,7 @@ describe("deriveRouteLocationFromRootState", () => {
     });
 
     expect(location).toMatchObject({
-      pathname: "/h/srv-1/plugin/%40paseo%2Fgit/surface/overview",
+      pathname: "/h/srv-1/plugin/%40byspace%2Fgit/surface/overview",
       routeServerId: "srv-1",
       activeWorkspace: null,
       isWorkspaceRoute: false,

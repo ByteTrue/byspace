@@ -60,7 +60,7 @@ describe("describeRelay", () => {
     [
       "locked off by an unnamed source",
       { enabled: false, state: "off", lockedBy: "launch" },
-      { text: "Set by PASEO_RELAY_ENABLED or --relay" },
+      { text: "Set by BYSPACE_RELAY_ENABLED or --relay" },
     ],
   ])("describes Relay that is %s", (_name, status, hint) => {
     expect(describeRelay({ ...connected, ...status }, i18n.t)).toEqual(hint);

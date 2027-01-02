@@ -18,7 +18,7 @@ const desktopTargets = [
 
 const checkoutStatus = {
   isGit: true,
-  remoteUrl: "git@github.com:getpaseo/byspace.git",
+  remoteUrl: "git@github.com:ByteTrue/byspace.git",
   currentBranch: "main",
 };
 

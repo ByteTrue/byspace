@@ -142,7 +142,7 @@ describe("resolveUpdateCalloutDescriptor", () => {
     );
     expect(descriptor?.body).toEqual({
       kind: "error",
-      message: "Couldn't update Paseo. Try again.",
+      message: "Couldn't update BySpace. Try again.",
     });
   });
 

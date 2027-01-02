@@ -14,6 +14,7 @@ describe("plugin shortcut ids", () => {
 
   it("names no plugin for a core action id", () => {
     expect(pluginIdOfAction("byspace.workspace.archive")).toBeNull();
+    expect(pluginIdOfAction("paseo.workspace.archive")).toBeNull();
   });
 
   it.each(["", "linear", ".open", "Linear.open", "linear/issue.next"])(

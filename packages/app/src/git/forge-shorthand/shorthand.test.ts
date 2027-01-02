@@ -8,7 +8,7 @@ function matches(shorthand: { pattern: string }, text: string): string[] {
 describe("createForgeShorthand", () => {
   const github = createForgeShorthand({
     forge: "github",
-    remoteUrl: "git@github.com:getpaseo/byspace.git",
+    remoteUrl: "git@github.com:ByteTrue/byspace.git",
   })!;
   const gitlab = createForgeShorthand({
     forge: "gitlab",

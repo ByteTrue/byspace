@@ -103,7 +103,8 @@ describe("PaseoLogo", () => {
     expect(rendered.explicit).toContain('height="22"');
     expect(rendered.explicit).toContain('viewBox="0 0 580 144"');
     expect(rendered.explicit).toContain(`d="${CANONICAL_LOCKUP_MARK_PATH}"`);
-    expect(rendered.explicit).toContain(`d="${CANONICAL_LOCKUP_WORDMARK_PATH}"`);
+    expect(rendered.explicit).not.toContain(`d="${CANONICAL_LOCKUP_WORDMARK_PATH}"`);
+    expect(rendered.explicit).toContain(">BySpace</text>");
     expect(rendered.explicit).toContain('stroke="#123456"');
     expect(rendered.explicit).toContain('stroke-width="12.49"');
     expect(rendered.explicit).toContain('fill="#123456"');
