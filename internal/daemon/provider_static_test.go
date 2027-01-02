@@ -15,7 +15,7 @@ func TestManagedCodexStore(t *testing.T) {
 		{"custom", "[tools]\n", "[tools]\n"},
 		{"default", "", ""},
 	} {
-		dir := t.TempDir()
+		dir := privateProfileDir(t)
 		path := filepath.Join(dir, "config.toml")
 		if tc.before != "" {
 			if err := os.WriteFile(path, []byte(tc.before), 0600); err != nil {
@@ -41,7 +41,7 @@ func TestSharedProviderEntries(t *testing.T) {
 		{"claude", "configDir", "CLAUDE_CONFIG_DIR", "CLAUDE.md"},
 	} {
 		t.Run(tc.id, func(t *testing.T) {
-			src, home := t.TempDir(), t.TempDir()
+			src, home := t.TempDir(), privateProfileDir(t)
 			t.Setenv(tc.env, src)
 			settings := result{tc.key: result{"mode": "managed"}, "shareStaticConfig": true}
 			cfg := result{"instanceSettings": settings}

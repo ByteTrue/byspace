@@ -1,3 +1,5 @@
+//go:build windows || (desktop && cgo && ((linux && amd64) || (darwin && arm64)))
+
 package desktop
 
 import (

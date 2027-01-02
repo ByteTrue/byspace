@@ -7,6 +7,17 @@ import (
 	"testing"
 )
 
+// Go's TempDir may inherit a permissive umask. Managed profiles require
+// an owner-only directory even when the parent is a test fixture.
+func privateProfileDir(t *testing.T) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "profile")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 func TestCustomProfileDirectory(t *testing.T) {
 	a := access{home: t.TempDir()}
 	dir := t.TempDir()
@@ -53,7 +64,7 @@ func TestCustomProfileDirectory(t *testing.T) {
 }
 
 func TestExplicitProfilePreservesUserHome(t *testing.T) {
-	user, profile, ambient := t.TempDir(), t.TempDir(), t.TempDir()
+	user, profile, ambient := t.TempDir(), privateProfileDir(t), t.TempDir()
 	keys := []string{"HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME"}
 	for _, key := range keys {
 		t.Setenv(key, user)
@@ -194,7 +205,7 @@ func TestProfileHistoryLocations(t *testing.T) {
 }
 
 func TestInstalledProviderProfiles(t *testing.T) {
-	home, managed := t.TempDir(), t.TempDir()
+	home, managed := t.TempDir(), privateProfileDir(t)
 	for _, key := range []string{"HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_STATE_HOME"} {
 		t.Setenv(key, home)
 	}
